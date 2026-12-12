@@ -108,3 +108,7 @@ Makefile
 *.cmake
 Testing/.worktrees/
 .worktrees/
+
+# Local simulation input and recovery workspace (keep outside releases)
+/input.toml
+/docs/recovery/

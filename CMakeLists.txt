@@ -39,7 +39,18 @@ else()
 endif()
 
 # toml-f (TOML parser for Fortran — vendored as submodule in subprojects/toml-f)
-add_subdirectory(subprojects/toml-f)
+# Use the pinned source manifest. The upstream top-level project always
+# configures its own tests and downloads test-drive, even for app-only builds.
+function(build_tomlf)
+    set(srcs "")
+    add_subdirectory(subprojects/toml-f/src)
+    add_library(toml-f-lib STATIC ${srcs})
+    set(modules "${CMAKE_CURRENT_BINARY_DIR}/tomlf-modules")
+    set_target_properties(toml-f-lib PROPERTIES
+        Fortran_MODULE_DIRECTORY "${modules}" POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(toml-f-lib PUBLIC "${modules}")
+endfunction()
+build_tomlf()
 
 # --- Fortran compiler flags (gfortran) ---
 if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU")

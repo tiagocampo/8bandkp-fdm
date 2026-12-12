@@ -136,10 +136,8 @@ These checks track specific numerical results. Absolute optical normalization,
 mesh convergence, sparse solver parity and finite-wire Majorana certification
 require separate evidence.
 
-For an offline configure, if a previous build already has the test-drive
-sources, append `"-DFETCHCONTENT_SOURCE_DIR_TEST-DRIVE=$PWD/build/_deps/test-drive-src"`
-to the CMake configure command. The vendored toml-f configures its own tests
-even when this project's tests are disabled.
+Once the pinned toml-f submodule is initialized, configuring the applications
+uses its local source list without downloading test-drive.
 
 ## Quick start
 
