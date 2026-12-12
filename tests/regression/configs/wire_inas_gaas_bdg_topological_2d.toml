@@ -1,9 +1,5 @@
-# Issue 07 (U10): 2D wire BdG minigap colormap (B swept, mu fixed at 0.6601 eV).
-# The 2D colormap replaces the heuristic Z2 output that previously labeled
-# the all-zero PASS line. The minigap is computed via Issue 00's evaluator
-# (2 * minval(|E|)) and the colormap shades the topological region (where
-# minigap < threshold) using the Pfaffian-driven Z2 from
-# wire_pfaffian_witness_sweep.
+# Strained wire at kz=0. Sample five transverse fields and two chemical
+# potentials. This tests the minigap, not a topological transition.
 confinement = "wire"
 FDorder = 2
 fd_step = 1
