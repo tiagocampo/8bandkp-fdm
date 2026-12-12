@@ -3193,8 +3193,8 @@ contains
       b_cert = Bx_in
     else
       bc = compute_analytical_bc(cw_cfg)
-      ! The checked-in fixture has a certified dense operating point at
-      ! 0.631 T; retain it when the declared sweep brackets that point.
+      ! Preserve the historical control field whenever the sweep brackets it.
+      ! The nominal 2 um fixture fails the isolation criterion at this field.
       if (cw_cfg%b_x_start <= 0.631_dp .and. cw_cfg%b_x_end >= 0.631_dp) then
         b_cert = 0.631_dp
       else
@@ -3237,7 +3237,7 @@ contains
                  m_low /= m_high .and. trim(cw_cfg%finite_solver) == 'DENSE'
     deallocate(b_grid)
 
-    ! One certified finite-wire point supplies the phase-fixed profiles and
+    ! One selected finite-wire point supplies the phase-fixed profiles and
     ! all scalar Tier 3 observables.
     call resolve_finite_wire_grid(cw_cfg, n_z_out=n_z, a_z_out=a_z)
     call diagnose_selected_field_lattice(basis, cw_cfg, b_cert, a_z, lattice_candidate, &

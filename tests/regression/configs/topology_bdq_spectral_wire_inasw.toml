@@ -1,0 +1,54 @@
+# Three longitudinal slices of a 3x3 InAsW cross-section.
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+
+[wave_vector]
+mode = "kz"
+max = 0.0
+nsteps = 1
+
+[bands]
+num_cb = 2
+num_vb = 2
+
+[wire]
+nx = 3
+ny = 3
+dx = 5.0
+dy = 5.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 15.0
+height = 15.0
+
+[[region]]
+material = "InAsW"
+inner = 0.0
+outer = 100.0
+
+[topology]
+mode = "bdq_spectral"
+spectral_k_min = -0.01
+spectral_k_max = 0.01
+spectral_nk = 3
+spectral_E_min = -0.05
+spectral_E_max = 0.05
+spectral_nE = 21
+spectral_eta = 0.005
+
+[bdg]
+enabled = true
+mu = 0.0
+delta_0 = 0.001
+kz = 0.0
+B_vec = [0.5, 0.0, 0.0]
+g_factor = 2.0
+
+[solver]
+method = "FEAST"
+mode = "ENERGY"
+emin = -0.05
+emax = 0.05
+m0 = 64

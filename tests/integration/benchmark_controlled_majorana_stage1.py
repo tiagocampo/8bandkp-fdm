@@ -88,19 +88,19 @@ def _compare_json(left: Any, right: Any, path: tuple[str, ...] = ()) -> None:
         raise VerificationError(f"serial/parallel certificate values differ at {label}")
 
 
+def _artifact_names(output: Path) -> set[str]:
+    actual = {path.name for path in output.iterdir() if path.is_file()}
+    lock = output / ".bdg_spectral.lock"
+    if lock.is_file() and not lock.is_symlink() and lock.stat().st_size == 0:
+        actual.remove(lock.name)
+    return actual
+
+
 def compare_runs(serial_output: Path, parallel_output: Path) -> None:
     """Compare every numeric certificate observable and artifact value."""
 
     serial_output = Path(serial_output)
     parallel_output = Path(parallel_output)
-    for output in (serial_output, parallel_output):
-        actual = {path.name for path in output.iterdir() if path.is_file()}
-        if actual != set(EXPECTED_ARTIFACTS):
-            raise VerificationError(
-                f"Stage 1 artifact manifest differs in {output}: "
-                f"missing={sorted(set(EXPECTED_ARTIFACTS) - actual)}, "
-                f"unexpected={sorted(actual - set(EXPECTED_ARTIFACTS))}"
-            )
     certificate_name = EXPECTED_ARTIFACTS[-1]
     try:
         serial_certificate = validate_certificate_shape(serial_output / certificate_name)
@@ -109,7 +109,10 @@ def compare_runs(serial_output: Path, parallel_output: Path) -> None:
         raise VerificationError(f"cannot compare malformed certificate: {exc}") from exc
     _compare_json(serial_certificate, parallel_certificate)
 
-    for name in EXPECTED_ARTIFACTS[:-1]:
+    for output in (serial_output, parallel_output):
+        if _artifact_names(output) != set(serial_certificate["artifacts"]):
+            raise VerificationError(f"Stage 1 artifact manifest differs in {output}")
+    for name in serial_certificate["artifacts"][:-1]:
         serial_path = serial_output / name
         parallel_path = parallel_output / name
         validate_stage1_artifact(serial_path, name, serial_certificate)
@@ -171,19 +174,20 @@ def _physical_cores() -> int:
 
 def _validate_artifacts(output: Path) -> dict[str, Any]:
     certificate = validate_certificate_shape(output / EXPECTED_ARTIFACTS[-1])
-    actual = {path.name for path in output.iterdir() if path.is_file()}
+    actual = _artifact_names(output)
     if "error" in certificate and certificate.get("artifacts") == []:
         if actual != {EXPECTED_ARTIFACTS[-1]}:
             raise VerificationError(
                 "operational failure certificate must be the only Stage 1 artifact"
             )
         return certificate
-    if actual != set(EXPECTED_ARTIFACTS):
+    expected = set(certificate["artifacts"])
+    if actual != expected:
         raise VerificationError(
-            f"Stage 1 artifact manifest differs: missing={sorted(set(EXPECTED_ARTIFACTS) - actual)}, "
-            f"unexpected={sorted(actual - set(EXPECTED_ARTIFACTS))}"
+            f"Stage 1 artifact manifest differs: missing={sorted(expected - actual)}, "
+            f"unexpected={sorted(actual - expected)}"
         )
-    for name in EXPECTED_ARTIFACTS[:-1]:
+    for name in certificate["artifacts"][:-1]:
         validate_stage1_artifact(output / name, name, certificate)
     try:
         validate_certificate(certificate)

@@ -36,7 +36,7 @@ MAX_WALL_SECONDS = 60.0
 MAX_PEAK_RSS_KIB = 512000
 # This is the only schema emitted by controlled_majorana_wire.f90.
 CERTIFICATE_SCHEMA = "controlled-majorana-stage1-v1"
-EXPECTED_ARTIFACTS = (
+_LEGACY_ARTIFACTS = (
     "bulk_bdg_dispersion.dat",
     "bulk_bdg_spectral.dat",
     "bulk_bdg_minigap_sweep.dat",
@@ -45,6 +45,8 @@ EXPECTED_ARTIFACTS = (
     "finite_wire_ldos_ends.dat",
     "topology_stage1_numerical_certificate.json",
 )
+_LATTICE_FILE = "selected_field_lattice_witness.dat"
+EXPECTED_ARTIFACTS = (*_LEGACY_ARTIFACTS[:-1], _LATTICE_FILE, _LEGACY_ARTIFACTS[-1])
 _ARTIFACT_STATIC_COLUMNS = {
     "bulk_bdg_spectral.dat": 3,
     "bulk_bdg_minigap_sweep.dat": 7,
@@ -451,13 +453,132 @@ def _require_schema_bool(value: Any, label: str) -> None:
         raise VerificationError(f"{label} must be a boolean")
 
 
+def _lattice_fields(certificate: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the current diagnostic schema and derive its exact text witness."""
+    lattice = _mapping(certificate["selected_field_lattice"], "selected lattice")
+    _exact_keys(lattice, {
+        "source", "original_blocks_modified", "original_class_d_certified", "field_T",
+        "pitch_A", "trim_candidate", "trim_status", "gap_status", "evaluation_count",
+        "global_gap_certified", "global_gap_eV", "reference",
+    }, "selected lattice")
+    ref = _mapping(lattice["reference"], "canonical reference")
+    _exact_keys(ref, {
+        "scope", "physical_certificate", "status", "endpoints_certified", "gap_certified",
+        "resolved", "pf_zero", "pf_pi", "phs_defect_bound_eV", "gap_eV", "sign_product",
+    }, "canonical reference")
+    if (lattice["source"] != "same_original_finite_wire_blocks"
+            or lattice["original_blocks_modified"] is not False
+            or lattice["original_class_d_certified"] is not False
+            or ref["scope"] != "canonical_reference" or ref["physical_certificate"] is not False):
+        raise VerificationError("invalid lattice provenance or diagnostic promoted to physical proof")
+    metadata = certificate["metadata"]
+    for key, target in (("field_T", "B_cert_T"), ("pitch_A", "a_z_A")):
+        value = _require_finite_number(lattice[key], key)
+        if not math.isclose(value, metadata[target], rel_tol=1e-14):
+            raise VerificationError(f"lattice {key} differs from metadata")
+    if lattice["pitch_A"] <= 0:
+        raise VerificationError("lattice pitch must be positive")
+    for key in ("trim_candidate", "trim_status", "gap_status", "evaluation_count"):
+        if type(lattice[key]) is not int:
+            raise VerificationError(f"lattice {key} must be an integer")
+    if (type(ref["status"]) is not int or type(ref["sign_product"]) is not int
+            or lattice["trim_candidate"] not in (-1, 0, 1) or lattice["evaluation_count"] < 0):
+        raise VerificationError("invalid lattice candidate, count, status or sign")
+
+    def interval(bounds: Any, key: str, present: bool) -> list[float] | None:
+        if bounds is None and not present:
+            return None
+        if not present or not isinstance(bounds, list) or len(bounds) != 2:
+            raise VerificationError(f"invalid {key} interval")
+        lo, hi = (_require_finite_number(x, key) for x in bounds)
+        if lo > hi:
+            raise VerificationError(f"reversed {key} interval")
+        return [lo, hi]
+
+    valid = lattice["global_gap_certified"]
+    _require_schema_bool(valid, "global gap flag")
+    gap = interval(lattice["global_gap_eV"], "global gap", valid)
+    if valid and (lattice["gap_status"] != 0 or lattice["evaluation_count"] < 3 or gap[0] <= 0):
+        raise VerificationError("invalid certified global gap")
+    bounds = ref["status"] == 0
+    fields = {
+        "selected_field_T": lattice["field_T"], "pitch_A": lattice["pitch_A"],
+        "trim_candidate": lattice["trim_candidate"], "trim_status": lattice["trim_status"],
+        "gap_valid": valid, "gap_status": lattice["gap_status"],
+        "gap_lower_eV": gap[0] if gap else "inconclusive",
+        "gap_upper_eV": gap[1] if gap else "inconclusive",
+        "evaluation_count": lattice["evaluation_count"], "reference_scope": ref["scope"],
+        "reference_physical_certificate": False, "reference_status": ref["status"],
+        "reference_enclosures_valid": bounds, "reference_gap_valid": ref["gap_certified"],
+        "reference_resolved": ref["resolved"], "reference_sign_product": ref["sign_product"],
+    }
+    sign = 1
+    for key in ("pf_zero", "pf_pi"):
+        pair = interval(ref[key], key, bounds)
+        if pair:
+            fields[f"reference_{key}_lower"], fields[f"reference_{key}_upper"] = pair
+            sign *= 1 if pair[0] > 0 else -1 if pair[1] < 0 else 0
+        else:
+            fields["reference_pf_bounds"] = "inconclusive"
+            sign = 0
+    defect = interval(ref["phs_defect_bound_eV"], "PHS defect", bounds)
+    if defect and defect[0] != 0:
+        raise VerificationError("invalid PHS defect enclosure")
+    fields["reference_phs_defect_upper_eV"] = defect[1] if defect else "inconclusive"
+    _require_schema_bool(ref["gap_certified"], "reference gap flag")
+    ref_gap = interval(ref["gap_eV"], "reference gap", ref["gap_certified"])
+    if ref_gap and (not gap or not defect or ref_gap[0] <= 0
+                    or ref_gap[0] > gap[0] - defect[1] or ref_gap[1] < gap[1] + defect[1]):
+        raise VerificationError("canonical gap does not enclose perturbation")
+    fields["reference_gap_lower_eV"] = ref_gap[0] if ref_gap else "inconclusive"
+    fields["reference_gap_upper_eV"] = ref_gap[1] if ref_gap else "inconclusive"
+    if (ref["endpoints_certified"] is not bool(sign)
+            or ref["resolved"] is not bool(sign and ref_gap)
+            or ref["sign_product"] != (sign if ref_gap else 0)):
+        raise VerificationError("inconsistent reference signs or resolution")
+    return fields
+
+
+def _check_lattice_text(path: Path, certificate: Mapping[str, Any]) -> None:
+    expected = _lattice_fields(certificate)
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, token = (part.strip() for part in line.split("=", 1))
+            value = expected.pop(key)
+            if type(value) is bool:
+                value = "T" if value else "F"
+            if isinstance(value, float):
+                token = float(token)
+            else:
+                value = str(value)
+            if token != value:
+                raise ValueError(key)
+    except (KeyError, ValueError, OSError) as exc:
+        raise VerificationError(f"lattice witness differs from certificate: {exc}") from exc
+    if expected:
+        raise VerificationError(f"missing lattice witness keys: {sorted(expected)}")
+
+
 def _validate_nested_schema(certificate: Mapping[str, Any]) -> None:
     """Check the complete certificate tree without evaluating scientific gates."""
 
     metadata = _mapping(certificate["metadata"], "certificate metadata")
+    modern = "selected_field_lattice" in certificate
     metadata_keys = set(metadata)
+    if modern:
+        routes = {
+            "DENSE": ("dense LAPACK zheev", "full dense eigensystem spectral sum"),
+            "FEAST": ("native FEAST ENERGY windows", "complete recursive block resolvent"),
+        }
+        solver = metadata.get("finite_solver")
+        if not isinstance(solver, str) or routes.get(solver) != (
+            metadata.get("solver"), metadata.get("finite_ldos_method")
+        ):
+            raise VerificationError("inconsistent finite solver or LDOS method")
+        metadata_keys -= {"finite_solver", "finite_ldos_method"}
     if metadata_keys != _BASE_PROVENANCE_KEYS and metadata_keys != _PROVENANCE_KEYS:
-        _exact_keys(metadata, _PROVENANCE_KEYS, "certificate metadata")
+        extra_keys = {"finite_solver", "finite_ldos_method"} if modern else set()
+        _exact_keys(metadata, _PROVENANCE_KEYS | extra_keys, "certificate metadata")
     for key in (
         "material", "confinement", "solver", "magnetic_field_axis", "orbital_coupling",
         "length_unit", "energy_unit",
@@ -511,6 +632,8 @@ def _validate_nested_schema(certificate: Mapping[str, Any]) -> None:
         if type(tier2_tolerances[key]) is not int:
             raise VerificationError(f"tier 2 tolerance {key} must be an integer")
     _require_schema_bool(tier2["pass"], "tier 2 pass")
+    if modern and metadata["finite_solver"] == "FEAST" and tier2["pass"]:
+        raise VerificationError("FEAST cannot certify physical tier 2 for the original lattice")
 
     tier3 = _mapping(certificate["tier3_finite_wire_majorana"], "tier 3")
     _exact_keys(tier3, _TIER3_KEYS, "tier 3")
@@ -548,7 +671,21 @@ def _validate_nested_schema(certificate: Mapping[str, Any]) -> None:
     _require_schema_bool(splitting["pass"], "length splitting pass")
 
     ldos = _mapping(tier3["ldos"], "certificate LDOS")
-    _exact_keys(ldos, _LDOS_KEYS, "certificate LDOS")
+    if modern:
+        _lattice_fields(certificate)
+        _exact_keys(ldos, _LDOS_KEYS | {"window_valid", "window_source",
+                    "continuous_coverage_certified", "sample_enclosures_certified"}, "certificate LDOS")
+        gap = certificate["selected_field_lattice"]["global_gap_eV"]
+        window = _require_finite_nonnegative(ldos["bulk_gap_window_max_abs_eV"], "LDOS window")
+        if (ldos["window_source"] != "same_block_global_gap_upper_bound"
+                or ldos["window_valid"] is not bool(gap)
+                or ldos["continuous_coverage_certified"] is not False
+                or ldos["sample_enclosures_certified"] is not False
+                or not math.isclose(window, min(5e-4, gap[1] / 2) if gap else 0, rel_tol=1e-14)
+                or (not gap and ldos["pass"] is not False)):
+            raise VerificationError("invalid LDOS window or scope")
+    else:
+        _exact_keys(ldos, _LDOS_KEYS, "certificate LDOS")
     for key in (
         "broadening_eV", "bulk_gap_window_max_abs_eV", "left_zero_bias", "center_zero_bias",
         "right_zero_bias", "center_to_end_ratio", "center_max_in_gap", "center_max_to_end_ratio",
@@ -640,7 +777,7 @@ def validate_certificate_shape(source: Path | Mapping[str, Any]) -> dict[str, An
             "schema", "stage", "status", "verdict", "overall_pass", "metadata",
             "tier1_normal_state", "tier2_bulk_bdg", "tier3_finite_wire_majorana",
             "residuals", "artifacts",
-        },
+        } | ({"selected_field_lattice"} if "selected_field_lattice" in certificate else set()),
         "certificate",
     )
     if certificate["schema"] != CERTIFICATE_SCHEMA:
@@ -656,9 +793,9 @@ def validate_certificate_shape(source: Path | Mapping[str, Any]) -> dict[str, An
         raise VerificationError("certificate overall_pass is inconsistent with its verdict")
 
     _validate_nested_schema(certificate)
-    artifacts = certificate["artifacts"]
-    if not isinstance(artifacts, list) or tuple(artifacts) != EXPECTED_ARTIFACTS:
-        raise VerificationError("certificate artifacts manifest is not the exact Stage 1 seven-file list")
+    expected = EXPECTED_ARTIFACTS if "selected_field_lattice" in certificate else _LEGACY_ARTIFACTS
+    if certificate["artifacts"] != list(expected):
+        raise VerificationError("certificate artifacts manifest is not the exact Stage 1 list")
     return dict(certificate)
 
 
@@ -768,12 +905,13 @@ def validate_certificate(
         raise VerificationError("finite-wire Nambu/Xi state residual exceeds tolerance")
     if xi_residual >= xi_limit:
         raise VerificationError("finite-wire Xi residual exceeds tolerance")
+    # An artifact may record a stricter gate, but cannot relax the reference gates.
     if not (
-        near_zero < near_zero_limit
-        and isolation > isolation_limit
-        and localization_left > localization_limit
-        and localization_right > localization_limit
-        and overlap < overlap_limit
+        near_zero < min(near_zero_limit, 1e-6)
+        and isolation > max(isolation_limit, 100.0)
+        and localization_left > max(localization_limit, 0.95)
+        and localization_right > max(localization_limit, 0.95)
+        and overlap < min(overlap_limit, 0.05)
         and abs(polarization) > polarization_limit
         and coherence_length > 0.0
     ):
@@ -789,7 +927,6 @@ def validate_certificate(
     splitting = _mapping(tier3["length_splitting"], "length splitting")
     ldos = _mapping(tier3["ldos"], "certificate LDOS")
     _exact_keys(splitting, _SPLITTING_KEYS, "length splitting")
-    _exact_keys(ldos, _LDOS_KEYS, "certificate LDOS")
 
     splitting_tolerances = _mapping(splitting["tolerances"], "splitting tolerances")
     _exact_keys(splitting_tolerances, _SPLITTING_TOLERANCE_KEYS, "splitting tolerances")
@@ -868,10 +1005,6 @@ def validate_certificate(
     ) or not math.isclose(residuals["decay_log_rmse"], decay_residual):
         raise VerificationError("certificate residuals disagree with tier metrics")
 
-    artifacts = certificate["artifacts"]
-    if not isinstance(artifacts, list) or tuple(artifacts) != EXPECTED_ARTIFACTS:
-        raise VerificationError("certificate artifacts manifest is not the exact Stage 1 seven-file list")
-
     return dict(certificate)
 
 
@@ -890,6 +1023,9 @@ def validate_stage1_artifact(
 ) -> list[tuple[float | str, ...]]:
     """Validate every Stage 1 token, column count, header, and row count."""
 
+    if name == _LATTICE_FILE and "selected_field_lattice" in certificate:
+        _check_lattice_text(path, certificate)
+        return []
     if name not in _ARTIFACT_STATIC_COLUMNS and name not in _ARTIFACT_DYNAMIC_COLUMNS:
         raise VerificationError(f"unknown Stage 1 artifact {name}")
     expected = _ARTIFACT_STATIC_COLUMNS.get(name)
@@ -920,6 +1056,16 @@ def validate_stage1_artifact(
         expected_rows = 11
     elif name == "finite_wire_ldos_ends.dat":
         expected_rows = 101
+        if "selected_field_lattice" in certificate:
+            ldos = certificate["tier3_finite_wire_majorana"]["ldos"]
+            grid = [-5e-4 + 1e-3 * i / 100 for i in range(101)]
+            if ldos["window_valid"]:
+                window = ldos["bulk_gap_window_max_abs_eV"]
+                for endpoint in (-window, window):
+                    if not any(math.isclose(endpoint, value, rel_tol=1e-14) for value in grid):
+                        grid.append(endpoint)
+            grid.sort()
+            expected_rows = len(grid)
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
@@ -1014,6 +1160,10 @@ def validate_stage1_artifact(
             raise VerificationError(
                 f"{name} must contain exactly {expected_rows} data rows, found {len(rows)}"
             )
+    if name == "finite_wire_ldos_ends.dat" and "selected_field_lattice" in certificate:
+        if any(not math.isclose(row[0], value, rel_tol=1e-13, abs_tol=1e-18)
+               for row, value in zip(rows, grid, strict=True)):
+            raise VerificationError("LDOS samples do not match the declared lattice window")
     if not rows:
         raise VerificationError(f"{name} contains no numeric data")
     return rows
@@ -1034,28 +1184,27 @@ def verify_outputs(
         output_dir = output.parent
     else:
         output_dir = output
-    if ldos is None:
-        end_path = output_dir / "finite_wire_ldos_ends.dat"
-        ldos_path = output_dir / "bdg_ldos.dat"
-        if end_path.is_file():
-            end_rows = parse_end_ldos(end_path)
-            ldos_summary = check_end_resolved_ldos(
-                end_rows, bulk_gap_window=DECLARED_BULK_GAP_WINDOW_EV
-            )
-            ldos_source = end_path
-        else:
-            rows = parse_ldos(ldos_path)
-            ldos_summary = check_end_resolved_ldos(
-                rows, bulk_gap_window=DECLARED_BULK_GAP_WINDOW_EV
-            )
-            ldos_source = ldos_path
+    certificate_path = Path(certificate) if certificate is not None else output_dir / "topology_stage1_numerical_certificate.json"
+    cert_summary: dict[str, Any] | None = None
+    if require_certificate or certificate_path.is_file():
+        cert_summary = validate_certificate(certificate_path)
+        _require_artifacts(output_dir, cert_summary)
+    gap_window = DECLARED_BULK_GAP_WINDOW_EV
+    if cert_summary is not None and "selected_field_lattice" in cert_summary:
+        half_width = cert_summary["tier3_finite_wire_majorana"]["ldos"]["bulk_gap_window_max_abs_eV"]
+        gap_window = (-half_width, half_width)
+
+    if ldos is not None:
+        ldos_source = Path(ldos)
+        rows = parse_ldos_artifact(ldos_source)
     else:
-        ldos = Path(ldos)
-        rows = parse_ldos_artifact(ldos)
-        ldos_summary = check_end_resolved_ldos(
-            rows, bulk_gap_window=DECLARED_BULK_GAP_WINDOW_EV
-        )
-        ldos_source = ldos
+        ldos_source = output_dir / "finite_wire_ldos_ends.dat"
+        if ldos_source.is_file():
+            rows = parse_end_ldos(ldos_source)
+        else:
+            ldos_source = output_dir / "bdg_ldos.dat"
+            rows = parse_ldos(ldos_source)
+    ldos_summary = check_end_resolved_ldos(rows, bulk_gap_window=gap_window)
 
     nambu_summary: dict[str, Any] | None = None
     nambu_path = Path(nambu) if nambu is not None else output_dir / "bdg_ldos_nambu.dat"
@@ -1066,11 +1215,6 @@ def verify_outputs(
             "phs_residual": check_nambu_phs_residual(nambu_rows),
         }
 
-    certificate_path = Path(certificate) if certificate is not None else output_dir / "topology_stage1_numerical_certificate.json"
-    cert_summary: dict[str, Any] | None = None
-    if require_certificate or certificate_path.is_file():
-        cert_summary = validate_certificate(certificate_path)
-        _require_artifacts(output_dir, cert_summary)
     return {
         "ldos_path": str(ldos_source),
         "ldos": ldos_summary,

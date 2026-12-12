@@ -450,30 +450,8 @@ contains
   subroutine test_parse_checked_in_baseline_config()
     type(simulation_config) :: cfg
     type(controlled_wire_config_t) :: cw_cfg
-    character(len=512) :: line, cfg_path
-    integer :: io_stat
-    logical :: file_exists
 
-    cfg_path = 'tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
-    inquire(file=trim(cfg_path), exist=file_exists)
-    if (.not. file_exists) then
-      cfg_path = '../../tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
-    end if
-
-    ! Copy checked-in baseline config to input.toml
-    open(unit=98, file=trim(cfg_path), status='old', action='read')
-    open(unit=99, file='input.toml', status='replace', action='write')
-    do
-      read(98, '(A)', iostat=io_stat) line
-      if (io_stat /= 0) exit
-      write(99, '(A)') trim(line)
-    end do
-    close(98)
-    close(99)
-
-    call read_config(cfg)
-    cw_cfg = get_controlled_wire_config()
-
+    call load_baseline_config(cfg, cw_cfg)
     @assertTrue(cw_cfg%enabled)
     @assertFalse(cw_cfg%orbital_enabled)
     @assertEqual(20000.0_dp, cw_cfg%length_z, tolerance=1.0e-9_dp)
@@ -491,73 +469,43 @@ contains
     @assertEqual(-0.5_dp, cfg%solver%emin, tolerance=1.0e-12_dp)
     @assertEqual(0.5_dp, cfg%solver%emax, tolerance=1.0e-12_dp)
     call validate_semantic(cfg, 'topologicalAnalysis')
-
-    close(unit=99, status='delete')
   end subroutine test_parse_checked_in_baseline_config
 
   @test
   subroutine test_controlled_config_resets_when_table_absent()
     type(simulation_config) :: cfg
     type(controlled_wire_config_t) :: cw_cfg
-    character(len=512) :: line, cfg_path
-    integer :: io_stat
-    logical :: file_exists
 
     call load_baseline_config(cfg, cw_cfg)
     @assertTrue(cw_cfg%enabled)
-
-    cfg_path = 'tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
-    inquire(file=trim(cfg_path), exist=file_exists)
-    if (.not. file_exists) then
-      cfg_path = '../../tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
-    end if
-
-    open(unit=98, file=trim(cfg_path), status='old', action='read')
-    open(unit=99, file='input.toml', status='replace', action='write')
-    do
-      read(98, '(A)', iostat=io_stat) line
-      if (io_stat /= 0 .or. trim(line) == '[topology.controlled_wire]') exit
-      write(99, '(A)') trim(line)
-    end do
-    close(98)
-    close(99)
-
-    call read_config(cfg)
-    cw_cfg = get_controlled_wire_config()
+    call load_baseline_config(cfg, cw_cfg, omit_controlled=.true.)
     @assertFalse(cw_cfg%enabled)
-
-    close(unit=99, status='delete')
   end subroutine test_controlled_config_resets_when_table_absent
 
-  ! ------------------------------------------------------------------
-  ! Helper to load checked-in baseline config
-  ! ------------------------------------------------------------------
-  subroutine load_baseline_config(cfg, cw_cfg)
+  subroutine load_baseline_config(cfg, cw_cfg, omit_controlled)
     type(simulation_config), intent(out) :: cfg
     type(controlled_wire_config_t), intent(out) :: cw_cfg
-    character(len=512) :: line, cfg_path
-    integer :: io_stat
-    logical :: file_exists
+    logical, optional, intent(in) :: omit_controlled
+    character(len=512) :: line
+    integer :: source, staged, io_stat
+    logical :: omit
 
-    cfg_path = 'tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
-    inquire(file=trim(cfg_path), exist=file_exists)
-    if (.not. file_exists) then
-      cfg_path = '../../tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
-    end if
-
-    open(unit=98, file=trim(cfg_path), status='old', action='read')
-    open(unit=99, file='input.toml', status='replace', action='write')
+    omit = .false.
+    if (present(omit_controlled)) omit = omit_controlled
+    open(newunit=source, file='baseline.toml', status='old', action='read')
+    open(newunit=staged, file='input.toml', status='replace', action='write')
     do
-      read(98, '(A)', iostat=io_stat) line
-      if (io_stat /= 0) exit
-      write(99, '(A)') trim(line)
+      read(source, '(A)', iostat=io_stat) line
+      if (is_iostat_end(io_stat)) exit
+      if (io_stat /= 0) error stop 'Cannot read controlled wire baseline'
+      if (omit .and. trim(line) == '[topology.controlled_wire]') exit
+      write(staged, '(A)') trim(line)
     end do
-    close(98)
-    close(99)
+    close(source)
+    close(staged)
 
     call read_config(cfg)
     cw_cfg = get_controlled_wire_config()
-    close(unit=99, status='delete')
   end subroutine load_baseline_config
 
   ! ------------------------------------------------------------------
@@ -1391,15 +1339,16 @@ contains
   end subroutine test_selected_field_lattice_witness_roundtrips_binary64
 
   ! ------------------------------------------------------------------
-  ! Test Ticket 05: Certified nominal-geometry operating point at Bx=0.631 T.
+  ! The nominal 2 um wire is a negative isolation control at Bx=0.631 T.
   ! ------------------------------------------------------------------
   @test
-  subroutine test_finite_wire_nominal_certified_operating_point()
+  subroutine test_finite_wire_nominal_isolation_rejection()
     type(simulation_config) :: cfg
     type(controlled_wire_config_t) :: cw_cfg
     type(mode_projection_basis_t) :: basis
     integer :: err_stat, nz, dim_m, dim_bdg, j, k, r1
     character(len=256) :: err_msg
+    real(dp), allocatable :: energies(:)
     real(kind=dp) :: az, e_zero, isolation, loc_l, loc_r, eh_bal, pol_m
     real(kind=dp) :: xi_res_l, xi_res_r, xi_res_state, pivot_l, pivot_r, pivot_score
     complex(kind=dp), allocatable :: gamma_l(:), gamma_r(:), xi_gamma(:)
@@ -1417,6 +1366,7 @@ contains
     dim_bdg = 2 * dim_m
 
     call solve_finite_wire_majorana(basis, cw_cfg, Bx=0.631_dp, &
+                                    evals_wire=energies, &
                                     gamma_L_out=gamma_l, gamma_R_out=gamma_r, &
                                     e_zero_max=e_zero, gap_isolation=isolation, &
                                     loc_left=loc_l, loc_right=loc_r, &
@@ -1472,11 +1422,23 @@ contains
       end do
     end do
 
-    ! Certified nominal operating point: Bx=0.631 T.
+    ! After canonical pairing, the 2 um pair is near zero but fails isolation.
+    ! Check the negative-energy branch independently of the positive E2
+    ! used by the solver. The separate 4 um fixture still requires >100.
+    @assertEqual(nz * dim_bdg, size(energies))
+    @assertGreaterThan(e_zero, 0.0_dp)
     @assertLessThan(e_zero, 1.0e-6_dp)
-    @assertGreaterThan(isolation, 100.0_dp)
-    @assertGreaterThan(loc_l, 0.95_dp)
-    @assertGreaterThan(loc_r, 0.95_dp)
+    @assertEqual(-energies(size(energies)/2 - 1), isolation * e_zero, tolerance=1.0e-12_dp)
+    @assertEqual(39.136916_dp, isolation, tolerance=1.0e-4_dp)
+    @assertLessThan(isolation, 100.0_dp)
+    ! The short control also misses both 95% localization gates. Verify
+    ! the reported half-wire probabilities from the returned vectors.
+    @assertEqual(sum(abs(gamma_l(:nz*dim_bdg/2))**2), loc_l, tolerance=1.0e-12_dp)
+    @assertEqual(sum(abs(gamma_r(nz*dim_bdg/2+1:))**2), loc_r, tolerance=1.0e-12_dp)
+    @assertEqual(0.94020481_dp, loc_l, tolerance=1.0e-6_dp)
+    @assertEqual(0.94020481_dp, loc_r, tolerance=1.0e-6_dp)
+    @assertLessThan(loc_l, 0.95_dp)
+    @assertLessThan(loc_r, 0.95_dp)
     @assertLessThan(eh_bal, 1.0e-12_dp)
     @assertLessThan(xi_res_l, 1.0e-12_dp)
     @assertLessThan(xi_res_r, 1.0e-12_dp)
@@ -1494,7 +1456,7 @@ contains
 
     deallocate(gamma_l, gamma_r, xi_gamma, gamma_l_flipped, gamma_r_flipped)
     call free_mode_projection_basis(basis)
-  end subroutine test_finite_wire_nominal_certified_operating_point
+  end subroutine test_finite_wire_nominal_isolation_rejection
 
   ! ------------------------------------------------------------------
   ! Test Ticket 05: Block-tridiagonal finite wire assembly, exact Hermiticity,

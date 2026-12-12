@@ -5,6 +5,7 @@ set -euo pipefail
 
 EXE="$(realpath "$1")"
 CONFIG="$(realpath "$2")"
+SCRIPT_DIR="$(dirname "$(realpath "$0")")"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
@@ -17,48 +18,38 @@ if ! "$EXE" > run.log 2>&1; then
     exit 1
 fi
 
-python3 - "$WORKDIR/output" <<'PY'
-import json
+python3 - "$WORKDIR/output" "$SCRIPT_DIR" <<'PY'
 import sys
 from pathlib import Path
 
-output = Path(sys.argv[1])
-expected = {
-    "bulk_bdg_dispersion.dat",
-    "bulk_bdg_spectral.dat",
-    "bulk_bdg_minigap_sweep.dat",
-    "finite_wire_spectrum.dat",
-    "finite_wire_majorana_profiles.dat",
-    "finite_wire_ldos_ends.dat",
-    "selected_field_lattice_witness.dat",
-    "topology_stage1_numerical_certificate.json",
-}
-actual = {path.name for path in output.iterdir() if path.is_file()}
-if actual != expected:
-    raise SystemExit(
-        f"FAIL: Stage 1 manifest mismatch; missing={sorted(expected - actual)}, "
-        f"extra={sorted(actual - expected)}"
-    )
+sys.path.insert(0, sys.argv[2])
+from benchmark_controlled_majorana_stage1 import _validate_artifacts
+from verify_majorana_observables import EXPECTED_ARTIFACTS
 
-empty = sorted(name for name in expected if (output / name).stat().st_size == 0)
-if empty:
-    raise SystemExit(f"FAIL: empty Stage 1 artifacts: {empty}")
-
-with (output / "topology_stage1_numerical_certificate.json").open() as handle:
-    certificate = json.load(handle)
-if certificate.get("schema") != "controlled-majorana-stage1-v1":
-    raise SystemExit(f"FAIL: unexpected certificate schema: {certificate.get('schema')!r}")
+certificate = _validate_artifacts(Path(sys.argv[1]))
+if certificate["artifacts"] != list(EXPECTED_ARTIFACTS):
+    raise SystemExit("FAIL: expected the full Stage 1 manifest including the lattice witness")
 if certificate.get("verdict") != "FAIL" or certificate.get("overall_pass") is not False:
     raise SystemExit(
         "FAIL: 2 um short-control fixture must preserve its valid FAIL verdict"
     )
-witness=certificate["selected_field_lattice"]
-if witness["source"] != "same_original_finite_wire_blocks" or witness["original_blocks_modified"] is not False:
-    raise SystemExit("FAIL: selected lattice provenance changed")
-if witness["original_class_d_certified"] is not False or witness["reference"]["physical_certificate"] is not False:
-    raise SystemExit("FAIL: canonical-reference diagnostic promoted to original-block physics")
-if "selected_field_lattice_witness.dat" not in certificate["artifacts"]:
-    raise SystemExit("FAIL: selected-field text witness absent from certificate manifest")
+metadata = certificate["metadata"]
+if (metadata["B_cert_T"], metadata["length_z_A"], metadata["a_z_A"]) != (0.631, 20000, 100):
+    raise SystemExit("FAIL: expected the nominal 200-site wire at 0.631 T")
+finite = certificate["tier3_finite_wire_majorana"]
+if finite["tolerances"]["gap_isolation_ratio_gt"] != 100:
+    raise SystemExit("FAIL: physical isolation threshold changed")
+if finite["pass"] is not False or not 0 < finite["gap_isolation_ratio"] < 100:
+    raise SystemExit("FAIL: near-zero pair must fail isolation in the 2 um wire")
+if not 0 < finite["near_zero_pair_max_eV"] < 1e-6:
+    raise SystemExit("FAIL: missing the short wire's near-zero pair")
+if finite["tolerances"]["localization_each_gt"] != 0.95:
+    raise SystemExit("FAIL: physical localization threshold changed")
+for side in ("left", "right"):
+    if not 0 < finite[f"localization_{side}_half"] < 0.95:
+        raise SystemExit(f"FAIL: 2 um wire should miss the {side} localization gate")
+if finite["tolerances"]["overlap_lt"] != 0.05 or not 0.05 <= finite["left_right_overlap"] <= 1:
+    raise SystemExit("FAIL: missing the 2 um wire overlap rejection")
 PY
 
 echo "PASS: controlled Majorana Stage 1 emitted all eight artifacts"

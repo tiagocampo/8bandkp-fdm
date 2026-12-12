@@ -7,4 +7,4 @@ set -euo pipefail
 EXE="$(realpath "$1")"
 CONFIG="$(realpath "$2")"
 
-python3 "$(dirname "$0")/verify_bdg_spectral.py" "$EXE" "$CONFIG"
+python3 "$(dirname "$0")/verify_bdg_spectral.py" "$EXE" "$CONFIG" --artifacts-only

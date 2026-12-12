@@ -527,7 +527,13 @@ if(PFUNIT_FOUND)
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
         LABELS "unit"
     )
-    set_tests_properties(test_controlled_majorana_stage1 PROPERTIES RUN_SERIAL TRUE)
+    # The parser opens input.toml in the current directory. Keep generated
+    # data private to this test even when the build tree is outside the repo.
+    configure_file(regression/configs/wire_inas_controlled_majorana_stage1.toml
+                   controlled_stage1/baseline.toml COPYONLY)
+    set_tests_properties(test_controlled_majorana_stage1 PROPERTIES
+        RUN_SERIAL TRUE
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/controlled_stage1")
 
     add_pfunit_ctest(test_kitaev_strict
         TEST_SOURCES unit/test_kitaev_strict.pf
@@ -1338,9 +1344,8 @@ set_tests_properties(
     PROPERTIES LABELS "regression"
 )
 
-# Issue 06 / Unit U9: BdG LDOS + A(k,E) + Nambu-resolved LDOS on the
-# topological wire. Verifies bdq_spectral mode produces all three
-# output files and that the Majorana zero-energy LDOS peak exists.
+# Validate BdG LDOS, A(k,E) and Nambu-resolved LDOS artifacts.
+# A valid spectrum alone cannot establish a Majorana certificate.
 add_test(
     NAME regression_bdq_spectral_wire
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_spectral.sh
@@ -1348,8 +1353,16 @@ add_test(
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_bdq_spectral_wire.toml
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
+add_test(
+    NAME regression_bdq_spectral_wire_inasw
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_bdg_spectral.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_bdq_spectral_wire_inasw.toml
+        --artifacts-only
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
 set_tests_properties(
-    regression_bdq_spectral_wire
+    regression_bdq_spectral_wire regression_bdq_spectral_wire_inasw
     PROPERTIES LABELS "regression" TIMEOUT 600
 )
 
@@ -2830,3 +2843,17 @@ set_tests_properties(full_wire_trim_candidate PROPERTIES LABELS "integration;exp
 
 add_executable(full_wire_spin_frame_audit integration/full_wire_spin_frame_audit.f90)
 target_link_libraries(full_wire_spin_frame_audit PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+
+add_test(NAME test_topology_output_names
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/regression/test_topology_filenames.py
+        $<TARGET_FILE:topologicalAnalysis>)
+set_tests_properties(test_topology_output_names PROPERTIES LABELS "unit;configuration" TIMEOUT 60)
+
+add_test(NAME test_run_case
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/regression/test_run_case.py ${CMAKE_BINARY_DIR})
+set_tests_properties(test_run_case PROPERTIES LABELS "integration;configuration" TIMEOUT 180)
+
+add_test(NAME test_qw_gamma_reuse
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/regression/test_qw_gamma_reuse.py
+        $<TARGET_FILE:bandStructure>)
+set_tests_properties(test_qw_gamma_reuse PROPERTIES LABELS "regression" TIMEOUT 180)

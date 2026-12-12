@@ -22,100 +22,107 @@ with patch.object(sys, 'argv', [str(path_basic), '/unused/executable', '/unused/
     spec_basic.loader.exec_module(basic)
 
 
-class MultiKSpectralStatusTest(unittest.TestCase):
-    def test_main_consumes_only_fresh_multik_run(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = root / 'input.toml'
-            cfg.write_text('')
-            out = root / 'output' / 'bdg_run_example'
-            out.mkdir(parents=True)
-            (out / 'bdg_spectral_status.dat').write_text('complete\nnk = 2\n1 -0.01\n2 0.01\n')
-            for i, k in ((1, -0.01), (2, 0.01)):
-                (out / f'bdg_ldos_k{i}.dat').write_text('1 -0.001 1\n2 0 2\n3 0.001 1\n')
-                (out / f'bdg_ldos_nambu_k{i}.dat').write_text('1 1 0\n2 1 0\n3 0 1\n')
-                (out / f'bdg_spectral_k{i}.dat').write_text(''.join(f'1 {k} {j} {e} 1\n' for j, e in enumerate((-0.001,0,0.001), 1)))
-            with patch.object(basic, 'CONFIG', cfg), patch.object(basic, 'run', return_value=root):
-                self.assertEqual(basic.main(), 2)
-                (root / 'output' / 'bdg_run_other').mkdir()
-                self.assertEqual(basic.main(), 1)
-
-    def test_complete_multik_is_inconclusive_and_validated(self):
-        with tempfile.TemporaryDirectory() as td:
-            out = Path(td)
-            (out / 'bdg_spectral_status.dat').write_text('complete\nnk = 2\n1 -0.01\n2 0.01\n')
-            for i, k in ((1, -0.01), (2, 0.01)):
-                (out / f'bdg_ldos_k{i}.dat').write_text('1 -0.001 1\n2 0 2\n3 0.001 1\n')
-                (out / f'bdg_ldos_nambu_k{i}.dat').write_text('1 1 0\n2 1 0\n3 0 1\n')
-                (out / f'bdg_spectral_k{i}.dat').write_text(''.join(f'1 {k} {j} {e} 1\n' for j, e in enumerate((-0.001,0,0.001), 1)))
-            self.assertEqual(basic.read_multik_output(out), 2)
-            status_path = out / 'bdg_spectral_status.dat'
-            complete = status_path.read_text()
-            status_path.write_text('in_progress\n')
-            with self.assertRaises(ValueError):
-                basic.read_multik_output(out)
-            status_path.write_text(complete)
-            missing = out / 'bdg_ldos_k2.dat'
-            saved = missing.read_text()
-            missing.unlink()
-            with self.assertRaises(OSError):
-                basic.read_multik_output(out)
-            missing.write_text(saved)
-            (out / 'bdg_spectral_k2.dat').write_text('1 0.5 1 0 1\n')
-            with self.assertRaises(ValueError):
-                basic.read_multik_output(out)
-
 class SpectralStatusTest(unittest.TestCase):
-    def test_basic_verifier_accepts_serialized_kz_rounding(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = root / 'input.toml'
-            cfg.write_text('')
-            out = root / 'output'
-            out.mkdir()
-            (out / 'bdg_spectral_status.dat').write_text('complete\nnk = 1\n1 0.01234567895\n')
-            (out / 'bdg_ldos.dat').write_text('1 -0.001 1\n1 0 1\n1 0.001 1\n')
-            (out / 'bdg_ldos_nambu.dat').write_text('1 1 0\n2 1 0\n3 0 1\n4 0 1\n')
-            (out / 'bdg_spectral.dat').write_text('1 0.0123456790 1 -0.001 1\n1 0.0123456790 2 0 1\n1 0.0123456790 3 0.001 1\n')
-            with patch.object(basic, 'CONFIG', cfg), patch.object(basic, 'run', return_value=root):
-                self.assertEqual(basic.main(), 2)
-    def test_basic_verifier_does_not_certify_flat_samples(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = root / 'input.toml'
-            cfg.write_text('')
-            out = root / 'output'
-            out.mkdir()
-            (out / 'bdg_ldos.dat').write_text('1 -0.001 1\n1 0 1\n1 0.001 1\n')
-            (out / 'bdg_ldos_nambu.dat').write_text('1 1 0\n2 1 0\n3 0 1\n4 0 1\n')
-            (out / 'bdg_spectral.dat').write_text('1 0 1 -0.001 1\n1 0 2 0 1\n1 0 3 0.001 1\n')
-            (out / 'bdg_spectral_status.dat').write_text('complete\nnk = 1\n1 0.0\n')
-            output = io.StringIO()
-            with patch.object(basic, 'CONFIG', cfg), patch.object(basic, 'run', return_value=root), \
-                 patch.object(basic, 'plot_bdg_ldos'), patch.object(basic, 'plot_bdg_ldos_nambu'), \
-                 patch.object(basic, 'plot_bdg_spectral'), contextlib.redirect_stdout(output):
-                status = basic.main()
-            self.assertEqual(status, 2)
+    def stage(self, momenta=(0.0,)):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.cfg = self.root / 'input.toml'
+        self.out = self.root / 'output'
+        self.out.mkdir()
+        self.cfg.write_text(f"""[wire]
+nx = 1
+ny = 1
+[bdg]
+kz = {momenta[0]}
+[topology]
+spectral_nk = {len(momenta)}
+spectral_k_min = {momenta[0]}
+spectral_k_max = {momenta[-1]}
+spectral_nE = 3
+spectral_E_min = -0.001
+spectral_E_max = 0.001
+""")
+        multi = len(momenta) > 1
+        out = self.out / 'bdg_run_example' if multi else self.out
+        out.mkdir(exist_ok=True)
+        status = ['complete', f'nk = {len(momenta)}']
+        for index, kz in enumerate(momenta, 1):
+            status.append(f'{index} {kz}')
+            suffix = f'_k{index}' if multi else ''
+            (out / f'bdg_ldos{suffix}.dat').write_text('1 -0.001 1\n1 0 1\n1 0.001 1\n')
+            (out / f'bdg_ldos_nambu{suffix}.dat').write_text(''.join(
+                f'{i} 0.0625 0\n' if i <= 8 else f'{i} 0 0.0625\n' for i in range(1, 17)))
+            (out / f'bdg_spectral{suffix}.dat').write_text(''.join(
+                f'1 {kz:.8e} {j} {e} 1\n' for j, e in enumerate((-0.001, 0, 0.001), 1)))
+        (out / 'bdg_spectral_status.dat').write_text('\n'.join(status) + '\n')
+        return out
+
+    def check_status(self, expected, *, artifacts_only=True):
+        output = io.StringIO()
+        with patch.object(basic, 'CONFIG', self.cfg), patch.object(basic, 'run', return_value=self.root), \
+             contextlib.redirect_stdout(output):
+            self.assertEqual(basic.main(artifacts_only=artifacts_only), expected, output.getvalue())
+        if expected != 1:
             self.assertIn('INCONCLUSIVE', output.getvalue())
             self.assertNotIn('PASS:', output.getvalue())
 
-    def test_basic_verifier_rejects_corrupt_spectral_rows(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = root / 'input.toml'
-            cfg.write_text('')
-            out = root / 'output'
-            out.mkdir()
-            (out / 'bdg_spectral_status.dat').write_text('complete\nnk = 1\n1 0.0\n')
-            (out / 'bdg_ldos.dat').write_text('1 -0.001 1\n1 0 1\n1 0.001 1\n')
-            (out / 'bdg_ldos_nambu.dat').write_text('1 1 0\n2 1 0\n3 0 1\n4 0 1\n')
-            with patch.object(basic, 'CONFIG', cfg), patch.object(basic, 'run', return_value=root):
-                for rows in ('1 0 1 -0.001 1\n1 0 2 0 nan\n1 0 3 0.001 1\n',
-                             '1 0 1 -0.001 1\n1 0 2 0 1\n1 0 3 0.001 1\nbad row\n',
-                             '1 0 1 -0.001 1\n1 0 2 0.0001 1\n1 0 3 0.001 1\n',
-                             '1 0.1 1 -0.001 1\n1 0.1 2 0 1\n1 0.1 3 0.001 1\n'):
-                    (out / 'bdg_spectral.dat').write_text(rows)
-                    self.assertEqual(basic.main(), 1)
+    def test_flat_samples_and_serialized_kz_rounding_remain_inconclusive(self):
+        for momenta in ((0.0,), (0.01234567895,), (-0.01, 0.01)):
+            with self.subTest(momenta=momenta):
+                self.stage(momenta)
+                self.check_status(2, artifacts_only=False)
+                self.check_status(0)
+
+    def test_incomplete_or_ambiguous_multik_run(self):
+        out = self.stage((-0.01, 0.01))
+        status = out / 'bdg_spectral_status.dat'
+        complete = status.read_text()
+        for text in ('in_progress\n', 'complete\nnk = 1\n1 -0.01\n', complete.replace('2 0.01', '2 0.02')):
+            status.write_text(text)
+            self.check_status(1)
+        status.write_text(complete)
+        missing = out / 'bdg_ldos_k2.dat'
+        saved = missing.read_text()
+        missing.unlink()
+        self.check_status(1)
+        missing.write_text(saved)
+        (self.out / 'bdg_run_other').mkdir()
+        self.check_status(1)
+
+    def test_configuration_controls_slice_and_sample_counts(self):
+        self.stage()
+        text = self.cfg.read_text()
+        for changed in (text.replace('nE = 3', 'nE = 5'), text.replace('ny = 1', 'ny = 2'),
+                        text.replace('kz = 0.0', 'kz = 0.1'), text.replace('E_max = 0.001', 'E_max = 0.002')):
+            self.cfg.write_text(changed)
+            self.check_status(1)
+
+    def test_corrupt_slices_fail_even_in_artifact_mode(self):
+        for momenta, suffix in (((0.0,), ''), ((-0.01, 0.01), '_k2')):
+            out = self.stage(momenta)
+            for name, before, after in (
+                ('spectral', ' 2 0 1', ' 2 0 nan'),
+                ('spectral', ' 2 0 1', ' 2 0 1\nbad row'),
+                ('spectral', ' 2 0 1', ' 2 0.0001 1'),
+                ('spectral', ' 2 0 1', ' 3 0 1'),
+                ('spectral', ' 2 0 1', ' 2 0 2'),
+                ('spectral', ' 2 0 1', ' 2 0 -1'),
+                ('spectral', f'{momenta[-1]:.8e}', '0.5'),
+                ('ldos', '1 0 1', '1 0 -1'),
+                ('ldos_nambu', '1 0.0625 0', '1 -0.0625 0'),
+                ('ldos_nambu', '1 0.0625 0', '1 0 0.0625'),
+                ('ldos_nambu', '1 0.0625 0', '1 0.125 0'),
+                ('ldos_nambu', '1 0.0625 0', '2 0.0625 0'),
+            ):
+                path = out / f'bdg_{name}{suffix}.dat'
+                original = path.read_text()
+                with self.subTest(path=path.name, replacement=after):
+                    self.assertIn(before, original)
+                    path.write_text(original.replace(before, after, 1))
+                    self.check_status(1)
+                path.write_text(original)
+
     def test_spectral_overrides_are_confined_to_topology(self):
         text = ('[bdg]\nB_vec = [0, 0, 0]\n[other]\nspectral_eta = 9.0\n'
                 '[topology]\nmode = "x"\nspectral_eta = 0.75\n'

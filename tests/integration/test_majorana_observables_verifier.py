@@ -444,6 +444,127 @@ class ExecutionProvenanceTests(unittest.TestCase):
             validate_execution_provenance(measured["metadata"])
 
 
+class SelectedLatticeTests(unittest.TestCase):
+    def setUp(self):
+        self.cert = _certificate()
+        self.cert.update(status="FAIL", verdict="FAIL", overall_pass=False)
+        self.cert["metadata"].update(finite_solver="DENSE",
+                                     finite_ldos_method="full dense eigensystem spectral sum")
+        self.cert["artifacts"].insert(-1, "selected_field_lattice_witness.dat")
+        self.cert["selected_field_lattice"] = {
+            "source": "same_original_finite_wire_blocks", "original_blocks_modified": False,
+            "original_class_d_certified": False, "field_T": 0.631, "pitch_A": 100.0,
+            "trim_candidate": -1, "trim_status": 0, "gap_status": 0, "evaluation_count": 51,
+            "global_gap_certified": True, "global_gap_eV": [1e-6, 9e-6],
+            "reference": {
+                "scope": "canonical_reference", "physical_certificate": False, "status": 0,
+                "endpoints_certified": True, "gap_certified": True, "resolved": True,
+                "pf_zero": [-2e-7, -1e-7], "pf_pi": [0.1, 0.2], "sign_product": -1,
+                "phs_defect_bound_eV": [0.0, 1e-8], "gap_eV": [9e-7, 1e-5],
+            },
+        }
+        finite = self.cert["tier3_finite_wire_majorana"]
+        finite["pass"] = False
+        finite["gap_isolation_ratio"] = 39.136916
+        finite["ldos"].update(window_source="same_block_global_gap_upper_bound",
+                              window_valid=True, continuous_coverage_certified=False,
+                              sample_enclosures_certified=False, bulk_gap_window_max_abs_eV=4.5e-6)
+
+    def test_rejected_control_still_requires_consistent_witness(self):
+        self.assertFalse(validate_certificate_shape(self.cert)["overall_pass"])
+        with self.assertRaisesRegex(VerificationError, "verdict is FAIL"):
+            validate_certificate(self.cert)
+        for key, value in (("sign_product", 1), ("physical_certificate", True),
+                           ("gap_eV", [1e-6, 9e-6]), ("pf_zero", [1e-6, -1e-6])):
+            with self.subTest(key=key), self.assertRaises(VerificationError):
+                bad = deepcopy(self.cert)
+                bad["selected_field_lattice"]["reference"][key] = value
+                validate_certificate_shape(bad)
+
+    def test_certified_gap_requires_positive_pitch_and_three_evaluations(self):
+        lattice = self.cert["selected_field_lattice"]
+        for count in (0, 1, 2):
+            lattice["evaluation_count"] = count
+            with self.assertRaisesRegex(VerificationError, "invalid certified global gap"):
+                validate_certificate_shape(self.cert)
+        lattice["evaluation_count"] = 3
+        validate_certificate_shape(self.cert)
+        for pitch in (0, -1):
+            lattice["pitch_A"] = self.cert["metadata"]["a_z_A"] = pitch
+            with self.assertRaisesRegex(VerificationError, "pitch must be positive"):
+                validate_certificate_shape(self.cert)
+
+    def test_selected_window_excludes_plot_only_samples(self):
+        from verify_majorana_observables import _lattice_fields
+
+        self.cert.update(status="PASS", verdict="PASS", overall_pass=True)
+        finite = self.cert["tier3_finite_wire_majorana"]
+        finite["pass"] = True
+        finite["gap_isolation_ratio"] = 400.0
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            _write_comparison_artifacts(output)
+            (output / EXPECTED_ARTIFACTS[-1]).write_text(json.dumps(self.cert))
+            witness = output / "selected_field_lattice_witness.dat"
+            fields = _lattice_fields(self.cert)
+            lines = []
+            for key, value in fields.items():
+                if type(value) is bool:
+                    value = "T" if value else "F"
+                lines.append(f"{key} = {value}")
+            witness.write_text("\n".join(lines))
+
+            ldos = output / "finite_wire_ldos_ends.dat"
+            samples = ldos.read_text().splitlines()
+            samples[51] = "-1e-5 1 1 1"
+            samples.insert(53, "4.5e-6 1 0 1")
+            samples.insert(52, "-4.5e-6 1 0 1")
+            ldos.write_text("\n".join(samples))
+            for override in (None, ldos):
+                result = verify_outputs(output, ldos=override)
+                self.assertEqual(0.0, result["ldos"]["center_gap_max_ldos"])
+            samples[52] = "-4.5e-6 1 1 1"
+            ldos.write_text("\n".join(samples))
+            with self.assertRaisesRegex(VerificationError, "maximum center LDOS"):
+                verify_outputs(output)
+            witness.write_text("\n".join(lines + [lines[0]]))
+            with self.assertRaisesRegex(VerificationError, "lattice witness differs"):
+                verify_outputs(output)
+
+    def test_feast_cannot_claim_tier_two(self):
+        self.cert["metadata"].update(finite_solver="FEAST", solver="native FEAST ENERGY windows",
+                                     finite_ldos_method="complete recursive block resolvent")
+        with self.assertRaisesRegex(VerificationError, "FEAST"):
+            validate_certificate_shape(self.cert)
+        self.cert["tier2_bulk_bdg"]["pass"] = False
+        self.assertFalse(validate_certificate_shape(self.cert)["overall_pass"])
+
+    def test_selected_window_requires_both_extra_samples(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            _write_comparison_artifacts(output)
+            path = output / "finite_wire_ldos_ends.dat"
+            with self.assertRaisesRegex(VerificationError, "103 data rows"):
+                validate_stage1_artifact(path, path.name, self.cert)
+            lines = path.read_text().splitlines()
+            lines.insert(53, "4.5e-6 1 0 1")
+            lines.insert(52, "-4.5e-6 1 0 1")
+            path.write_text("\n".join(lines))
+            self.assertEqual(103, len(validate_stage1_artifact(path, path.name, self.cert)))
+            lines[52] = "-4.0e-6 1 0 1"
+            path.write_text("\n".join(lines))
+            with self.assertRaisesRegex(VerificationError, "LDOS samples"):
+                validate_stage1_artifact(path, path.name, self.cert)
+
+    def test_relaxed_self_reported_isolation_cannot_pass(self):
+        bad = _certificate()
+        finite = bad["tier3_finite_wire_majorana"]
+        finite["gap_isolation_ratio"] = 100.0
+        finite["tolerances"]["gap_isolation_ratio_gt"] = 1.0
+        with self.assertRaisesRegex(VerificationError, "Majorana observable gate"):
+            validate_certificate(bad)
+
+
 class BenchmarkHarnessTests(unittest.TestCase):
     def test_measurement_summary_uses_recorded_host_and_core_count(self) -> None:
         summary = format_measurement({
