@@ -14,15 +14,15 @@ num_cb = 8
 num_vb = 16
 
 [wire]
-nx = 11
-ny = 11
+nx = 5
+ny = 5
 dx = 3.0
 dy = 3.0
 
 [wire.geometry]
 shape = "rectangle"
-width = 33.0
-height = 33.0
+width = 12.0
+height = 12.0
 
 [[region]]
 material = "GaAs"
@@ -32,6 +32,4 @@ outer = 100.0
 
 [solver]
 method = "DENSE"
-mode = "ENERGY"
-emin = -1.5
-emax = 2.0
+mode = "FULL"

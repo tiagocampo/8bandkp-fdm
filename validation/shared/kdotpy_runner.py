@@ -67,7 +67,7 @@ def run_bulk_single(material, kx=0.0, ky=0.0, kz=0.0):
 
 
 def run_qw(barrier_material, well_material, l_well_nm, l_barrier_nm,
-           k_points, zres=0.25, neig=50, energy=0.0):
+           k_points, zres=0.25, neig=50, energy=0.0, *, rel_strain=0.0):
     """Run QW 8-band k.p calculation for a list of in-plane k-points.
 
     Args:
@@ -79,20 +79,21 @@ def run_qw(barrier_material, well_material, l_well_nm, l_barrier_nm,
         zres: grid resolution in nm
         neig: number of eigenvalues to compute
         energy: target energy for shift-and-invert (meV)
+        rel_strain: kdotpy strain convention. "none" disables strain in every
+            layer. The historical default 0.0 matches the lattice to the well.
 
     Returns:
         list of numpy arrays, each with eigenvalues in meV (ascending)
     """
     init_kdotpy()
 
-    total_length = 2 * l_barrier_nm + l_well_nm
     pp = PhysParams(
         kdim=2,
         m_layers=[barrier_material, well_material, barrier_material],
         l_layers=[l_barrier_nm, l_well_nm, l_barrier_nm],
         norbitals=8,
         zres=zres,
-        rel_strain=0.0,
+        rel_strain=rel_strain,
     )
 
     results = []

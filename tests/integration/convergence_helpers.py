@@ -8,9 +8,26 @@ Complements star_helpers.py (which provides Fortran I/O and parsers).
 """
 
 import json
+import math
 import os
+import tempfile
 
 import numpy as np
+
+
+def _sorted_samples(h_vals, obs_vals, order):
+    """Reject unusable samples before any convergence arithmetic."""
+    h = np.asarray(h_vals, dtype=float)
+    E = np.asarray(obs_vals, dtype=float)
+    if (h.ndim != 1 or E.ndim != 1 or len(h) != len(E) or len(h) < 2
+            or not np.isfinite(h).all() or not np.isfinite(E).all()
+            or np.any(h <= 0) or not np.isfinite(order) or order <= 0):
+        raise ValueError('Need matching finite samples, positive spacings and order')
+    idx = np.argsort(h)
+    h, E = h[idx], E[idx]
+    if np.any(np.diff(h) <= 0):
+        raise ValueError('Grid spacings must be distinct')
+    return h, E
 
 
 # ---------------------------------------------------------------------------
@@ -34,25 +51,14 @@ def richardson_extrapolate(h_vals, obs_vals, order=2):
     Raises:
         ValueError: if fewer than 2 data points provided
     """
-    h = np.asarray(h_vals, dtype=float)
-    E = np.asarray(obs_vals, dtype=float)
-
-    if len(h) < 2:
-        raise ValueError("Need at least 2 data points for Richardson extrapolation")
-
-    # Sort by h ascending (finest grid first)
-    idx = np.argsort(h)
-    h = h[idx]
-    E = E[idx]
+    h, E = _sorted_samples(h_vals, obs_vals, order)
 
     # Use the two finest grids
     h1, h2 = h[0], h[1]
     E1, E2 = E[0], E[1]
 
     p = order
-    ratio = (h2 / h1) ** p - 1.0
-    if abs(ratio) < 1e-12:
-        return E1
+    ratio = np.expm1(p * (np.log(h2) - np.log(h1)))
 
     return E1 + (E1 - E2) / ratio
 
@@ -75,12 +81,7 @@ def richardson_extrapolate_3grid(h_vals, obs_vals, order=2):
     Returns:
         Extrapolated value using three finest grids
     """
-    h = np.asarray(h_vals, dtype=float)
-    E = np.asarray(obs_vals, dtype=float)
-
-    idx = np.argsort(h)
-    h = h[idx]
-    E = E[idx]
+    h, E = _sorted_samples(h_vals, obs_vals, order)
 
     if len(h) < 3:
         return richardson_extrapolate(h, E, order)
@@ -89,12 +90,10 @@ def richardson_extrapolate_3grid(h_vals, obs_vals, order=2):
     r1 = richardson_extrapolate(h[:2], E[:2], order)
     r2 = richardson_extrapolate(h[1:3], E[1:3], order)
 
-    # Second Richardson: eliminate O(h^{2p})
-    # After first round, effective spacing ratio is (h[1]/h[0])^{2p}
-    hr = (h[1] / h[0]) ** (2 * order)
-    denom = hr - 1.0
-    if abs(denom) < 1e-12:
-        return r1
+    # For E=E0+a*x+b*x^2, x=h^p, pair intercepts are
+    # r1=E0-b*x0*x1 and r2=E0-b*x1*x2. Eliminate b using
+    # x2/x0, which equals (x1/x0)^2 only on geometric grids.
+    denom = np.expm1(order * (np.log(h[2]) - np.log(h[0])))
     return r1 + (r1 - r2) / denom
 
 
@@ -121,15 +120,7 @@ def compute_gci(h_vals, obs_vals, order=2, safety_factor=1.25):
     Returns:
         GCI as a fraction, or None if computation fails
     """
-    h = np.asarray(h_vals, dtype=float)
-    E = np.asarray(obs_vals, dtype=float)
-
-    if len(h) < 2:
-        return None
-
-    idx = np.argsort(h)
-    h = h[idx]
-    E = E[idx]
+    h, E = _sorted_samples(h_vals, obs_vals, order)
 
     h1, h2 = h[0], h[1]
     E1, E2 = E[0], E[1]
@@ -139,7 +130,7 @@ def compute_gci(h_vals, obs_vals, order=2, safety_factor=1.25):
         return None
 
     p = order
-    denominator = E1 * (r ** p - 1.0)
+    denominator = E1 * np.expm1(p * (np.log(h2) - np.log(h1)))
     if abs(denominator) < 1e-30:
         return None
 
@@ -151,12 +142,11 @@ def compute_gci(h_vals, obs_vals, order=2, safety_factor=1.25):
 # ---------------------------------------------------------------------------
 
 def extract_convergence_rates(h_vals, obs_vals, order=2):
-    """Extract pairwise convergence rates between consecutive grid levels.
+    """Extract power-law orders from consecutive grid triples.
 
-    For consecutive grids i, i+1 (h_i < h_{i+1}):
-        p_obs = log(|E_i - E_{i+1}| / |E_{i+1} - E_{i+2}|) / log(h_{i+1}/h_i)
-
-    Uses three consecutive levels to estimate rate.
+    Fit E(h)=E0+c*h^p to each consecutive triple, allowing unequal
+    spacing ratios. Triples without a positive monotone power-law fit
+    have no estimated rate; a missing rate cannot satisfy a rate assertion.
 
     Args:
         h_vals: grid spacing values
@@ -167,27 +157,40 @@ def extract_convergence_rates(h_vals, obs_vals, order=2):
         list of (h_mid, rate) tuples for each consecutive triple,
         or empty list if fewer than 3 points
     """
-    h = np.asarray(h_vals, dtype=float)
-    E = np.asarray(obs_vals, dtype=float)
-
-    idx = np.argsort(h)
-    h = h[idx]
-    E = E[idx]
+    h, E = _sorted_samples(h_vals, obs_vals, order)
 
     if len(h) < 3:
         return []
 
     rates = []
     for i in range(len(h) - 2):
-        e21 = abs(E[i+1] - E[i])
-        e32 = abs(E[i+2] - E[i+1])
-        r21 = h[i+1] / h[i]
-
-        if e21 < 1e-30 or e32 < 1e-30:
+        e21 = E[i+1] - E[i]
+        e32 = E[i+2] - E[i+1]
+        if e21 == 0 or e32 == 0 or np.sign(e21) != np.sign(e32):
+            continue
+        a = math.log(h[i+1]) - math.log(h[i])
+        b = math.log(h[i+2]) - math.log(h[i+1])
+        target = math.log(abs(e32)) - math.log(abs(e21))
+        # (h2^p-h1^p)/(h1^p-h0^p) = exp(p*a)*expm1(p*b)/expm1(p*a).
+        # Its positive-p range starts at b/a and is strictly increasing.
+        if target <= math.log(b/a):
             continue
 
-        rate = np.log(e32 / e21) / np.log(r21)
-        rates.append((h[i+1], rate))
+        def log_ratio(p):
+            def log_expm1(x):
+                return math.log(math.expm1(x)) if x < 50 else x + math.log1p(-math.exp(-x))
+            return p*a + log_expm1(p*b) - log_expm1(p*a)
+
+        low, high = 0.0, 1.0
+        while log_ratio(high) < target:
+            high *= 2
+        for _ in range(80):
+            mid = (low + high)/2
+            if log_ratio(mid) < target:
+                low = mid
+            else:
+                high = mid
+        rates.append((h[i+1], (low+high)/2))
 
     return rates
 
@@ -195,8 +198,8 @@ def extract_convergence_rates(h_vals, obs_vals, order=2):
 def max_convergence_rate(h_vals, obs_vals, order=2):
     """Maximum observed convergence rate across all consecutive grid pairs.
 
-    Uses the max-rate strategy: round-off causes rates to drop, never increase,
-    so the maximum is the best estimator of the true asymptotic rate.
+    This is a descriptive maximum, not an asymptotic-order certificate.
+    Roundoff, cancellation and changing boundaries can increase or decrease it.
 
     Args:
         h_vals: grid spacing values
@@ -319,9 +322,26 @@ def write_convergence_json(results, output_path):
         results: dict with convergence data
         output_path: path to output JSON file
     """
-    os.makedirs(os.path.dirname(output_path) if os.path.dirname(output_path) else '.', exist_ok=True)
-    with open(output_path, 'w') as f:
-        json.dump(results, f, indent=2)
+    directory = os.path.dirname(output_path) or '.'
+    os.makedirs(directory, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w',
+            encoding='utf-8',
+            dir=directory,
+            prefix=f'.{os.path.basename(output_path)}.',
+            suffix='.tmp',
+            delete=False,
+        ) as handle:
+            temporary_path = handle.name
+            json.dump(results, handle, indent=2, allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, output_path)
+    finally:
+        if temporary_path is not None and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
 
 
 def make_convergence_report(system, observable, h_vals, obs_vals, order=2,
@@ -341,18 +361,14 @@ def make_convergence_report(system, observable, h_vals, obs_vals, order=2,
     Returns:
         dict with all convergence diagnostics
     """
-    h = np.asarray(h_vals, dtype=float)
-    E = np.asarray(obs_vals, dtype=float)
-
-    # Sort by h ascending so all analysis and output use consistent order
-    idx = np.argsort(h)
-    h = h[idx]
-    E = E[idx]
+    h, E = _sorted_samples(h_vals, obs_vals, order)
 
     report = {
         'system': system,
         'observable': observable,
         'fd_order': order,
+        'rate_model': 'E(h)=E0+c*h^p on each monotone triple; unequal ratios allowed',
+        'asymptotic_order_certified': False,
         'grid_data': [
             {'h': float(h[i]), 'value': float(E[i])}
             for i in range(len(h))
@@ -386,9 +402,9 @@ def make_convergence_report(system, observable, h_vals, obs_vals, order=2,
     report['max_observed_rate'] = float(max_rate)
 
     # Rate assertion
-    if theoretical_rate is not None and max_rate > 0:
+    if theoretical_rate is not None:
         if rate_tolerance is not None:
-            rate_pass = bool(abs(max_rate - theoretical_rate) <= rate_tolerance)
+            rate_pass = bool(all_rates and abs(max_rate - theoretical_rate) <= rate_tolerance)
             report['rate_assertion'] = {
                 'theoretical': float(theoretical_rate),
                 'observed_max': float(max_rate),
@@ -405,8 +421,10 @@ def make_convergence_report(system, observable, h_vals, obs_vals, order=2,
     failures = []
     if not mono:
         failures.append('non-monotonic convergence')
-    if theoretical_rate is not None and rate_tolerance is not None and max_rate > 0:
-        if abs(max_rate - theoretical_rate) > rate_tolerance:
+    if theoretical_rate is not None and rate_tolerance is not None:
+        if not all_rates:
+            failures.append('no positive monotone power-law rate could be estimated')
+        elif abs(max_rate - theoretical_rate) > rate_tolerance:
             failures.append(f'rate {max_rate:.2f} outside tolerance of {theoretical_rate} +/- {rate_tolerance}')
     if gci is not None and gci > gci_threshold:
         failures.append(f'GCI {gci*100:.1f}% exceeds {gci_threshold*100:.0f}%')

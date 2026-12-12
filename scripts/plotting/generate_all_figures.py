@@ -29,6 +29,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import tomllib
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -56,6 +57,13 @@ CONFIG_DIR = REPO_ROOT / "tests" / "regression" / "configs"
 FIGURE_DIR = REPO_ROOT / "docs" / "figures"
 LECTURE_FIG_DIR = REPO_ROOT / "docs" / "lecture" / "figures"
 INPUT_CFG = REPO_ROOT / "input.toml"
+
+sys.path.insert(0, str(REPO_ROOT / "tests" / "integration"))
+from star_helpers import (  # noqa: E402
+    parse_eigenvalues as _parse_eigenvalue_rows,
+    parse_parts as _parse_parts_blocks,
+    run_executable_capture,
+)
 
 # Derived-figure constants
 BOHR_MAGNETON_MEV_PER_T = 5.7883818060e-2
@@ -152,16 +160,12 @@ def run_executable(
     timeout: int = 300,
 ) -> subprocess.CompletedProcess:
     """Copy config to input.toml, run executable, return CompletedProcess."""
-    # Copy config file
-    shutil.copy2(str(config_path), str(cwd / "input.toml"))
     print(f"  [{label}] Running {exe.name} ...")
     t0 = time.time()
-    result = subprocess.run(
-        [str(exe)],
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        errors="replace",
+    result, _ = run_executable_capture(
+        exe,
+        config_path,
+        cwd,
         timeout=timeout,
     )
     elapsed = time.time() - t0
@@ -183,28 +187,43 @@ def snapshot_output_dir(output_dir: Path, snapshot_dir: Path) -> Path:
 
 
 def config_with_overrides(config_path: Path, overrides: Dict[str, str], tag: str) -> Path:
-    """Write a temporary config with simple `key: value` overrides."""
+    """Write a temporary TOML config with simple scalar overrides."""
     lines = config_path.read_text().splitlines()
     updated = []
     seen: set[str] = set()
+    section = ""
     for line in lines:
         stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped.strip("[]")
         replaced = False
-        for key, value in overrides.items():
-            if stripped.startswith(f"{key}:"):
-                updated.append(f"{key}: {value}")
-                seen.add(key)
+        for selector, value in overrides.items():
+            target_section, _, key = selector.rpartition(".")
+            if selector in seen or (target_section and section != target_section):
+                continue
+            if stripped.startswith(f"{key} ="):
+                updated.append(f"{key} = {value}")
+                seen.add(selector)
                 replaced = True
                 break
         if not replaced:
             updated.append(line)
-    for key, value in overrides.items():
-        if key not in seen:
-            updated.append(f"{key}: {value}")
-    tmp_cfg = REPO_ROOT / "tmp" / f"{tag}.cfg"
+    for selector, value in overrides.items():
+        if selector not in seen:
+            target_section, _, key = selector.rpartition(".")
+            if target_section:
+                raise KeyError(f"{selector} not found in {config_path}")
+            updated.append(f"{key} = {value}")
+    tmp_cfg = REPO_ROOT / "tmp" / f"{tag}.toml"
     tmp_cfg.parent.mkdir(parents=True, exist_ok=True)
-    tmp_cfg.write_text("\n".join(updated) + "\n")
-    return tmp_cfg
+    return write_toml_config(tmp_cfg, "\n".join(updated) + "\n")
+
+
+def write_toml_config(config_path: Path, contents: str) -> Path:
+    """Validate and write a generated executable config."""
+    tomllib.loads(contents)
+    config_path.write_text(contents)
+    return config_path
 
 
 def parse_eigenvalues(output_dir: Path) -> Tuple[np.ndarray, np.ndarray]:
@@ -217,26 +236,24 @@ def parse_eigenvalues(output_dir: Path) -> Tuple[np.ndarray, np.ndarray]:
     eig : 2-D array (n_bands, n_kpoints)
     """
     path = output_dir / "eigenvalues.dat"
-    if not path.exists():
-        raise FileNotFoundError(f"{path} not found")
-    data = np.loadtxt(str(path), comments="#")
-    if data.ndim == 1:
-        data = data.reshape(1, -1)
+    rows = _parse_eigenvalue_rows(path)
+    if not rows:
+        raise ValueError(f"No eigenvalue data found in {path}")
+    n_values = len(rows[0][1])
+    if any(len(values) != n_values for _, values in rows):
+        raise ValueError(f"Inconsistent eigenvalue row widths in {path}")
+    data = np.array([[k, *values] for k, values in rows], dtype=float)
     k_vals = data[:, 0]
     eig = data[:, 1:].T  # (n_bands, n_kpoints)
     return k_vals, eig
 
 
 def read_config_scalar(config_path: Path, key: str) -> float:
-    """Read a scalar value from `key: value` config lines."""
-    with open(config_path) as fh:
-        for raw_line in fh:
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if line.startswith(f"{key}:"):
-                return float(line.split(":", 1)[1].strip().split()[0])
-    raise KeyError(f"{key} not found in {config_path}")
+    """Read a scalar from a dotted TOML key."""
+    value = tomllib.loads(config_path.read_text())
+    for part in key.split("."):
+        value = value[part]
+    return float(value)
 
 
 def read_config_int(config_path: Path, key: str) -> int:
@@ -276,31 +293,7 @@ def parse_parts(output_dir: Path, k_index: int = 0) -> np.ndarray:
     if not path.exists():
         raise FileNotFoundError(f"{path} not found")
 
-    blocks: list[np.ndarray] = []
-    current: list[list[float]] = []
-
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if line.startswith("#"):
-                # New k-point block header
-                if current:
-                    blocks.append(np.array(current))
-                    current = []
-                continue
-            if line == "":
-                if current:
-                    blocks.append(np.array(current))
-                    current = []
-                continue
-            vals = [float(x) for x in line.split()]
-            current.append(vals)
-
-    if current:
-        blocks.append(np.array(current))
-
-    if not blocks:
-        raise ValueError(f"No data blocks found in {path}")
+    blocks = _parse_parts_blocks(path)
 
     if k_index >= len(blocks):
         raise IndexError(
@@ -464,35 +457,15 @@ def parse_parts_all_k(output_dir: Path) -> Tuple[np.ndarray, List[float]]:
         raise FileNotFoundError(f"{path} not found")
 
     k_values: list[float] = []
-    all_parts: list[np.ndarray] = []
-    current: list[list[float]] = []
 
     with open(path) as f:
         for line in f:
             line = line.strip()
             if line.startswith("# k ="):
-                # Save previous block
-                if current:
-                    all_parts.append(np.array(current))
-                    current = []
                 # Parse k value
                 k_val = float(line.split("=")[1].strip())
                 k_values.append(k_val)
-                continue
-            if line.startswith("#"):
-                continue
-            if line == "":
-                if current:
-                    all_parts.append(np.array(current))
-                    current = []
-                continue
-            vals = [float(x) for x in line.split()]
-            current.append(vals)
-
-    if current:
-        all_parts.append(np.array(current))
-
-    return k_values, all_parts
+    return k_values, _parse_parts_blocks(path)
 
 
 def parse_potential_profile(output_dir: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -720,7 +693,7 @@ def parse_convergence_from_stdout(stdout: str) -> Tuple[List[int], List[float]]:
 def fig_bulk_gaas_bands(output_dir: Path) -> None:
     """bulk_gaas_bands.png: 8-band E(k) dispersion from bulk GaAs."""
     print("[figure] bulk_gaas_bands")
-    cfg = CONFIG_DIR / "bulk_gaas_kx.cfg"
+    cfg = CONFIG_DIR / "bulk_gaas_kx.toml"
     run_executable(EXE_BAND, cfg, REPO_ROOT, label="bulk_gaas_kx")
     k_vals, eig = parse_eigenvalues(output_dir)
 
@@ -793,7 +766,7 @@ def fig_bulk_gaas_parts(output_dir: Path) -> None:
     """bulk_gaas_parts.png: band character at Gamma from bulk."""
     print("[figure] bulk_gaas_parts")
     # Always re-run bulk to ensure correct output (shared output dir gets overwritten)
-    cfg = CONFIG_DIR / "bulk_gaas_kx.cfg"
+    cfg = CONFIG_DIR / "bulk_gaas_kx.toml"
     run_executable(EXE_BAND, cfg, REPO_ROOT, label="bulk_gaas_kx")
     parts = parse_parts(output_dir)
 
@@ -836,7 +809,7 @@ def fig_bulk_gaas_parts(output_dir: Path) -> None:
 def fig_bulk_gaas_parts_vs_k(output_dir: Path) -> None:
     """bulk_gaas_parts_vs_k.png: band character evolution along k."""
     print("[figure] bulk_gaas_parts_vs_k")
-    cfg = CONFIG_DIR / "bulk_gaas_kxky.cfg"
+    cfg = CONFIG_DIR / "bulk_gaas_kxky.toml"
     run_executable(EXE_BAND, cfg, REPO_ROOT, label="bulk_gaas_kxky")
     k_values, all_parts = parse_parts_all_k(output_dir)
 
@@ -888,7 +861,7 @@ def fig_bulk_gaas_parts_vs_k(output_dir: Path) -> None:
 def fig_bulk_gaas_bands_110(output_dir: Path) -> None:
     """bulk_gaas_bands_110.png: E(k) along [110] (kxky)."""
     print("[figure] bulk_gaas_bands_110")
-    cfg = CONFIG_DIR / "bulk_gaas_kxky.cfg"
+    cfg = CONFIG_DIR / "bulk_gaas_kxky.toml"
     run_executable(EXE_BAND, cfg, REPO_ROOT, label="bulk_gaas_kxky")
     k_vals, eig = parse_eigenvalues(output_dir)
 
@@ -911,7 +884,7 @@ def fig_bulk_gaas_warping(output_dir: Path) -> None:
     """bulk_gaas_warping.png: valence band E(k) comparing [100] vs [110]."""
     print("[figure] bulk_gaas_warping")
     # [100] direction
-    cfg_100 = CONFIG_DIR / "bulk_gaas_kx.cfg"
+    cfg_100 = CONFIG_DIR / "bulk_gaas_kx.toml"
     run_executable(EXE_BAND, cfg_100, REPO_ROOT, label="bulk_gaas_kx_100")
     k_100, eig_100 = parse_eigenvalues(output_dir)
     # Save before [110] run overwrites
@@ -919,7 +892,7 @@ def fig_bulk_gaas_warping(output_dir: Path) -> None:
     k_100_saved = k_100.copy()
 
     # [110] direction (kxky)
-    cfg_110 = CONFIG_DIR / "bulk_gaas_kxky.cfg"
+    cfg_110 = CONFIG_DIR / "bulk_gaas_kxky.toml"
     run_executable(EXE_BAND, cfg_110, REPO_ROOT, label="bulk_gaas_kxky_110")
     k_110, eig_110 = parse_eigenvalues(output_dir)
 
@@ -960,7 +933,7 @@ def fig_bulk_gaas_warping(output_dir: Path) -> None:
 def fig_bulk_gaas_strained_bands(output_dir: Path) -> None:
     """bulk_gaas_strained_bands.png: strained GaAs on InP substrate."""
     print("[figure] bulk_gaas_strained_bands")
-    cfg = CONFIG_DIR / "bulk_gaas_strained.cfg"
+    cfg = CONFIG_DIR / "bulk_gaas_strained.toml"
     run_executable(EXE_BAND, cfg, REPO_ROOT, label="bulk_gaas_strained")
     k_vals, eig = parse_eigenvalues(output_dir)
 
@@ -984,14 +957,14 @@ def fig_bulk_gaas_strain_comparison(output_dir: Path) -> None:
     print("[figure] bulk_gaas_strain_comparison")
 
     # Unstrained
-    cfg_free = CONFIG_DIR / "bulk_gaas_kxky.cfg"
+    cfg_free = CONFIG_DIR / "bulk_gaas_kxky.toml"
     run_executable(EXE_BAND, cfg_free, REPO_ROOT, label="bulk_gaas_unstrained")
     k_free, eig_free = parse_eigenvalues(output_dir)
     eig_free_saved = eig_free.copy()
     k_free_saved = k_free.copy()
 
     # Strained
-    cfg_strain = CONFIG_DIR / "bulk_gaas_strained.cfg"
+    cfg_strain = CONFIG_DIR / "bulk_gaas_strained.toml"
     run_executable(EXE_BAND, cfg_strain, REPO_ROOT, label="bulk_gaas_strained_cmp")
     k_strain, eig_strain = parse_eigenvalues(output_dir)
 
@@ -1343,29 +1316,19 @@ def fig_qw_strained_band_edges(output_dir: Path) -> None:
 
     # --- Build a minimal config and run the QW (unstrained) ---
     # Layer geometry: AlSbW [-250,250], GaSbW [-135,135], InAsW [-35,35]
-    cfg_text = (
-        "waveVector: k0\n"
-        "waveVectorMax: 0.0\n"
-        "waveVectorStep: 0\n"
-        "confinement:  1\n"
-        "FDstep: 201\n"
-        "FDorder: 4\n"
-        "numLayers:  3\n"
-        "material1: AlSbW -250 250 0\n"
-        "material2: GaSbW -135 135 0.2414\n"
-        "material3: InAsW -35 35 -0.0914\n"
-        "numcb: 4\n"
-        "numvb: 8\n"
-        "ExternalField: 0  EF\n"
-        "EFParams: 0.0\n"
-        "whichBand: 0\n"
-        "bandIdx: 1\n"
-        "SC: 0\n"
-        "strain: F\n"
-        "strainSubstrate: 0.0\n"
+    cfg_path = config_with_overrides(
+        CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml",
+        {
+            "FDorder": "4",
+            "fd_step": "201",
+            "wave_vector.mode": '"k0"',
+            "max": "0.0",
+            "nsteps": "1",
+            "num_cb": "4",
+            "num_vb": "8",
+        },
+        "qw_strain_unstrained",
     )
-    cfg_path = output_dir / "tmp_qw_strain_unstrained.cfg"
-    cfg_path.write_text(cfg_text)
     run_executable(EXE_BAND, cfg_path, REPO_ROOT, label="qw_unstrained_profile")
     z, EV, EV_SO, EC = parse_potential_profile(output_dir)
 
@@ -1617,7 +1580,7 @@ def fig_wire_strain_2d(output_dir: Path) -> None:
     as validated quantitative evidence.
     """
     print("[figure] wire_strain_2d")
-    cfg = CONFIG_DIR / "wire_inas_gaas_strain.cfg"
+    cfg = CONFIG_DIR / "wire_inas_gaas_strain.toml"
     run_executable(EXE_BAND, cfg, REPO_ROOT, label="wire_strain", timeout=600)
 
     # Parse strain.dat: x y eps_xx eps_yy eps_zz eps_xy eps_xz eps_yz
@@ -1658,7 +1621,7 @@ def fig_wire_strain_2d(output_dir: Path) -> None:
 def fig_qw_alsbw_gasbw_inasw_bands(output_dir: Path) -> None:
     """qw_alsbw_gasbw_inasw_bands.png: E(k_parallel) subbands from QW."""
     print("[figure] qw_alsbw_gasbw_inasw_bands")
-    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
     run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_alsbw_gasbw_inasw")
     k_vals, eig = parse_eigenvalues(output_dir)
 
@@ -1691,7 +1654,7 @@ def fig_qw_potential_profile(output_dir: Path) -> None:
     try:
         z, EV, EV_SO, EC = parse_potential_profile(output_dir)
     except FileNotFoundError:
-        cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+        cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
         run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_alsbw_gasbw_inasw")
         z, EV, EV_SO, EC = parse_potential_profile(output_dir)
 
@@ -1720,9 +1683,9 @@ def fig_qw_wavefunctions(output_dir: Path) -> None:
     """
     print("[figure] qw_wavefunctions")
     # Always re-run the QW to ensure fresh data
-    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
     run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_alsbw_gasbw_inasw")
-    numvb = read_config_int(cfg, "numvb")
+    numvb = read_config_int(cfg, "bands.num_vb")
     n_cb_show = 4
     n_z = 101  # FDstep from config
     try:
@@ -1772,7 +1735,7 @@ def fig_qw_parts(output_dir: Path) -> None:
     try:
         parts = parse_parts(output_dir)
     except FileNotFoundError:
-        cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+        cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
         run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_alsbw_gasbw_inasw")
         parts = parse_parts(output_dir)
 
@@ -1822,10 +1785,10 @@ def fig_gfactor_components(output_dir: Path) -> None:
     gz_vals: Dict[str, float] = {}
 
     gfactor_configs = [
-        ("CB bulk GaAs", "gfactor_bulk_gaas_cb.cfg"),
-        ("VB bulk GaAs", "gfactor_bulk_gaas_vb.cfg"),
-        ("CB QW", "gfactor_qw_cb.cfg"),
-        ("VB QW", "gfactor_qw_vb.cfg"),
+        ("CB bulk GaAs", "gfactor_bulk_gaas_cb.toml"),
+        ("VB bulk GaAs", "gfactor_bulk_gaas_vb.toml"),
+        ("CB QW", "gfactor_qw_cb.toml"),
+        ("VB QW", "gfactor_qw_vb.toml"),
     ]
 
     for label, cfg_name in gfactor_configs:
@@ -1897,7 +1860,7 @@ def fig_gfactor_zeeman(output_dir: Path) -> None:
     """
     print("[figure] gfactor_zeeman")
     # Re-run CB bulk GaAs to get gfactor
-    cfg_path = CONFIG_DIR / "gfactor_bulk_gaas_cb.cfg"
+    cfg_path = CONFIG_DIR / "gfactor_bulk_gaas_cb.toml"
     if cfg_path.exists():
         result = run_executable(EXE_GFACTOR, cfg_path, REPO_ROOT, label="gfactor_cb_bulk")
         try:
@@ -1949,7 +1912,7 @@ def fig_sc_potential(output_dir: Path) -> None:
         print("  Removed stale sc_potential_profile.dat")
 
     # Run SC config to get band bending from self-consistent calculation
-    cfg = CONFIG_DIR / "sc_gaas_alas_qw.cfg"
+    cfg = CONFIG_DIR / "sc_gaas_alas_qw.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="sc_gaas_alas_qw", timeout=600)
     if result.returncode != 0:
         print("  WARNING: SC run failed, skipping sc_potential figure.")
@@ -2033,7 +1996,7 @@ def fig_sc_charge_density(output_dir: Path) -> None:
         sc_path.unlink()
 
     # Need fresh SC run (shared output dir gets overwritten by other configs)
-    cfg = CONFIG_DIR / "sc_gaas_alas_qw.cfg"
+    cfg = CONFIG_DIR / "sc_gaas_alas_qw.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="sc_charge", timeout=600)
     if result.returncode != 0:
         print("  WARNING: SC run failed, skipping sc_charge_density figure.")
@@ -2062,7 +2025,7 @@ def fig_sc_convergence(output_dir: Path) -> None:
     """sc_convergence.png: SC loop convergence history."""
     print("[figure] sc_convergence")
     # Re-run SC to capture stdout
-    cfg = CONFIG_DIR / "sc_gaas_alas_qw.cfg"
+    cfg = CONFIG_DIR / "sc_gaas_alas_qw.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="sc_convergence", timeout=600)
     if result.returncode != 0:
         print("  WARNING: SC run failed, skipping convergence plot.")
@@ -2087,9 +2050,18 @@ def fig_sc_convergence(output_dir: Path) -> None:
 def fig_wire_subbands(output_dir: Path) -> None:
     """wire_subbands.png: E(k_z) dispersion for GaAs rectangular wire near the gap."""
     print("[figure] wire_subbands")
+    # Use the exact-count FEAST fixture; the historical 21x21 broad window is variable-width.
     cfg = config_with_overrides(
-        CONFIG_DIR / "wire_gaas_rectangle.cfg",
-        {"waveVectorStep": "11"},
+        CONFIG_DIR / "wire_gaas_convergence_11x11.toml",
+        {
+            "wave_vector.mode": '"kz"',
+            "max": "0.01",
+            "nsteps": "11",
+            "bands.num_cb": "2",
+            "bands.num_vb": "2",
+            "solver.emin": "-0.92",
+            "solver.emax": "1.27",
+        },
         "wire_gaas_subbands_sweep",
     )
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="wire_gaas", timeout=600)
@@ -2162,18 +2134,9 @@ def fig_wire_subbands(output_dir: Path) -> None:
     ax_cb.set_title(f"CB subbands ({n_plot_cb} shown)")
     ax_cb.legend(loc="best", fontsize=7)
 
-    wire_w = float(
-        next(
-            (l.split(":")[1].strip() for l in open(cfg) if l.strip().startswith("wire_width")),
-            "63.0",
-        )
-    )
-    wire_h = float(
-        next(
-            (l.split(":")[1].strip() for l in open(cfg) if l.strip().startswith("wire_height")),
-            "63.0",
-        )
-    )
+    wire_geometry = tomllib.loads(cfg.read_text())["wire"]["geometry"]
+    wire_w = float(wire_geometry["width"])
+    wire_h = float(wire_geometry["height"])
     fig.suptitle(f"GaAs wire ({wire_w:.0f}×{wire_h:.0f} Å, gap={e_cb_min-e_vb_max:.3f} eV)",
                 fontsize=10)
     fig.tight_layout()
@@ -2206,8 +2169,8 @@ def fig_wire_density_2d(output_dir: Path) -> None:
     """wire_density_2d.png: 2D |psi(x,y)|^2 for CB-ground and VB-edge states."""
     print("[figure] wire_density_2d")
     cfg = config_with_overrides(
-        CONFIG_DIR / "wire_gaas_rectangle.cfg",
-        {"waveVectorMax": "0.01", "waveVectorStep": "2"},
+        CONFIG_DIR / "wire_gaas_rectangle.toml",
+        {"max": "0.01", "nsteps": "2"},
         "wire_gaas_density_k0",
     )
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="wire_gaas_density", timeout=300)
@@ -2304,9 +2267,9 @@ def fig_convergence_fd_order(output_dir: Path) -> None:
     """
     print("[figure] convergence_fd_order")
     # Use a QW config — FD order matters for confined structures
-    base_cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    base_cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
     if not base_cfg.exists():
-        print("  WARNING: qw_alsbw_gasbw_inasw.cfg not found, skipping.")
+        print("  WARNING: qw_alsbw_gasbw_inasw.toml not found, skipping.")
         return
 
     base_text = base_cfg.read_text()
@@ -2320,33 +2283,29 @@ def fig_convergence_fd_order(output_dir: Path) -> None:
         modified_lines = []
         for line in lines:
             stripped = line.strip()
-            if stripped.startswith("FDorder"):
-                modified_lines.append(f"FDorder: {order}")
-            elif stripped.startswith("waveVectorMax"):
-                modified_lines.append("waveVectorMax: 0.0")
-            elif stripped.startswith("waveVectorStep"):
-                modified_lines.append("waveVectorStep: 1")
-            elif stripped.startswith("waveVector:"):
-                modified_lines.append("waveVector: k0")
-            elif stripped.startswith("numcb"):
-                modified_lines.append("numcb: 8")
-            elif stripped.startswith("numvb"):
-                modified_lines.append("numvb: 8")
+            if stripped.startswith("FDorder ="):
+                modified_lines.append(f"FDorder = {order}")
+            elif stripped.startswith("max ="):
+                modified_lines.append("max = 0.0")
+            elif stripped.startswith("nsteps ="):
+                modified_lines.append("nsteps = 1")
+            elif stripped.startswith("mode ="):
+                modified_lines.append('mode = "k0"')
+            elif stripped.startswith("num_cb ="):
+                modified_lines.append("num_cb = 8")
+            elif stripped.startswith("num_vb ="):
+                modified_lines.append("num_vb = 8")
             else:
                 modified_lines.append(line)
         modified_text = "\n".join(modified_lines) + "\n"
 
         # Write temp config
         tmp_cfg = REPO_ROOT / "input.toml"
-        tmp_cfg.write_text(modified_text)
+        write_toml_config(tmp_cfg, modified_text)
 
         print(f"  [FDorder={order}] Running QW ...")
-        result = subprocess.run(
-            [str(EXE_BAND)],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=120,
+        result = run_executable(
+            EXE_BAND, tmp_cfg, REPO_ROOT, label=f"FDorder={order}", timeout=120
         )
         if result.returncode != 0:
             print(f"  [FDorder={order}] FAILED, skipping.")
@@ -2407,7 +2366,7 @@ def fig_timing_dense_vs_sparse(output_dir: Path) -> None:
     results: Dict[str, float] = {}
 
     # Dense: QW with AlSb/GaSb/InAs
-    cfg_qw = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    cfg_qw = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
     if cfg_qw.exists():
         t0 = time.time()
         r = run_executable(EXE_BAND, cfg_qw, REPO_ROOT, label="QW dense")
@@ -2416,7 +2375,7 @@ def fig_timing_dense_vs_sparse(output_dir: Path) -> None:
             results["QW (dense)"] = t_dense
 
     # Sparse: wire
-    cfg_wire = CONFIG_DIR / "wire_gaas_rectangle.cfg"
+    cfg_wire = CONFIG_DIR / "wire_gaas_rectangle.toml"
     if cfg_wire.exists():
         t0 = time.time()
         r = run_executable(EXE_BAND, cfg_wire, REPO_ROOT, label="Wire (sparse)", timeout=600)
@@ -2454,7 +2413,7 @@ def fig_timing_dense_vs_sparse(output_dir: Path) -> None:
 def fig_bulk_inas_bands(output_dir: Path) -> None:
     """bulk_inas_bands.png: 8-band E(k) dispersion from bulk InAs."""
     print("[figure] bulk_inas_bands")
-    cfg = CONFIG_DIR / "bulk_inas_kx.cfg"
+    cfg = CONFIG_DIR / "bulk_inas_kx.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="bulk_inas_kx")
     if result.returncode != 0:
         print("  WARNING: bulk_inas_kx run failed, skipping.")
@@ -2537,9 +2496,9 @@ def fig_qcse_stark_shift(output_dir: Path) -> None:
     therefore require explicit benchmark validation before quantitative use.
     """
     print("[figure] qcse_stark_shift")
-    cfg_zero = CONFIG_DIR / "sc_qcse_gaas_algaas.cfg"
-    cfg_field = CONFIG_DIR / "sc_qcse_gaas_algaas_ef.cfg"
-    field_ev_per_angstrom = read_config_scalar(cfg_field, "EFParams")
+    cfg_zero = CONFIG_DIR / "sc_qcse_gaas_algaas.toml"
+    cfg_field = CONFIG_DIR / "sc_qcse_gaas_algaas_ef.toml"
+    field_ev_per_angstrom = read_config_scalar(cfg_field, "external_field.value")
     field_label = format_field_label(field_ev_per_angstrom)
     field_title = (
         f"QCSE: Band-edge tilt at $F = {field_ev_per_angstrom:+.3f}$ eV/$\\AA$ "
@@ -2652,7 +2611,7 @@ def fig_qcse_stark_shift(output_dir: Path) -> None:
 def fig_qw_gaas_algaas_subbands(output_dir: Path) -> None:
     """qw_gaas_algaas_subbands.png: Type-I GaAs/AlGaAs QW E(k_parallel) subbands."""
     print("[figure] qw_gaas_algaas_subbands")
-    cfg = REPO_ROOT / "docs" / "benchmarks" / "qw_gaas_algaas.cfg"
+    cfg = REPO_ROOT / "docs" / "benchmarks" / "qw_gaas_algaas.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_gaas_algaas")
     if result.returncode != 0:
         print("  WARNING: qw_gaas_algaas run failed, skipping.")
@@ -2707,9 +2666,9 @@ def fig_convergence_grid_spacing(output_dir: Path) -> None:
     and plots error against the finest grid (801) as reference.
     """
     print("[figure] convergence_grid_spacing")
-    base_cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    base_cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
     if not base_cfg.exists():
-        print("  WARNING: qw_alsbw_gasbw_inasw.cfg not found, skipping.")
+        print("  WARNING: qw_alsbw_gasbw_inasw.toml not found, skipping.")
         return
 
     base_text = base_cfg.read_text()
@@ -2727,32 +2686,28 @@ def fig_convergence_grid_spacing(output_dir: Path) -> None:
         modified_lines = []
         for line in lines:
             stripped = line.strip()
-            if stripped.startswith("FDstep"):
-                modified_lines.append(f"FDstep: {step}")
-            elif stripped.startswith("waveVectorMax"):
-                modified_lines.append("waveVectorMax: 0.0")
-            elif stripped.startswith("waveVectorStep"):
-                modified_lines.append("waveVectorStep: 1")
-            elif stripped.startswith("waveVector:"):
-                modified_lines.append("waveVector: k0")
-            elif stripped.startswith("numcb"):
-                modified_lines.append("numcb: 4")
-            elif stripped.startswith("numvb"):
-                modified_lines.append("numvb: 4")
+            if stripped.startswith("fd_step ="):
+                modified_lines.append(f"fd_step = {step}")
+            elif stripped.startswith("max ="):
+                modified_lines.append("max = 0.0")
+            elif stripped.startswith("nsteps ="):
+                modified_lines.append("nsteps = 1")
+            elif stripped.startswith("mode ="):
+                modified_lines.append('mode = "k0"')
+            elif stripped.startswith("num_cb ="):
+                modified_lines.append("num_cb = 4")
+            elif stripped.startswith("num_vb ="):
+                modified_lines.append("num_vb = 4")
             else:
                 modified_lines.append(line)
         modified_text = "\n".join(modified_lines) + "\n"
 
         tmp_cfg = REPO_ROOT / "input.toml"
-        tmp_cfg.write_text(modified_text)
+        write_toml_config(tmp_cfg, modified_text)
 
         print(f"  [FDstep={step}] Running QW ...")
-        result = subprocess.run(
-            [str(EXE_BAND)],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=300,
+        result = run_executable(
+            EXE_BAND, tmp_cfg, REPO_ROOT, label=f"FDstep={step}", timeout=300
         )
         if result.returncode != 0:
             print(f"  [FDstep={step}] FAILED, skipping.")
@@ -2823,7 +2778,7 @@ def fig_convergence_grid_spacing(output_dir: Path) -> None:
 def fig_benchmark_inasw_gasbw_broken_gap(output_dir: Path) -> None:
     """benchmark_inasw_gasbw_broken_gap.png: broken-gap QW E(k) subbands."""
     print("[figure] benchmark_inasw_gasbw_broken_gap")
-    cfg = CONFIG_DIR / "qw_inasw_gasbw_broken_gap.cfg"
+    cfg = CONFIG_DIR / "qw_inasw_gasbw_broken_gap.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_inasw_gasbw_broken_gap",
                   timeout=300)
     if result.returncode != 0:
@@ -2883,7 +2838,7 @@ def fig_benchmark_inasw_gasbw_broken_gap(output_dir: Path) -> None:
 def fig_qw_dispersion_gaas_algaas(output_dir: Path) -> None:
     """qw_dispersion_gaas_algaas.png: GaAs/AlGaAs QW E(k_parallel) with band-type coloring."""
     print("[figure] qw_dispersion_gaas_algaas")
-    cfg = CONFIG_DIR / "qw_gaas_algaas_kpar.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_kpar.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_gaas_algaas_kpar",
                            timeout=600)
     if result.returncode != 0:
@@ -2980,7 +2935,7 @@ def fig_qw_dispersion_gaas_algaas(output_dir: Path) -> None:
 def fig_qw_dispersion_broken_gap(output_dir: Path) -> None:
     """qw_dispersion_broken_gap.png: InAsW/GaSbW broken-gap QW with anticrossing."""
     print("[figure] qw_dispersion_broken_gap")
-    cfg = CONFIG_DIR / "qw_inas_gasb_broken_gap_kpar.cfg"
+    cfg = CONFIG_DIR / "qw_inas_gasb_broken_gap_kpar.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT,
                            label="qw_inas_gasb_broken_gap_kpar", timeout=600)
     # run_executable may fail with UTF-8 decode errors from Fortran stdout;
@@ -3057,7 +3012,7 @@ def fig_qw_dispersion_broken_gap(output_dir: Path) -> None:
 def fig_qw_optical_matrix_elements(output_dir: Path) -> None:
     """qw_optical_matrix_elements.png: grouped bar chart of optical matrix elements."""
     print("[figure] qw_optical_matrix_elements")
-    cfg = CONFIG_DIR / "qw_gaas_algaas_optics.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_optics.toml"
     result = run_executable(EXE_GFACTOR, cfg, REPO_ROOT,
                            label="qw_gaas_algaas_optics", timeout=1200)
     if result.returncode != 0:
@@ -3133,7 +3088,7 @@ def fig_qw_optical_matrix_elements(output_dir: Path) -> None:
 def fig_qw_potential_profile_gaas(output_dir: Path) -> None:
     """qw_potential_profile_gaas.png: GaAs/AlGaAs QW band-edge profile with levels."""
     print("[figure] qw_potential_profile_gaas")
-    cfg = CONFIG_DIR / "qw_gaas_algaas_kpar.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_kpar.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_gaas_algaas_kpar_pp",
                            timeout=600)
     if result.returncode != 0:
@@ -3283,13 +3238,13 @@ def fig_perband_density(output_dir: Path) -> None:
     workflow until the indexing and interpretation are revalidated.
     """
     print("[figure] perband_density")
-    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_alsbw_gasbw_inasw")
     if result.returncode != 0:
         print("  WARNING: broken-gap QW run failed, skipping.")
         return
     n_z = 101
-    numvb = read_config_int(cfg, "numvb")
+    numvb = read_config_int(cfg, "bands.num_vb")
     cb1_state = numvb + 1
     n_ev = cb1_state
     try:
@@ -3342,9 +3297,9 @@ def fig_perband_density(output_dir: Path) -> None:
 def fig_qw_wavefunctions_gaas(output_dir: Path) -> None:
     """qw_wavefunctions_gaas.png: |psi(z)|^2 for GaAs/AlGaAs QW CB states."""
     print("[figure] qw_wavefunctions_gaas")
-    cfg = REPO_ROOT / "docs" / "benchmarks" / "qw_gaas_algaas.cfg"
+    cfg = REPO_ROOT / "docs" / "benchmarks" / "qw_gaas_algaas.toml"
     if not cfg.exists():
-        print("  WARNING: docs/benchmarks/qw_gaas_algaas.cfg not found, skipping.")
+        print("  WARNING: docs/benchmarks/qw_gaas_algaas.toml not found, skipping.")
         return
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="qw_gaas_algaas")
     if result.returncode != 0:
@@ -3401,7 +3356,7 @@ def fig_qw_parts_gaas(output_dir: Path) -> None:
     try:
         parts = parse_parts(output_dir)
     except FileNotFoundError:
-        cfg = REPO_ROOT / "docs" / "benchmarks" / "qw_gaas_algaas.cfg"
+        cfg = REPO_ROOT / "docs" / "benchmarks" / "qw_gaas_algaas.toml"
         if not cfg.exists():
             print("  WARNING: config not found, skipping.")
             return
@@ -3446,7 +3401,7 @@ def fig_qw_parts_gaas(output_dir: Path) -> None:
 def fig_cb_parts_evolution(output_dir: Path) -> None:
     """cb_parts_evolution.png: CB1 band character vs k_parallel."""
     print("[figure] cb_parts_evolution")
-    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
 
     # Clean stale eigenfunction files from previous runs
     for f in output_dir.glob("eigenfunctions_*.dat"):
@@ -3526,7 +3481,7 @@ def fig_cb_parts_evolution(output_dir: Path) -> None:
 def fig_vb_hh_lh_mixing(output_dir: Path) -> None:
     """vb_hh_lh_mixing.png: HH/LH fraction vs k for VB states."""
     print("[figure] vb_hh_lh_mixing")
-    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
 
     # Clean stale eigenfunction files from previous runs
     for f in output_dir.glob("eigenfunctions_*.dat"):
@@ -3614,12 +3569,12 @@ def fig_qw_strained_bands(output_dir: Path) -> None:
     """qw_strained_bands.png: side-by-side unstrained vs strained QW subbands."""
     print("[figure] qw_strained_bands")
 
-    base_cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.cfg"
+    base_cfg = CONFIG_DIR / "qw_alsbw_gasbw_inasw.toml"
     base_text = base_cfg.read_text()
 
     # --- Run 1: Unstrained (original config, no strain block) ---
-    cfg_off = output_dir / "tmp_strained_bands_off.cfg"
-    cfg_off.write_text(base_text)
+    cfg_off = output_dir / "tmp_strained_bands_off.toml"
+    write_toml_config(cfg_off, base_text)
     # Clean output dir before run
     for f in output_dir.glob("eigenvalues*.dat"):
         f.unlink(missing_ok=True)
@@ -3638,9 +3593,12 @@ def fig_qw_strained_bands(output_dir: Path) -> None:
         return
 
     # --- Run 2: Strained (inject strain block) ---
-    cfg_on = output_dir / "tmp_strained_bands_on.cfg"
-    strain_text = base_text.rstrip() + "\nstrain: T\nstrain_ref: AlSbW\nstrain_solver: pardiso\npiezo: F\n"
-    cfg_on.write_text(strain_text)
+    cfg_on = output_dir / "tmp_strained_bands_on.toml"
+    strain_text = base_text.rstrip() + (
+        '\n\n[strain]\nreference = "AlSbW"\nsolver = "pardiso"\n'
+        'piezoelectric = false\n'
+    )
+    write_toml_config(cfg_on, strain_text)
     # Clean output dir before second run
     for f in output_dir.glob("eigenvalues*.dat"):
         f.unlink(missing_ok=True)
@@ -3848,9 +3806,9 @@ def fig_hh_lh_splitting_vs_mismatch(output_dir: Path) -> None:
 def fig_wire_strain_tensor(output_dir: Path) -> None:
     """wire_strain_tensor.png: 4-panel wire strain components eps_xx, eps_yy, eps_zz, eps_yz."""
     print("[figure] wire_strain_tensor")
-    cfg = CONFIG_DIR / "wire_inas_gaas_strain.cfg"
+    cfg = CONFIG_DIR / "wire_inas_gaas_strain.toml"
     if not cfg.exists():
-        print("  SKIP: wire_inas_gaas_strain.cfg not found")
+        print("  SKIP: wire_inas_gaas_strain.toml not found")
         return
 
     strain_path = output_dir / "strain.dat"
@@ -3964,7 +3922,7 @@ def fig_qw_absorption_spectrum(output_dir: Path) -> None:
 
     # Use a dedicated interband-only config so the figure reflects just the
     # TE/TM absorption physics instead of a heavier mixed optics workflow.
-    cfg = CONFIG_DIR / "qw_gaas_algaas_absorption.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_absorption.toml"
     if cfg.exists():
         result = run_executable(EXE_BAND, cfg, REPO_ROOT,
                                label="qw_absorption_spectrum", timeout=600)
@@ -4011,8 +3969,8 @@ def fig_qw_absorption_strained(output_dir: Path) -> None:
 
     # Regenerate both datasets deterministically instead of relying on
     # manually staged output files from previous runs.
-    cfg_unstr = CONFIG_DIR / "qw_gaas_algaas_absorption.cfg"
-    cfg_str = CONFIG_DIR / "qw_ingaas_algaas_strained_absorption.cfg"
+    cfg_unstr = CONFIG_DIR / "qw_gaas_algaas_absorption.toml"
+    cfg_str = CONFIG_DIR / "qw_ingaas_algaas_strained_absorption.toml"
 
     if cfg_unstr.exists():
         result = run_executable(EXE_BAND, cfg_unstr, REPO_ROOT,
@@ -4083,50 +4041,61 @@ def fig_qw_absorption_strained(output_dir: Path) -> None:
 
 
 def _run_absorption_width_sweep(output_dir: Path, widths_aa: list) -> bool:
-    """Run bandStructure with Optics: T for each well width, cache results."""
+    """Run opticalProperties for each well width and cache results."""
     print(f"  Running absorption sweep over {len(widths_aa)} well widths ...")
     for w_aa in widths_aa:
         half = w_aa / 2.0
         barrier = max(200.0, half + 100.0)
         fdstep = max(201, int(barrier) + 1)
         lines = [
-            "waveVector: kx",
-            "waveVectorMax: 0.08",
-            "waveVectorStep: 51",
-            "confinement:  1",
-            f"FDstep: {fdstep}",
-            "FDorder: 4",
-            "numLayers:  2",
-            f"material1: Al30Ga70As {-barrier:.0f} {barrier:.0f} 0",
-            f"material2: GaAs {-half:.1f} {half:.1f} 0",
-            "numcb: 4",
-            "numvb: 8",
-            "ExternalField: 0  EF",
-            "EFParams: 0.0",
-            "whichBand: 0",
-            "bandIdx: 1",
-            "SC: 0",
-            "Optics: T",
-            "LinewidthLorentzian: 0.030",
-            "LinewidthGaussian: 0.005",
-            "RefractiveIndex: 3.3",
-            "Emin: 1.3",
-            "Emax: 2.0",
-            "NEnergyPoints: 300",
-            "Temperature: 300.0",
-            "CarrierDensity: 0.0",
-            "Gain: F",
-            "GainCarrierDensity: 0.0",
-            "ISBT: F",
-            "SpontaneousEnabled: F",
-            "SpinResolved: F",
-            "Exciton: F",
+            'confinement = "qw"',
+            "FDorder = 4",
+            f"fd_step = {fdstep}",
+            "which_band = 0",
+            "band_idx = 1",
+            "",
+            "[wave_vector]",
+            'mode = "kx"',
+            "max = 0.08",
+            "nsteps = 51",
+            "",
+            "[bands]",
+            "num_cb = 4",
+            "num_vb = 8",
+            "",
+            "[[material]]",
+            'name = "Al30Ga70As"',
+            f"z_min = {-barrier:.0f}",
+            f"z_max = {barrier:.0f}",
+            "",
+            "[[material]]",
+            'name = "GaAs"',
+            f"z_min = {-half:.1f}",
+            f"z_max = {half:.1f}",
+            "",
+            "[external_field]",
+            'type = "EF"',
+            "value = 0.0",
+            "",
+            "[optics]",
+            "linewidth_lorentzian = 0.030",
+            "linewidth_gaussian = 0.005",
+            "refractive_index = 3.3",
+            "E_min = 1.3",
+            "E_max = 2.0",
+            "num_energy_points = 300",
+            "temperature = 300.0",
+            "carrier_density = 0.0",
+            "gain_enabled = false",
+            "gain_carrier_density = 0.0",
+            "ISBT = false",
+            "spontaneous = false",
+            "spin_resolved = false",
         ]
         tmp = REPO_ROOT / "input.toml"
-        tmp.write_text("\n".join(lines) + "\n")
-        result = subprocess.run(
-            [str(EXE_OPTICS)], cwd=str(REPO_ROOT),
-            capture_output=True, text=True, timeout=300,
+        write_toml_config(tmp, "\n".join(lines) + "\n")
+        result = run_executable(
+            EXE_OPTICS, tmp, REPO_ROOT, label=f"width={w_aa}", timeout=300
         )
         if result.returncode != 0:
             print(f"    width={w_aa} A: FAILED")
@@ -4275,7 +4244,7 @@ def fig_isbt_absorption(output_dir: Path) -> None:
     # (0.02--0.30 eV) differs from the interband grid (0.5--2.0 eV), so a
     # stale absorption_ISBT.dat from a prior interband run has the wrong range.
     path = output_dir / "absorption_ISBT.dat"
-    cfg = CONFIG_DIR / "qw_gaas_algaas_isbt.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_isbt.toml"
     if cfg.exists():
         result = run_executable(EXE_OPTICS, cfg, REPO_ROOT,
                                label="isbt_absorption", timeout=600)
@@ -4311,7 +4280,7 @@ def fig_gain_strained_comparison(output_dir: Path) -> None:
     print("[figure] gain_strained_comparison")
 
     # Always re-run with interband config to avoid stale ISBT-range data
-    cfg = CONFIG_DIR / "qw_gaas_algaas_optics_full.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_optics_full.toml"
     if cfg.exists():
         result = run_executable(EXE_OPTICS, cfg, REPO_ROOT,
                                label="gain_strained_comparison", timeout=600)
@@ -4357,31 +4326,42 @@ def _run_exciton_width(widths_aa: list) -> list:
         barrier = max(200.0, half + 100.0)
         fdstep = max(201, int(2.0 * barrier / 2.0) + 1)  # dz ~ 2 AA
         lines = [
-            "waveVector: k0",
-            "waveVectorMax: 0.0",
-            "waveVectorStep: 1",
-            "confinement:  1",
-            f"FDstep: {fdstep}",
-            "FDorder: 4",
-            "numLayers:  2",
-            f"material1: Al30Ga70As {-barrier:.0f} {barrier:.0f} 0",
-            f"material2: GaAs {-half:.1f} {half:.1f} 0",
-            "numcb: 4",
-            "numvb: 8",
-            "ExternalField: 0  EF",
-            "EFParams: 0.0",
-            "whichBand: 0",
-            "bandIdx: 1",
-            "SC: 0",
-            "Optics: F",
-            "Exciton: T",
-            "ExcitonMethod: variational",
+            'confinement = "qw"',
+            "FDorder = 4",
+            f"fd_step = {fdstep}",
+            "which_band = 0",
+            "band_idx = 1",
+            "",
+            "[wave_vector]",
+            'mode = "k0"',
+            "max = 0.0",
+            "nsteps = 1",
+            "",
+            "[bands]",
+            "num_cb = 4",
+            "num_vb = 8",
+            "",
+            "[[material]]",
+            'name = "Al30Ga70As"',
+            f"z_min = {-barrier:.0f}",
+            f"z_max = {barrier:.0f}",
+            "",
+            "[[material]]",
+            'name = "GaAs"',
+            f"z_min = {-half:.1f}",
+            f"z_max = {half:.1f}",
+            "",
+            "[external_field]",
+            'type = "EF"',
+            "value = 0.0",
+            "",
+            "[exciton]",
+            'method = "variational"',
         ]
         tmp = REPO_ROOT / "input.toml"
-        tmp.write_text("\n".join(lines) + "\n")
-        result = subprocess.run(
-            [str(EXE_BAND)], cwd=str(REPO_ROOT),
-            capture_output=True, text=True, timeout=300,
+        write_toml_config(tmp, "\n".join(lines) + "\n")
+        result = run_executable(
+            EXE_BAND, tmp, REPO_ROOT, label=f"width={w_aa}", timeout=300
         )
         if result.returncode != 0:
             print(f"    width={w_aa / 10:.0f} nm: FAILED")
@@ -4401,7 +4381,7 @@ def _run_exciton_width(widths_aa: list) -> list:
 def fig_exciton_binding_vs_width(output_dir: Path) -> None:
     """exciton_binding_vs_width.png: exciton binding energy vs quantum well width.
 
-    Runs bandStructure for multiple well widths (3--150 nm) with Exciton: T
+    Runs bandStructure for multiple well widths (3--150 nm) with excitons enabled
     to build the curve.  Falls back to reading a pre-existing sweep file.
     """
     print("[figure] exciton_binding_vs_width")
@@ -4543,7 +4523,7 @@ def fig_absorption_with_exciton(output_dir: Path) -> None:
     te_file = output_dir / "absorption_TE.dat"
     if not te_file.exists():
         print("  WARNING: absorption_TE.dat not found, skipping.")
-        print("  Run bandStructure with Optics: T to generate absorption data.")
+        print("  Run opticalProperties to generate absorption data.")
         return
 
     E, alpha_free = _read_absorption(output_dir, "TE")
@@ -4605,7 +4585,7 @@ def fig_absorption_excitonic_TE(output_dir: Path) -> None:
     print("[figure] absorption_excitonic_TE")
 
     # Run with the interband optics config to get fresh data
-    cfg = CONFIG_DIR / "qw_gaas_algaas_optics_full.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_optics_full.toml"
     if cfg.exists():
         result = run_executable(EXE_BAND, cfg, REPO_ROOT,
                                 label="absorption_excitonic_TE", timeout=600)
@@ -4668,7 +4648,7 @@ def fig_bulk_gaas_absorption(output_dir: Path) -> None:
     """Bulk GaAs interband absorption spectrum via opticalProperties."""
     print("[figure] bulk_gaas_absorption")
 
-    result = run_executable(EXE_OPTICS, CONFIG_DIR / "bulk_gaas_optics.cfg",
+    result = run_executable(EXE_OPTICS, CONFIG_DIR / "bulk_gaas_optics.toml",
                             REPO_ROOT, label="Bulk GaAs absorption", timeout=300)
     if result.returncode != 0:
         print("  WARNING: opticalProperties failed for bulk GaAs, skipping.")
@@ -4700,7 +4680,7 @@ def fig_qw_absorption_optics_exe(output_dir: Path) -> None:
     print("[figure] qw_absorption_optics_exe")
 
     result = run_executable(EXE_OPTICS,
-                            CONFIG_DIR / "qw_gaas_algaas_absorption.cfg",
+                            CONFIG_DIR / "qw_gaas_algaas_absorption.toml",
                             REPO_ROOT, label="QW absorption (opticalProperties)",
                             timeout=600)
     if result.returncode != 0:
@@ -4733,7 +4713,7 @@ def fig_qw_absorption_spin_resolved(output_dir: Path) -> None:
     print("[figure] qw_absorption_spin_resolved")
 
     result = run_executable(EXE_OPTICS,
-                            CONFIG_DIR / "qw_gaas_algaas_spin_resolved.cfg",
+                            CONFIG_DIR / "qw_gaas_algaas_spin_resolved.toml",
                             REPO_ROOT, label="Spin-resolved QW absorption",
                             timeout=600)
     if result.returncode != 0:
@@ -4844,7 +4824,7 @@ def fig_scattering_lifetime_vs_width(output_dir: Path) -> None:
 def _run_scattering_field_sweep(fields_kVcm: list) -> list:
     """Run bandStructure for each electric field, collect (field_kVcm, lifetime_ps).
 
-    Reads the config template from tests/regression/configs/qw_gaas_algaas_qcse_scattering.cfg,
+    Reads the config template from tests/regression/configs/qw_gaas_algaas_qcse_scattering.toml,
     overrides EFParams for each field value, and extracts the total scattering lifetime
     (inverse of sum of all emission + absorption rates) from output/scattering_rates.dat.
 
@@ -4857,22 +4837,18 @@ def _run_scattering_field_sweep(fields_kVcm: list) -> list:
     electron.  Since 1 V/Angstrom = 1e5 kV/cm, the sweep uses
     EFParams = field_kVcm * 1e-5.
     """
-    template_path = CONFIG_DIR / "qw_gaas_algaas_qcse_scattering.cfg"
-    template_text = template_path.read_text()
+    template_path = CONFIG_DIR / "qw_gaas_algaas_qcse_scattering.toml"
     results = []
     for field in fields_kVcm:
         # Convert kV/cm -> eV/Angstrom (same numeric value as V/Angstrom).
         ef_value = field * 1e-5
-        lines = []
-        for line in template_text.splitlines():
-            if line.strip().startswith("EFParams"):
-                lines.append(f"EFParams: {ef_value:.6e}")
-            else:
-                lines.append(line)
-        INPUT_CFG.write_text("\n".join(lines) + "\n")
-        result = subprocess.run(
-            [str(EXE_BAND)], cwd=str(REPO_ROOT),
-            capture_output=True, text=True, timeout=300,
+        field_cfg = config_with_overrides(
+            template_path,
+            {"external_field.value": f"{ef_value:.6e}"},
+            "qw_scattering_field",
+        )
+        result = run_executable(
+            EXE_BAND, field_cfg, REPO_ROOT, label=f"field={field:.1f}", timeout=300
         )
         if result.returncode != 0:
             print(f"    field={field:.1f} kV/cm: FAILED")
@@ -4967,7 +4943,7 @@ def _plot_scattering_lifetime_vs_field(fields: np.ndarray, tau: np.ndarray) -> N
 def fig_double_qw_anticrossing(output_dir: Path) -> None:
     """double_qw_anticrossing.png: double QW E(k) showing subband anticrossing."""
     print("[figure] double_qw_anticrossing")
-    cfg = CONFIG_DIR / "qw_gaas_algaas_double_qw.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_double_qw.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT,
                            label="qw_gaas_algaas_double_qw", timeout=600)
     if result.returncode != 0:
@@ -5057,7 +5033,7 @@ def fig_double_qw_anticrossing(output_dir: Path) -> None:
 def fig_double_qw_potential_profile(output_dir: Path) -> None:
     """double_qw_potential_profile.png: double QW band-edge profile with levels."""
     print("[figure] double_qw_potential_profile")
-    cfg = CONFIG_DIR / "qw_gaas_algaas_double_qw.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_double_qw.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT,
                            label="qw_gaas_algaas_double_qw_pp", timeout=600)
     if result.returncode != 0:
@@ -5142,7 +5118,7 @@ def fig_double_qw_potential_profile(output_dir: Path) -> None:
 def fig_double_qw_wavefunctions(output_dir: Path) -> None:
     """double_qw_wavefunctions.png: |psi(z)|^2 for double QW CB states."""
     print("[figure] double_qw_wavefunctions")
-    cfg = CONFIG_DIR / "qw_gaas_algaas_double_qw.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_double_qw.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT,
                            label="qw_gaas_algaas_double_qw_wf", timeout=600)
     if result.returncode != 0:
@@ -5286,15 +5262,9 @@ def _parse_wire_potential_profile(
 
 def _wire_material_boundary(cfg_path: Path) -> float:
     """Extract the InAs core outer radius from the wire config."""
-    for line in open(cfg_path):
-        stripped = line.strip()
-        if stripped.startswith("region:"):
-            parts = stripped.split()
-            # region: Material inner outer
-            inner = float(parts[2])
-            outer = float(parts[3])
-            if inner == 0.0:
-                return outer
+    for region in tomllib.loads(cfg_path.read_text()).get("region", []):
+        if region["material"] == "InAs" and float(region["inner"]) == 0.0:
+            return float(region["outer"])
     return 0.0
 
 
@@ -5302,8 +5272,8 @@ def fig_wire_inas_gaas_profile(output_dir: Path) -> None:
     """wire_inas_gaas_profile.png: EC 2D colormap for InAs/GaAs core-shell wire."""
     print("[figure] wire_inas_gaas_profile")
     cfg = config_with_overrides(
-        CONFIG_DIR / "wire_inas_gaas_strain.cfg",
-        {"waveVectorMax": "0.01", "waveVectorStep": "2"},
+        CONFIG_DIR / "wire_inas_gaas_strain.toml",
+        {"max": "0.01", "nsteps": "2"},
         "wire_inas_gaas_profile_k0",
     )
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="wire_inas_gaas_profile", timeout=600)
@@ -5324,12 +5294,7 @@ def fig_wire_inas_gaas_profile(output_dir: Path) -> None:
 
     # Get grid and geometry info from config
     core_outer = _wire_material_boundary(cfg)
-    wire_w = float(
-        next(
-            (l.split(":")[1].strip() for l in open(cfg) if l.strip().startswith("wire_width")),
-            "150.0",
-        )
-    )
+    wire_w = float(tomllib.loads(cfg.read_text())["wire"]["geometry"]["width"])
 
     fig, ax = plt.subplots(figsize=(6.5, 5.5))
 
@@ -5388,15 +5353,11 @@ def fig_wire_inas_gaas_subbands(output_dir: Path) -> None:
     modified_text = "\n".join(modified_lines) + "\n"
 
     # Write modified config to input.toml
-    INPUT_CFG.write_text(modified_text)
+    write_toml_config(INPUT_CFG, modified_text)
 
     print("  Running InAs/GaAs wire kz-sweep ...")
-    result = subprocess.run(
-        [str(EXE_BAND)],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        timeout=1800,
+    result = run_executable(
+        EXE_BAND, INPUT_CFG, REPO_ROOT, label="wire InAs/GaAs", timeout=1800
     )
     if result.returncode != 0:
         print(f"  WARNING: wire run failed (rc={result.returncode}), skipping.")
@@ -5513,8 +5474,8 @@ def fig_wire_inas_gaas_wavefunctions(output_dir: Path) -> None:
     print("[figure] wire_inas_gaas_wavefunctions")
 
     cfg = config_with_overrides(
-        CONFIG_DIR / "wire_inas_gaas_strain.cfg",
-        {"waveVectorMax": "0.01", "waveVectorStep": "2"},
+        CONFIG_DIR / "wire_inas_gaas_strain.toml",
+        {"max": "0.01", "nsteps": "2"},
         "wire_inas_gaas_wf_k0",
     )
     result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="wire_inas_gaas_wf", timeout=600)
@@ -5699,15 +5660,12 @@ def fig_wire_gfactor_vs_size(output_dir: Path) -> None:
             f"m0 = {solver_m0}\n"
         )
         tmp_cfg = REPO_ROOT / "input.toml"
-        tmp_cfg.write_text(cfg_text)
+        write_toml_config(tmp_cfg, cfg_text)
 
         print(f"  [wire {width}A, nx={nx}] Running gfactorCalculation ...")
-        result = subprocess.run(
-            [str(EXE_GFACTOR)],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=300,
+        result = run_executable(
+            EXE_GFACTOR, tmp_cfg, REPO_ROOT,
+            label=f"wire {width}A", timeout=300,
         )
         if result.returncode != 0:
             print(f"  [wire {width}A] FAILED (rc={result.returncode}), skipping.")
@@ -5753,13 +5711,13 @@ def fig_wire_gfactor_vs_size(output_dir: Path) -> None:
 def fig_sc_inas_alsb_potential(output_dir: Path) -> None:
     """sc_inas_alsb_potential.png: InAsW/AlSbW QW band-edge profile after SC convergence.
 
-    Uses sc_qw_inas_alsb.cfg.  Plots EV and EC vs z with the InAs
+    Uses sc_qw_inas_alsb.toml.  Plots EV and EC vs z with the InAs
     well region shaded and CB subband energies overlaid as dashed lines.
     """
     print("[figure] sc_inas_alsb_potential")
-    cfg = CONFIG_DIR / "sc_qw_inas_alsb.cfg"
+    cfg = CONFIG_DIR / "sc_qw_inas_alsb.toml"
     if not cfg.exists():
-        print("  WARNING: sc_qw_inas_alsb.cfg not found, skipping.")
+        print("  WARNING: sc_qw_inas_alsb.toml not found, skipping.")
         return
 
     # Remove stale outputs
@@ -5840,9 +5798,9 @@ def fig_sc_inas_alsb_convergence(output_dir: Path) -> None:
     on the potential profile.
     """
     print("[figure] sc_inas_alsb_convergence")
-    cfg = CONFIG_DIR / "sc_qw_inas_alsb.cfg"
+    cfg = CONFIG_DIR / "sc_qw_inas_alsb.toml"
     if not cfg.exists():
-        print("  WARNING: sc_qw_inas_alsb.cfg not found, skipping.")
+        print("  WARNING: sc_qw_inas_alsb.toml not found, skipping.")
         return
 
     # Re-run to capture stdout for convergence history
@@ -5961,9 +5919,9 @@ def fig_qw_gfactor_vs_width(output_dir: Path) -> None:
     # Bulk InAsW g-factor (computed by the code, isotropic)
     bulk_inasw_g = -14.858
 
-    base_cfg = CONFIG_DIR / "gfactor_qw_cb.cfg"
+    base_cfg = CONFIG_DIR / "gfactor_qw_cb.toml"
     if not base_cfg.exists():
-        print("  WARNING: gfactor_qw_cb.cfg not found, skipping.")
+        print("  WARNING: gfactor_qw_cb.toml not found, skipping.")
         return
 
     for hw in half_widths:
@@ -5972,33 +5930,41 @@ def fig_qw_gfactor_vs_width(output_dir: Path) -> None:
         gasb_hw = max(135, hw + 50)
 
         cfg_text = (
-            "waveVector: k0\n"
-            "waveVectorMax: 0.1\n"
-            "waveVectorStep: 0\n"
-            "confinement:  1\n"
-            "FDstep: 201\n"
-            "FDorder: 2\n"
-            "numLayers:  3\n"
-            "material1: AlSbW -250  250 0\n"
-            f"material2: GaSbW -{gasb_hw}  {gasb_hw} 0.2414\n"
-            f"material3: InAsW  -{hw}   {hw} -0.0914\n"
-            "numcb: 32\n"
-            "numvb: 32\n"
-            "ExternalField: 0  EF\n"
-            "EFParams: 0.0005\n"
-            "whichBand: 0\n"
-            "bandIdx: 1\n"
+            'confinement = "qw"\n'
+            "FDorder = 2\n"
+            "fd_step = 201\n"
+            "which_band = 0\n"
+            "band_idx = 1\n\n"
+            "[wave_vector]\n"
+            'mode = "k0"\n'
+            "max = 0.1\n"
+            "nsteps = 1\n\n"
+            "[bands]\n"
+            "num_cb = 32\n"
+            "num_vb = 32\n\n"
+            "[[material]]\n"
+            'name = "AlSbW"\n'
+            "z_min = -250\n"
+            "z_max = 250\n\n"
+            "[[material]]\n"
+            'name = "GaSbW"\n'
+            f"z_min = -{gasb_hw}\n"
+            f"z_max = {gasb_hw}\n\n"
+            "[[material]]\n"
+            'name = "InAsW"\n'
+            f"z_min = -{hw}\n"
+            f"z_max = {hw}\n\n"
+            "[external_field]\n"
+            'type = "EF"\n'
+            "value = 0.0005\n"
         )
         tmp_cfg = REPO_ROOT / "input.toml"
-        tmp_cfg.write_text(cfg_text)
+        write_toml_config(tmp_cfg, cfg_text)
 
         print(f"  [QW L_w={well_width}A, hw={hw}] Running gfactorCalculation ...")
-        result = subprocess.run(
-            [str(EXE_GFACTOR)],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=300,
+        result = run_executable(
+            EXE_GFACTOR, tmp_cfg, REPO_ROOT,
+            label=f"QW L_w={well_width}A", timeout=300,
         )
         if result.returncode != 0:
             print(f"  [QW {well_width}A] FAILED (rc={result.returncode}), skipping.")
@@ -6052,9 +6018,9 @@ def fig_wire_optical_spectrum(output_dir: Path) -> None:
     """
     print("[figure] wire_optical_spectrum")
 
-    cfg = CONFIG_DIR / "wire_gaas_optical_window.cfg"
+    cfg = CONFIG_DIR / "wire_gaas_optical_window.toml"
     if not cfg.exists():
-        print("  WARNING: wire_gaas_optical_window.cfg not found, skipping.")
+        print("  WARNING: wire_gaas_optical_window.toml not found, skipping.")
         return
 
     result = run_executable(EXE_OPTICS, cfg, REPO_ROOT,
@@ -6094,9 +6060,9 @@ def fig_delta_doping_potential(output_dir: Path) -> None:
     Output: docs/figures/sc_delta_doped_potential.png
     """
     print("[figure] delta_doping_potential")
-    cfg = CONFIG_DIR / "sc_delta_doped_gaas.cfg"
+    cfg = CONFIG_DIR / "sc_delta_doped_gaas.toml"
     if not cfg.exists():
-        print("  WARNING: config sc_delta_doped_gaas.cfg not found, skipping.")
+        print("  WARNING: config sc_delta_doped_gaas.toml not found, skipping.")
         return
 
     # Clean stale output
@@ -6164,28 +6130,28 @@ def fig_bandstructure_bulk_ek(output_dir: Path) -> None:
 
     materials = ["GaAs", "InAs", "InSb"]
     # Base configs for GaAs and InAs; InSb derived from GaAs template
-    cfg_gaas = CONFIG_DIR / "bulk_gaas_kx.cfg"
-    cfg_inas = CONFIG_DIR / "bulk_inas_kx.cfg"
+    cfg_gaas = CONFIG_DIR / "bulk_gaas_kx.toml"
+    cfg_inas = CONFIG_DIR / "bulk_inas_kx.toml"
 
     if not cfg_gaas.exists():
-        print("  WARNING: bulk_gaas_kx.cfg not found, skipping.")
+        print("  WARNING: bulk_gaas_kx.toml not found, skipping.")
         return
 
-    overrides = {"waveVectorMax": "0.15", "waveVectorStep": "101"}
+    overrides = {"max": "0.15", "nsteps": "101"}
 
     cfg_map = {
         "GaAs": config_with_overrides(cfg_gaas, overrides, "bulk_gaas_ek"),
         "InAs": config_with_overrides(cfg_inas, overrides, "bulk_inas_ek") if cfg_inas.exists()
                  else None,
         "InSb": config_with_overrides(cfg_gaas,
-                                      {**overrides, "material1": "InSb"},
+                                      {**overrides, "name": '"InSb"'},
                                       "bulk_insb_ek"),
     }
 
     if cfg_map["InAs"] is None:
-        print("  WARNING: bulk_inas_kx.cfg not found, deriving from GaAs.")
+        print("  WARNING: bulk_inas_kx.toml not found, deriving from GaAs.")
         cfg_map["InAs"] = config_with_overrides(cfg_gaas,
-                                                {**overrides, "material1": "InAs"},
+                                                {**overrides, "name": '"InAs"'},
                                                 "bulk_inas_ek")
 
     # Run each material and capture eigenvalues (shared output dir)
@@ -6231,7 +6197,7 @@ def fig_bandstructure_bulk_ek(output_dir: Path) -> None:
 def fig_bandstructure_qw_subbands(output_dir: Path) -> None:
     """bandstructure_qw_subbands.png: GaAs/AlGaAs QW subband dispersion, 2-panel (CB + VB)."""
     print("[figure] bandstructure_qw_subbands")
-    cfg = CONFIG_DIR / "qw_gaas_algaas_absorption.cfg"
+    cfg = CONFIG_DIR / "qw_gaas_algaas_absorption.toml"
     result = run_executable(EXE_BAND, cfg, REPO_ROOT,
                            label="qw_gaas_algaas_absorption", timeout=600)
     if result.returncode != 0:
@@ -6336,24 +6302,11 @@ def fig_wavefunctions_qw(output_dir: Path) -> None:
     print("[figure] wavefunctions_qw_lecture")
 
     # --- Build a temporary config for a symmetric AlGaAs/GaAs/AlGaAs QW ---
-    cfg_text = (
-        "waveVector: kx\n"
-        "waveVectorMax: 0.001\n"
-        "waveVectorStep: 3\n"
-        "confinement: 1\n"
-        "FDstep: 201\n"
-        "FDorder: 4\n"
-        "numLayers: 2\n"
-        "material1: Al30Ga70As -200 200\n"
-        "material2: GaAs -50 50\n"
-        "numcb: 4\n"
-        "numvb: 8\n"
-        "ExternalField: 0  EF\n"
-        "EFParams: 0.0\n"
+    tmp_cfg = config_with_overrides(
+        REPO_ROOT / "docs" / "benchmarks" / "qw_gaas_algaas.toml",
+        {"FDorder": "4", "max": "0.001", "nsteps": "3"},
+        "qw_wavefunctions_lecture",
     )
-    tmp_cfg = REPO_ROOT / "tmp" / "qw_wavefunctions_lecture.cfg"
-    tmp_cfg.parent.mkdir(parents=True, exist_ok=True)
-    tmp_cfg.write_text(cfg_text)
 
     result = run_executable(EXE_BAND, tmp_cfg, REPO_ROOT,
                            label="qw_wavefunctions_lecture", timeout=120)
@@ -6495,11 +6448,11 @@ def fig_wire_geometry_potential(output_dir: Path) -> None:
     if (reuse_dir / "potential_profile.dat").exists():
         print("  Reusing existing wire_inas_gaas_profile snapshot")
         run_dir = reuse_dir
-        cfg = CONFIG_DIR / "wire_inas_gaas_strain.cfg"
+        cfg = CONFIG_DIR / "wire_inas_gaas_strain.toml"
     else:
         cfg = config_with_overrides(
-            CONFIG_DIR / "wire_inas_gaas_strain.cfg",
-            {"waveVectorMax": "0.01", "waveVectorStep": "2"},
+            CONFIG_DIR / "wire_inas_gaas_strain.toml",
+            {"max": "0.01", "nsteps": "2"},
             "wire_geometry_potential",
         )
         result = run_executable(EXE_BAND, cfg, REPO_ROOT, label="wire_geometry_potential", timeout=600)

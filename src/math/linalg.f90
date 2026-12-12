@@ -16,11 +16,16 @@ module linalg
   public :: zheevd
   public :: dgesv
   public :: zgetrf
+  public :: zgetri
+  public :: zgetrs
   public :: ilaenv
   public :: dlamch
 
   ! BLAS
   public :: zdotc
+  public :: dger
+  public :: zgemm
+  public :: dgemm
   public :: zgemv
 
   ! MKL-specific
@@ -50,6 +55,30 @@ module linalg
       real(kind=dp), intent(out) :: w(*)
       complex(kind=dp), intent(inout) :: work(*)
       real(kind=dp), intent(out) :: rwork(*)
+      integer, intent(out) :: info
+    end subroutine
+  end interface
+
+  ! zgetri - inverse from an LU factorization, with workspace query support.
+  interface
+    subroutine zgetri(n, a, lda, ipiv, work, lwork, info)
+      use definitions, only: dp
+      integer, intent(in) :: n, lda, lwork, ipiv(*)
+      complex(dp), intent(inout) :: a(lda,*)
+      complex(dp), intent(out) :: work(*)
+      integer, intent(out) :: info
+    end subroutine
+  end interface
+
+  ! zgetrs - solve from a factorization returned by zgetrf
+  interface
+    subroutine zgetrs(trans, n, nrhs, a, lda, ipiv, b, ldb, info)
+      use definitions, only: dp
+      character(len=1), intent(in) :: trans
+      integer, intent(in) :: n, nrhs, lda, ldb
+      complex(kind=dp), intent(in) :: a(lda, *)
+      integer, intent(in) :: ipiv(*)
+      complex(kind=dp), intent(inout) :: b(ldb, *)
       integer, intent(out) :: info
     end subroutine
   end interface
@@ -131,6 +160,38 @@ module linalg
       complex(kind=dp), intent(in) :: zx(*), zy(*)
       complex(kind=dp) :: res
     end function zdotc
+  end interface
+
+  ! dger - real rank-one update used by pivoted skew elimination.
+  interface
+    subroutine dger(m,n,alpha,x,incx,y,incy,a,lda)
+      use definitions, only: dp
+      integer, intent(in) :: m,n,incx,incy,lda
+      real(dp), intent(in) :: alpha,x(*),y(*)
+      real(dp), intent(inout) :: a(lda,*)
+    end subroutine
+  end interface
+
+  ! zgemm - BLAS complex matrix product, including conjugate-transpose operands.
+  ! dgemm - BLAS real matrix product.
+  interface
+    subroutine dgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+      use definitions, only: dp
+      character(len=1), intent(in) :: transa, transb
+      integer, intent(in) :: m, n, k, lda, ldb, ldc
+      real(dp), intent(in) :: alpha, beta, a(lda,*), b(ldb,*)
+      real(dp), intent(inout) :: c(ldc,*)
+    end subroutine
+  end interface
+
+  interface
+    subroutine zgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc)
+      use definitions, only: dp
+      character(len=1), intent(in) :: transa, transb
+      integer, intent(in) :: m, n, k, lda, ldb, ldc
+      complex(dp), intent(in) :: alpha, beta, a(lda,*), b(ldb,*)
+      complex(dp), intent(inout) :: c(ldc,*)
+    end subroutine
   end interface
 
   ! zgemv - BLAS complex matrix-vector product

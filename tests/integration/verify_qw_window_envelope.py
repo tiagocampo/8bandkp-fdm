@@ -26,7 +26,7 @@ whenever the k = 0 bound alone did not cover the k_max eigenvalues.
 
 Usage: verify_qw_window_envelope.py <build_dir> <source_dir>
 
-# COVERAGE: observable=energy_window_envelope geometry=qw material=GaAs/AlGaAs
+# COVERAGE: observable=energy_window_envelope geometry=QW material=GaAs/AlGaAs
 """
 
 import os

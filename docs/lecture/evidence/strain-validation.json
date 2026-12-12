@@ -1,0 +1,512 @@
+{
+  "schema": "strain-sp-evidence-v1",
+  "source_of_truth": [
+    "validation/strain/test_strain_bandedge.py",
+    "validation/strain/test_strain_qw.py",
+    "tests/integration/test_sc_convergence.py",
+    "tests/integration/verify_strain_wire_profile.py",
+    "tests/integration/verify_strain_wire_quantitative.py",
+    "tests/integration/verify_periodic_eigenstrain_certificate.py",
+    "tests/integration/periodic_eigenstrain_driver.f90"
+  ],
+  "handoff": {
+    "schema": "strain-sp-downstream-v1",
+    "publication_policy": "fail_closed",
+    "accepted_rows": [
+      "STRAIN-BULK-INAS-GAAS",
+      "STRAIN-BULK-GAAS-INP",
+      "STRAIN-QW-INAS-GAAS",
+      "STRAIN-WIRE-DE-CARO-PERIODIC",
+      "SP-QW-CHARGE-NEUTRAL"
+    ],
+    "lecture_rows": [
+      "STRAIN-BULK-INAS-GAAS",
+      "STRAIN-BULK-GAAS-INP",
+      "STRAIN-QW-INAS-GAAS",
+      "STRAIN-WIRE-DE-CARO-PERIODIC",
+      "SP-QW-CHARGE-NEUTRAL"
+    ],
+    "first_optical_candidate": {
+      "row_id": "STRAIN-QW-INAS-GAAS",
+      "route": "matched_strain_only_qw",
+      "status": "candidate_only",
+      "required_provenance": [
+        "fixture",
+        "material_system",
+        "mismatch_sign",
+        "reference",
+        "tolerance",
+        "convergence",
+        "source_verifier"
+      ],
+      "required_payload": [
+        "final_profile",
+        "fermi_policy",
+        "state_identity",
+        "eigenpair_quality",
+        "route_appropriate_rebuilt_velocity_operators"
+      ]
+    },
+    "sp_intake": {
+      "row_id": "SP-QW-CHARGE-NEUTRAL",
+      "publication_status": "physically_validated",
+      "complete_payload_required": true,
+      "available": true,
+      "publication_reference": "docs/lecture/evidence/sc-convergence.json",
+      "required_payload": [
+        "final_profile",
+        "fermi_policy",
+        "state_identity",
+        "eigenpair_quality",
+        "raw_potential",
+        "charge_profile",
+        "poisson_residual",
+        "route_appropriate_rebuilt_velocity_operators"
+      ],
+      "reason": "The committed payload passes the bounded QW SP fixed-point contract; downstream optical claims still require rebuilt route-specific velocity operators."
+    },
+    "excluded_routes": [
+      {
+        "route": "strain_plus_sp",
+        "row_id": "STRAIN-SP-COMBINED",
+        "status": "expected_rejection",
+        "reason": "The canonical combined payload records an actionable expected_rejection: nominal and reduced combined SP controls do not provide complete converged evidence under the fixed 60-second control bound."
+      },
+      {
+        "route": "strained_wire",
+        "row_id": "STRAIN-WIRE-CURRENT",
+        "status": "expected_rejection",
+        "reason": "The finite InAs/GaAs core-shell route has no boundary-matched physical strain reference and does not inherit the separate periodic-strip certificate."
+      },
+      {
+        "route": "bulk_sp",
+        "status": "expected_rejection",
+        "reason": "Only the bounded QW SP intake is in scope; no bulk SP payload is certified."
+      }
+    ],
+    "downstream_gate": {
+      "required": [
+        "final_profile",
+        "fermi_policy",
+        "state_identity",
+        "eigenpair_quality",
+        "route_appropriate_rebuilt_velocity_operators"
+      ],
+      "velocity_operator_rule": "Rebuild route-appropriate velocity operators from the final accepted profile at every downstream k-point; stale operators reject the claim.",
+      "optical_observables_certified": false,
+      "optical_observables": [
+        "absorption",
+        "gain",
+        "spontaneous_emission",
+        "ISBT",
+        "spin_resolved_accumulation"
+      ]
+    },
+    "expected_rejections": [
+      {
+        "id": "HANDOFF-MISSING-PROVENANCE",
+        "failure": "missing_provenance",
+        "reason": "A downstream row without a named fixture, reference, tolerance, convergence record, or source verifier is not publishable."
+      },
+      {
+        "id": "HANDOFF-STALE-PROFILE-OPERATORS",
+        "failure": "stale_profiles_or_operators",
+        "reason": "Profiles and velocity operators must be rebuilt from the final accepted state."
+      },
+      {
+        "id": "HANDOFF-INCOMPLETE-EIGENPAIRS",
+        "failure": "incomplete_eigenpairs",
+        "reason": "Finite, complete, normalized, identified eigenpairs with quality evidence are required."
+      },
+      {
+        "id": "HANDOFF-UNSUPPORTED-GEOMETRY",
+        "failure": "unsupported_geometry",
+        "reason": "Wire and bulk-SP routes are not accepted by this QW downstream handoff."
+      },
+      {
+        "id": "HANDOFF-UNPROVEN-COMBINED-ROUTE",
+        "failure": "unproven_combined_route",
+        "reason": "A strain-only row and an SP row cannot be composed into a strained-SP claim."
+      }
+    ]
+  },
+  "rows": [
+    {
+      "id": "STRAIN-BULK-INAS-GAAS",
+      "route": "strain",
+      "fixture": "InAs on GaAs substrate",
+      "confinement": "bulk",
+      "material_system": "InAs/GaAs",
+      "mismatch_sign": "compressive",
+      "target_identity": "LHSO-low, LHSO-high, HH, and CB Kramers pairs",
+      "backend": "DENSE-LAPACK",
+      "representation": "8x8 dense",
+      "reference": "Bir-Pikus scalar contract plus kdotpy homogeneous bulk",
+      "tolerance": "max shift error < 0.01 meV; Kramers <= 1e-12 eV; common offset reported",
+      "convergence": "single homogeneous k=0 route; sign, order, and Kramers gates pass",
+      "artifacts": [
+        "validation/strain/results/strain_bandedge.json"
+      ],
+      "evidence_tier": "physically_validated",
+      "numerical_status": "numerically_certified",
+      "physical_status": "physically_validated",
+      "source_verifier": "validation/strain/test_strain_bandedge.py",
+      "notes": "Matched strained-minus-unstrained shifts; absolute energy origin is provenance only.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "InAs on GaAs substrate",
+        "reference": "Bir-Pikus scalar contract plus kdotpy homogeneous bulk",
+        "tolerance": "max shift error < 0.01 meV; Kramers <= 1e-12 eV; common offset reported",
+        "convergence": "single homogeneous k=0 route; sign, order, and Kramers gates pass",
+        "artifacts": ["validation/strain/results/strain_bandedge.json"],
+        "source_verifier": ["validation/strain/test_strain_bandedge.py"]
+      }
+    },
+    {
+      "id": "STRAIN-BULK-GAAS-INP",
+      "route": "strain",
+      "fixture": "GaAs on InP substrate",
+      "confinement": "bulk",
+      "material_system": "GaAs/InP",
+      "mismatch_sign": "tensile",
+      "target_identity": "LHSO-low, HH, LHSO-high, and CB Kramers pairs",
+      "backend": "DENSE-LAPACK",
+      "representation": "8x8 dense",
+      "reference": "Bir-Pikus scalar contract plus kdotpy homogeneous bulk",
+      "tolerance": "max shift error < 0.01 meV; Kramers <= 1e-12 eV; common offset reported",
+      "convergence": "single homogeneous k=0 route; sign, order, and Kramers gates pass",
+      "artifacts": [
+        "validation/strain/results/strain_bandedge.json"
+      ],
+      "evidence_tier": "physically_validated",
+      "numerical_status": "numerically_certified",
+      "physical_status": "physically_validated",
+      "source_verifier": "validation/strain/test_strain_bandedge.py",
+      "notes": "The tensile row closes the two-sign bulk contract; it is not inferred from the compressive row.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "GaAs on InP substrate",
+        "reference": "Bir-Pikus scalar contract plus kdotpy homogeneous bulk",
+        "tolerance": "max shift error < 0.01 meV; Kramers <= 1e-12 eV; common offset reported",
+        "convergence": "single homogeneous k=0 route; sign, order, and Kramers gates pass",
+        "artifacts": ["validation/strain/results/strain_bandedge.json"],
+        "source_verifier": ["validation/strain/test_strain_bandedge.py"]
+      }
+    },
+    {
+      "id": "STRAIN-QW-INAS-GAAS",
+      "route": "strain",
+      "fixture": "10 nm InAs well with GaAs barriers",
+      "confinement": "QW",
+      "material_system": "InAs/GaAs",
+      "mismatch_sign": "compressive",
+      "target_identity": "matched VB-edge HH, CB-edge CB, and LH/SO mixed subspaces",
+      "backend": "DENSE-LAPACK",
+      "representation": "8N x 8N dense",
+      "reference": "Bir-Pikus [001] homogeneous-layer limit",
+      "tolerance": "CB shift <= 10%; HH shift <= 5 meV; Kramers <= 1e-6 meV",
+      "convergence": "FD steps 101/201/401; final CB-edge delta 1.007 meV",
+      "artifacts": [
+        "validation/strain/results/strain_qw.json"
+      ],
+      "evidence_tier": "physically_validated",
+      "numerical_status": "numerically_certified",
+      "physical_status": "physically_validated",
+      "source_verifier": "validation/strain/test_strain_qw.py",
+      "notes": "Identity is taken from parts.dat and Kramers pairs, never from sorted position alone.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "10 nm InAs well with GaAs barriers",
+        "reference": "Bir-Pikus [001] homogeneous-layer limit",
+        "tolerance": "CB shift <= 10%; HH shift <= 5 meV; Kramers <= 1e-6 meV",
+        "convergence": "FD steps 101/201/401; final CB-edge delta 1.007 meV",
+        "artifacts": ["validation/strain/results/strain_qw.json"],
+        "source_verifier": ["validation/strain/test_strain_qw.py"]
+      }
+    },
+    {
+      "id": "STRAIN-QW-ZERO",
+      "route": "strain",
+      "fixture": "GaAs/GaAs zero-mismatch control",
+      "confinement": "QW",
+      "material_system": "GaAs/GaAs",
+      "mismatch_sign": "zero",
+      "target_identity": "all returned Kramers pairs",
+      "backend": "DENSE-LAPACK",
+      "representation": "8N x 8N dense",
+      "reference": "zero-mismatch additive control",
+      "tolerance": "maximum strained-minus-unstrained shift <= 1e-6 meV",
+      "convergence": "exact zero shift and Kramers gate pass",
+      "artifacts": [
+        "validation/strain/test_strain_qw.py"
+      ],
+      "evidence_tier": "numerically_certified",
+      "numerical_status": "numerically_certified",
+      "physical_status": "benchmark_only",
+      "source_verifier": "validation/strain/test_strain_qw.py",
+      "notes": "Control protects the additive insertion contract; it is not an external material reference.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "GaAs/GaAs zero-mismatch control",
+        "reference": "zero-mismatch additive control",
+        "tolerance": "maximum strained-minus-unstrained shift <= 1e-6 meV",
+        "convergence": "exact zero shift and Kramers gate pass",
+        "artifacts": ["validation/strain/test_strain_qw.py"],
+        "source_verifier": ["validation/strain/test_strain_qw.py"]
+      }
+    },
+    {
+      "id": "STRAIN-QW-BACKEND-PARITY",
+      "route": "strain",
+      "fixture": "reduced strained InAs/GaAs QW",
+      "confinement": "QW",
+      "material_system": "InAs/GaAs",
+      "mismatch_sign": "compressive",
+      "target_identity": "same finite returned spectrum in dense and CSR representations",
+      "backend": "DENSE-LAPACK versus FEAST",
+      "representation": "dense-QW versus CSR-QW",
+      "reference": "same-input backend parity",
+      "tolerance": "maximum eigenvalue delta <= parity verifier tolerance; FEAST/CSR dispatch required",
+      "convergence": "fd_step=41 reduced fixture; parity and dispatch gates pass",
+      "artifacts": [
+        "validation/strain/test_strain_qw.py"
+      ],
+      "evidence_tier": "numerically_certified",
+      "numerical_status": "numerically_certified",
+      "physical_status": "benchmark_only",
+      "source_verifier": "validation/strain/test_strain_qw.py",
+      "notes": "Representation parity does not upgrade the row to an independent physical reference.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "reduced strained InAs/GaAs QW",
+        "reference": "same-input backend parity",
+        "tolerance": "maximum eigenvalue delta <= parity verifier tolerance; FEAST/CSR dispatch required",
+        "convergence": "fd_step=41 reduced fixture; parity and dispatch gates pass",
+        "artifacts": ["validation/strain/test_strain_qw.py"],
+        "source_verifier": ["validation/strain/test_strain_qw.py"]
+      }
+    },
+    {
+      "id": "STRAIN-WIRE-CURRENT",
+      "route": "strain",
+      "fixture": "current InAs/GaAs core-shell wire route",
+      "confinement": "wire",
+      "material_system": "InAs/GaAs-core-shell",
+      "mismatch_sign": "compressive",
+      "target_identity": "complete finite spectrum and finite strain profile only; no physical band-edge identity is claimed; positional-only or ambiguous edge labels rejected",
+      "backend": "DENSE-LAPACK",
+      "representation": "CSR wire Hamiltonian with DENSE-LAPACK solver",
+      "reference": "none; the homogeneous [001] biaxial limit is a QW control, not a physical oracle for the current free-sidewall wire route",
+      "tolerance": "operational gates only: finite complete spectra, Hermiticity, and explicit no-edge-identity boundary; no physical edge tolerance",
+      "convergence": "coarse 30x30 operational output only; dense-QW/CSR-wire Hermiticity passes, but there is no matched elasticity refinement or boundary-matched oracle",
+      "artifacts": [
+        "tests/integration/verify_strain_wire_profile.py",
+        "tests/integration/verify_strain_wire_quantitative.py"
+      ],
+      "evidence_tier": "expected_rejection",
+      "numerical_status": "numerically_certified",
+      "physical_status": "expected_rejection",
+      "source_verifier": "tests/integration/verify_strain_wire_profile.py;tests/integration/verify_strain_wire_quantitative.py;tests/integration/test_strain_evidence_matrix.py",
+      "wire_boundary": {
+        "required_operational_gates": {
+          "finite_complete_spectrum": "required",
+          "hermiticity": "required",
+          "explicit_target_identity": "required",
+          "edge_label_policy": "reject_positional_only_or_ambiguous"
+        },
+        "oracle_exclusion": "homogeneous [001] biaxial strain is not an oracle for the current free-sidewall wire route"
+      },
+      "notes": "This finite InAs/GaAs core-shell route remains expected-rejection as a physical certificate. The separate De Caro-Tapfer periodic strip does not validate this geometry, material profile, or axial condition.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "current InAs/GaAs core-shell wire route",
+        "reference": "none; the homogeneous [001] biaxial limit is a QW control, not a physical oracle for the current free-sidewall wire route",
+        "tolerance": "operational gates only: finite complete spectra, Hermiticity, and explicit no-edge-identity boundary; no physical edge tolerance",
+        "convergence": "coarse 30x30 operational output only; dense-QW/CSR-wire Hermiticity passes, but there is no matched elasticity refinement or boundary-matched oracle",
+        "artifacts": ["tests/integration/verify_strain_wire_profile.py", "tests/integration/verify_strain_wire_quantitative.py"],
+        "source_verifier": ["tests/integration/verify_strain_wire_profile.py", "tests/integration/verify_strain_wire_quantitative.py", "tests/integration/test_strain_evidence_matrix.py"]
+      }
+    },
+    {
+      "id": "STRAIN-WIRE-DE-CARO-PERIODIC",
+      "route": "strain",
+      "fixture": "De Caro-Tapfer [001] periodic finite-width strip",
+      "confinement": "wire",
+      "material_system": "GaAs/In0.2Ga0.8As [100]-grown periodic superlattice, finite along [001]",
+      "mismatch_sign": "positive composition eigenstrain in the In0.2Ga0.8As well",
+      "target_identity": "component-wise full strain tensor and character-tracked HH/CB/LH/SO Bir-Pikus edge subspaces; positional-only or ambiguous edge labels rejected",
+      "backend": "fixture-only conservative Q1/PARDISO production solve plus independent NumPy Fourier oracle",
+      "representation": "periodic x_repo, free y_repo, plane-deformation z_repo with composition eigenstrain",
+      "reference": "De Caro, Tapfer, and Giuffrida, Phys. Rev. B 54, 10575 (1996), Eqs. 5, 8, A1-A4",
+      "tolerance": "component RMS must stay within measured 113x51-to-226x101 grid plus 30-to-40-term Fourier uncertainty and a 2e-5 zero floor; normalized equilibrium < 0.01 and free-y traction < 0.03",
+      "convergence": "a=9 nm GaAs, b=2.3 nm In0.2Ga0.8As, T=11.3 nm, t=10 nm; production grids 113x51 and 226x101; Lanczos Fourier orders 30 and 40",
+      "artifacts": [
+        "docs/lecture/evidence/de-caro-periodic-eigenstrain.json"
+      ],
+      "evidence_tier": "physically_validated",
+      "numerical_status": "numerically_certified",
+      "physical_status": "physically_validated",
+      "source_verifier": "tests/integration/verify_periodic_eigenstrain_certificate.py;tests/integration/periodic_eigenstrain_driver.f90;tests/integration/test_strain_evidence_matrix.py",
+      "wire_boundary": {
+        "required_operational_gates": {
+          "finite_complete_spectrum": "required",
+          "hermiticity": "required",
+          "explicit_target_identity": "required",
+          "edge_label_policy": "reject_positional_only_or_ambiguous"
+        },
+        "oracle_exclusion": "homogeneous [001] biaxial strain is not an oracle for the current free-sidewall wire route",
+        "certified_fixture": {
+          "geometry": "De Caro–Tapfer [100] periodic two-layer superlattice: a=9 nm, b=2.3 nm, T=11.3 nm; finite width t=10 or 50 nm along reference z and infinite along reference y",
+          "interfaces": "periodic GaAs/In0.2Ga0.8As layers along reference x=[100] with averaged elastic stiffnesses in the published worked example",
+          "sidewalls": "zero total stress at reference z=±t/2; no second finite transverse sidewall pair",
+          "axial_prescription": "plane-deformation condition with elastic strain eps_yy=0 along the infinite reference-y wire direction; this is not the repository's pointwise fixed axial mismatch",
+          "axis_permutation": "reference x=[100] -> repository x cross-section, reference y (infinite wire) -> repository z propagation, reference z (finite width) -> repository y cross-section; apply eps_repo=P eps_ref P^T",
+          "minimum_artifacts": [
+            "complete_strain_tensor",
+            "component_wise_comparison",
+            "character_tracked_bir_pikus_shifts",
+            "equilibrium_and_boundary_traction_residual"
+          ]
+        }
+      },
+      "notes": "The certificate covers only the fixture-internal periodic strip seam. It validates all six total-strain components, reconstructed elastic stress/equilibrium/free traction, grid and Fourier convergence, Bir-Pikus Hermiticity, complete finite eigenpairs, and character-leading CB/VB subspaces. It does not promote the finite InAs/GaAs core-shell route.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "De Caro-Tapfer [001] periodic finite-width strip",
+        "reference": "De Caro, Tapfer, and Giuffrida, Phys. Rev. B 54, 10575 (1996), Eqs. 5, 8, A1-A4",
+        "tolerance": "component RMS within measured grid plus Fourier uncertainty and a 2e-5 zero floor; normalized equilibrium < 0.01 and free-y traction < 0.03",
+        "convergence": "production 113x51 to 226x101; Lanczos Fourier order 30 to 40",
+        "artifacts": ["docs/lecture/evidence/de-caro-periodic-eigenstrain.json"],
+        "source_verifier": ["tests/integration/verify_periodic_eigenstrain_certificate.py", "tests/integration/periodic_eigenstrain_driver.f90", "tests/integration/test_strain_evidence_matrix.py"]
+      }
+    },
+    {
+      "id": "SP-QW-CHARGE-NEUTRAL",
+      "route": "sp",
+      "fixture": "GaAs/AlAs doped QW charge-neutrality baseline",
+      "confinement": "QW",
+      "material_system": "GaAs/AlAs",
+      "mismatch_sign": "not_applicable",
+      "target_identity": "CB1, Fermi level, integrated charge, and potential profile",
+      "backend": "DENSE-LAPACK",
+      "representation": "8N x 8N dense plus raw profiles",
+      "reference": "charge conservation and independently recomputed Poisson residual",
+      "tolerance": "|dPhi| < 1e-8; neutrality < 1%; relative Poisson residual < 1e-4",
+      "convergence": "fd steps 51/81/101 and zero-doping flat-band control pass; non-monotonic diagnostics are retained",
+      "artifacts": [
+        "docs/lecture/evidence/sc-convergence.json"
+      ],
+      "evidence_tier": "physically_validated",
+      "numerical_status": "numerically_certified",
+      "physical_status": "physically_validated",
+      "source_verifier": "tests/integration/test_sc_convergence.py",
+      "publication_reference": "docs/lecture/evidence/sc-convergence.json",
+      "notes": "The committed payload contains the final profile, charge, independently recomputed residual, Fermi policy, and complete finite CB1 state evidence; it does not certify optical observables.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "GaAs/AlAs doped QW charge-neutrality baseline",
+        "reference": "charge conservation and independently recomputed Poisson residual",
+        "tolerance": "|dPhi| < 1e-8; neutrality < 1%; relative Poisson residual < 1e-4",
+        "convergence": "fd steps 51/81/101 and zero-doping flat-band control pass; non-monotonic diagnostics are retained",
+        "artifacts": ["docs/lecture/evidence/sc-convergence.json"],
+        "source_verifier": ["tests/integration/test_sc_convergence.py"]
+      }
+    },
+    {
+      "id": "SP-QW-FIXED-FERMI",
+      "route": "sp",
+      "fixture": "GaAs/AlAs fixed-Fermi repeatability control",
+      "confinement": "QW",
+      "material_system": "GaAs/AlAs",
+      "mismatch_sign": "not_applicable",
+      "target_identity": "configured Fermi level and reproduced CB1/potential/charge",
+      "backend": "DENSE-LAPACK",
+      "representation": "8N x 8N dense plus raw profiles",
+      "reference": "fixed-Fermi policy and independent rerun repeatability",
+      "tolerance": "configured Fermi level exact; CB1, potential, and charge repeat within recorded precision",
+      "convergence": "two independent fixed-Fermi runs converge and reproduce the configured control",
+      "artifacts": [
+        "docs/lecture/evidence/sc-convergence.json"
+      ],
+      "evidence_tier": "numerically_certified",
+      "numerical_status": "numerically_certified",
+      "physical_status": "benchmark_only",
+      "source_verifier": "tests/integration/test_sc_convergence.py",
+      "publication_reference": "docs/lecture/evidence/sc-convergence.json",
+      "notes": "Published numerical control only; it does not upgrade the physical tier above the charge-neutrality baseline.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "GaAs/AlAs fixed-Fermi repeatability control",
+        "reference": "fixed-Fermi policy and independent rerun repeatability",
+        "tolerance": "configured Fermi level exact; CB1, potential, and charge repeat within recorded precision",
+        "convergence": "two independent fixed-Fermi runs converge and reproduce the configured control",
+        "artifacts": ["docs/lecture/evidence/sc-convergence.json"],
+        "source_verifier": ["tests/integration/test_sc_convergence.py"]
+      }
+    },
+    {
+      "id": "SP-QW-KPAR-GRID",
+      "route": "sp",
+      "fixture": "GaAs/AlAs k_parallel refinement",
+      "confinement": "QW",
+      "material_system": "GaAs/AlAs",
+      "mismatch_sign": "not_applicable",
+      "target_identity": "Fermi level, CB1, charge integral, and Poisson residual",
+      "backend": "DENSE-LAPACK",
+      "representation": "8N x 8N dense plus raw profiles",
+      "reference": "k_parallel refinement and conservation contract",
+      "tolerance": "per-case gates pass; variation remains diagnostic uncertainty",
+      "convergence": "num_kpar=21/41/81 and alternate mixing pass without requiring monotonic refinement",
+      "artifacts": [
+        "docs/lecture/evidence/sc-convergence.json"
+      ],
+      "evidence_tier": "numerically_certified",
+      "numerical_status": "numerically_certified",
+      "physical_status": "benchmark_only",
+      "source_verifier": "tests/integration/test_sc_convergence.py",
+      "publication_reference": "docs/lecture/evidence/sc-convergence.json",
+      "notes": "Published numerical control only; non-monotonicity remains uncertainty metadata rather than an acceptance gate.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "GaAs/AlAs k_parallel refinement",
+        "reference": "k_parallel refinement and conservation contract",
+        "tolerance": "per-case gates pass; variation remains diagnostic uncertainty",
+        "convergence": "num_kpar=21/41/81 and alternate mixing pass without requiring monotonic refinement",
+        "artifacts": ["docs/lecture/evidence/sc-convergence.json"],
+        "source_verifier": ["tests/integration/test_sc_convergence.py"]
+      }
+    },
+    {
+      "id": "STRAIN-SP-COMBINED",
+      "route": "handoff",
+      "fixture": "10 nm compressive InAs/GaAs QW with nominal self-consistent SP",
+      "confinement": "QW",
+      "material_system": "InAs/GaAs",
+      "mismatch_sign": "compressive",
+      "target_identity": "character-tracked HH-leading VB edge, CB-leading CB edge, and LH/SO-mixed Kramers subspaces",
+      "backend": "DENSE-LAPACK",
+      "representation": "8N x 8N dense plus complete eigenpair and raw SP evidence",
+      "reference": "matched U/S/P/C controls; independent charge and Poisson evidence; bounded numerical controls",
+      "tolerance": "18 finite states; Kramers split <= 1e-6 meV; |dPhi| < 1e-8; neutrality < 1%; Poisson residual < 1e-4",
+      "convergence": "spatial fd_step=101/201 with conditional 401; reduced num_kpar=21/41/81; alternate mixing and fixed-Fermi repeats",
+      "artifacts": [
+        "docs/lecture/evidence/combined-strain-sp-candidate.json"
+      ],
+      "evidence_tier": "expected_rejection",
+      "numerical_status": "expected_rejection",
+      "physical_status": "expected_rejection",
+      "source_verifier": "tests/integration/verify_combined_strain_sp_candidate.py",
+      "notes": "Final canonical verdict; separate strain-only and SP-only certificates cannot promote this row.",
+      "provenance": {
+        "schema": "strain-sp-row-provenance-v1",
+        "fixture": "10 nm compressive InAs/GaAs QW with nominal self-consistent SP",
+        "reference": "matched U/S/P/C controls; independent charge and Poisson evidence; bounded numerical controls",
+        "strain_solver": "pardiso",
+        "tolerance": "18 finite states; Kramers split <= 1e-6 meV; |dPhi| < 1e-8; neutrality < 1%; Poisson residual < 1e-4",
+        "convergence": "spatial fd_step=101/201 with conditional 401; reduced num_kpar=21/41/81; alternate mixing and fixed-Fermi repeats",
+        "artifacts": ["docs/lecture/evidence/combined-strain-sp-candidate.json"],
+        "source_verifier": ["tests/integration/verify_combined_strain_sp_candidate.py"]
+      }
+    }
+  ]
+}

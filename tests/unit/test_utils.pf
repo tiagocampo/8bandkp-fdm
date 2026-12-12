@@ -2,9 +2,80 @@ module test_utils
   use funit
   use definitions
   use utils
+  use sparse_matrices, only: csr_matrix, csr_free, dense_to_csr
   implicit none
 
 contains
+
+  @test
+  subroutine test_dnscsr_compatibility_retains_all_exact_nonzeros()
+    type(csr_matrix) :: csr, canonical
+    complex(kind=dp) :: dense(3,3)
+    integer :: nzmax
+
+    dense = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    dense(1,1) = cmplx(2.0_dp, 0.0_dp, kind=dp)
+    dense(1,3) = cmplx(5.0e-12_dp, -2.0e-12_dp, kind=dp)
+    dense(3,2) = cmplx(-3.0_dp, 4.0_dp, kind=dp)
+
+    call dense_to_csr(canonical, dense)
+    @assertEqual(3, canonical%nnz, message="canonical converter retains exact nonzeros")
+    @assertEqual([1, 3, 3, 4], canonical%rowptr, message="canonical row pointers")
+    @assertEqual([1, 3, 2], canonical%colind, message="canonical sorted columns")
+    @assertEqual(dense(1,1), canonical%values(1), tolerance=1.0e-14_dp)
+    @assertEqual(dense(1,3), canonical%values(2), tolerance=1.0e-14_dp)
+    @assertEqual(dense(3,2), canonical%values(3), tolerance=1.0e-14_dp)
+    call csr_free(canonical)
+
+    nzmax = 9
+
+    call dnscsr_z_mkl(nzmax, 3, dense, csr)
+
+    @assertEqual(3, nzmax, message="compatibility facade reports canonical nnz")
+    @assertEqual(3, csr%nnz, message="exact nonzero policy retains sub-1e-10 entry")
+    @assertEqual([1, 3, 3, 4], csr%rowptr, message="canonical row pointers")
+    @assertEqual([1, 3, 2], csr%colind, message="canonical sorted columns")
+    @assertEqual(dense(1,1), csr%values(1), tolerance=1.0e-14_dp)
+    @assertEqual(dense(1,3), csr%values(2), tolerance=1.0e-14_dp)
+    @assertEqual(dense(3,2), csr%values(3), tolerance=1.0e-14_dp)
+    dense(1,1) = cmplx(-7.0_dp, 0.0_dp, kind=dp)
+    @assertEqual(cmplx(2.0_dp, 0.0_dp, kind=dp), csr%values(1), tolerance=1.0e-14_dp)
+
+    call csr_free(csr)
+  end subroutine test_dnscsr_compatibility_retains_all_exact_nonzeros
+
+  @test
+  subroutine test_build_simpson_grid_odd_request()
+    real(kind=dp), allocatable :: points(:), weights(:)
+
+    call build_simpson_grid(5, 1.0_dp, points, weights)
+
+    @assertEqual(5, size(points))
+    @assertEqual(0.0_dp, points(1), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp, points(size(points)), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp/12.0_dp, weights(1), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp/3.0_dp, weights(2), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp/6.0_dp, weights(3), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp/3.0_dp, weights(4), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp/12.0_dp, weights(5), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp, sum(weights), tolerance=1.0e-14_dp)
+  end subroutine test_build_simpson_grid_odd_request
+
+  @test
+  subroutine test_build_simpson_grid_even_request_preserves_endpoint()
+    real(kind=dp), allocatable :: points(:), weights(:)
+
+    call build_simpson_grid(4, 1.0_dp, points, weights)
+
+    @assertEqual(3, size(points))
+    @assertEqual(0.0_dp, points(1), tolerance=1.0e-14_dp)
+    @assertEqual(0.5_dp, points(2), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp, points(3), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp/6.0_dp, weights(1), tolerance=1.0e-14_dp)
+    @assertEqual(2.0_dp/3.0_dp, weights(2), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp/6.0_dp, weights(3), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp, sum(weights), tolerance=1.0e-14_dp)
+  end subroutine test_build_simpson_grid_even_request_preserves_endpoint
 
   @test
   subroutine test_simpson_linear()

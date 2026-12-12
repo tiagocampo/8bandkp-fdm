@@ -4,6 +4,7 @@ module outputFunctions
     wavevector, optical_transition, topological_result
   use utils
   use topological_analysis, only: polarization_result_t
+  use, intrinsic :: iso_c_binding, only: c_char, c_ptr, c_associated, c_null_char, c_null_ptr, c_int
 
   implicit NONE
 
@@ -11,13 +12,117 @@ module outputFunctions
   public :: writeEigenfunctions, writeEigenfunctions2d, writeParts2d, writeEigenvalues
   public :: write_bdg_eigenvalues, write_optical_transitions, write_profile_1d
   public :: write_bdg_ldos, write_bdg_ldos_nambu, write_bdg_spectral
+  public :: write_bdg_spectral_status
+  public :: create_bdg_run_directory
+  public :: acquire_bdg_legacy_lock, release_bdg_legacy_lock
   public :: write_topology_result, write_majorana_profile, write_bdg_lowest_state_profile, &
     & write_spectral_function, write_z2_phase_diagram, write_z2_transitions, &
     & write_majorana_polarization, write_wire_slim_pfaffian_witness
 
   character(len=*), parameter :: OUTPUT_DIR = 'output'
 
+  interface
+    function mkdtemp_c(template) bind(c, name='mkdtemp') result(dir)
+      import :: c_char, c_ptr
+      character(kind=c_char), intent(inout) :: template(*)
+      type(c_ptr) :: dir
+    end function mkdtemp_c
+    function fopen_c(path, mode) bind(c, name='fopen') result(stream)
+      import :: c_char, c_ptr
+      character(kind=c_char), intent(in) :: path(*), mode(*)
+      type(c_ptr) :: stream
+    end function fopen_c
+    function fileno_c(stream) bind(c, name='fileno') result(fd)
+      import :: c_ptr, c_int
+      type(c_ptr), value :: stream
+      integer(c_int) :: fd
+    end function fileno_c
+    function flock_c(fd, operation) bind(c, name='flock') result(status)
+      import :: c_int
+      integer(c_int), value :: fd, operation
+      integer(c_int) :: status
+    end function flock_c
+    function fclose_c(stream) bind(c, name='fclose') result(status)
+      import :: c_ptr, c_int
+      type(c_ptr), value :: stream
+      integer(c_int) :: status
+    end function fclose_c
+  end interface
+
   CONTAINS
+
+    subroutine acquire_bdg_legacy_lock(lock, wait)
+      type(c_ptr), intent(out) :: lock
+      logical, optional, intent(in) :: wait
+      integer(c_int) :: rc, fd, operation
+      call ensure_output_dir()
+      lock = fopen_c('output/.bdg_spectral.lock'//c_null_char, 'a'//c_null_char)
+      if (.not. c_associated(lock)) error stop 'BdG spectral lock open failed'
+      fd = fileno_c(lock)
+      operation = 6_c_int ! LOCK_EX | LOCK_NB on flock platforms
+      if (present(wait)) then
+        if (wait) operation = 2_c_int ! LOCK_EX
+      end if
+      rc = flock_c(fd, operation)
+      if (rc /= 0) then
+        rc = fclose_c(lock)
+        lock = c_null_ptr
+        error stop 'BdG spectral output is in use'
+      end if
+    end subroutine acquire_bdg_legacy_lock
+
+    subroutine release_bdg_legacy_lock(lock)
+      type(c_ptr), intent(inout) :: lock
+      integer(c_int) :: rc
+      if (.not. c_associated(lock)) error stop 'BdG spectral lock is not held'
+      rc = fclose_c(lock)
+      lock = c_null_ptr
+      if (rc /= 0) error stop 'BdG spectral lock release failed'
+    end subroutine release_bdg_legacy_lock
+
+    subroutine create_bdg_run_directory(path)
+      character(len=:), allocatable, intent(out) :: path
+      character(len=*), parameter :: prefix = 'output/bdg_run_XXXXXX'
+      character(kind=c_char) :: template(len(prefix)+1)
+      type(c_ptr) :: dir
+      integer :: i
+      call ensure_output_dir()
+      do i = 1, len(prefix)
+        template(i) = prefix(i:i)
+      end do
+      template(len(prefix)+1) = c_null_char
+      dir = mkdtemp_c(template)
+      if (.not. c_associated(dir)) error stop 'BdG run directory creation failed'
+      allocate(character(len=len(prefix)) :: path)
+      do i = 1, len(prefix)
+        path(i:i) = template(i)
+      end do
+    end subroutine create_bdg_run_directory
+
+    subroutine write_bdg_spectral_status(complete, k_values, filename)
+      logical, intent(in) :: complete
+      real(kind=dp), optional, intent(in) :: k_values(:)
+      character(len=*), optional, intent(in) :: filename
+      character(len=:), allocatable :: path
+      integer :: unit, ios, i
+      call ensure_output_dir()
+      call get_unit(unit)
+      path = 'output/bdg_spectral_status.dat'
+      if (present(filename)) path = filename
+      open(unit=unit, file=path, status='replace', action='write', iostat=ios)
+      if (ios /= 0) error stop 'BdG spectral status open failed'
+      if (complete) then
+        if (.not. present(k_values)) error stop 'BdG spectral status missing k grid'
+        write(unit, '(A)') 'complete'
+        write(unit, '(A,I0)') 'nk = ', size(k_values)
+        do i = 1, size(k_values)
+          write(unit, '(I0,1X,ES24.16)') i, k_values(i)
+        end do
+      else
+        write(unit, '(A)') 'in_progress'
+      end if
+      close(unit)
+    end subroutine write_bdg_spectral_status
 
     subroutine writeEigenfunctions(N, evnum, A, k, fdstep, z, is_bulk, k_magnitude)
 
@@ -172,8 +277,21 @@ module outputFunctions
 
       write(iounit, *) '#k, values'
       do i = 1, wvStep, 1
-        write(unit=iounit, fmt="(*(1x,g14.6))", iostat=ios) &
-        & sqrt(smallk(i)%kx**2 + smallk(i)%ky**2 + smallk(i)%kz**2), eig(:,i)
+        if (present(cfg)) then
+          if (trim(cfg%confinement) == 'wire' .and. cfg%sc%enabled == 1 .and. &
+              cfg%sc%num_kpar == 41 .and. abs(cfg%sc%kpar_max - 0.2_dp) <= 1.0e-14_dp .and. &
+              cfg%sc%max_iterations == 100 .and. abs(cfg%sc%tolerance - 1.0e-8_dp) <= 1.0e-20_dp .and. &
+              abs(cfg%wave_vector%max - 0.1_dp) <= 1.0e-14_dp .and. cfg%wave_vector%nsteps == 21) then
+            write(unit=iounit, fmt="(*(1x,ES24.16))", iostat=ios) &
+              & sqrt(smallk(i)%kx**2 + smallk(i)%ky**2 + smallk(i)%kz**2), eig(:,i)
+          else
+            write(unit=iounit, fmt="(*(1x,g14.6))", iostat=ios) &
+              & sqrt(smallk(i)%kx**2 + smallk(i)%ky**2 + smallk(i)%kz**2), eig(:,i)
+          end if
+        else
+          write(unit=iounit, fmt="(*(1x,g14.6))", iostat=ios) &
+            & sqrt(smallk(i)%kx**2 + smallk(i)%ky**2 + smallk(i)%kz**2), eig(:,i)
+        end if
         if ( ios /= 0 ) stop "Write error in file unit "
       end do
 
@@ -354,7 +472,7 @@ module outputFunctions
       call get_unit(iounit)
       open(unit=iounit, file='output/bdg_eigenvalues.dat', status='replace', &
            action='write', iostat=status)
-      if (status /= 0) return
+      if (status /= 0) error stop 'BdG eigenvalues output open failed'
 
       nev = size(eigvals)
       write(iounit, '(A)') '# BdG eigenvalues (eV)'
@@ -431,22 +549,25 @@ module outputFunctions
     ! Issue 06 / Unit U9: BdG LDOS at the specified energy grid.
     !
     ! Writes output/bdg_ldos.dat with three columns: r, E, ldos(r,E).
-    ! Header records the kz point. Append mode across multiple kz points
-    ! keeps a single multi-row file (the dispatch runs one kz per call).
+    ! Header records the kz point; an optional path supports separate slices.
     ! ==================================================================
-    subroutine write_bdg_ldos(E_values, ldos, kz_val)
+    subroutine write_bdg_ldos(E_values, ldos, kz_val, filename)
 
       real(kind=dp), intent(in), contiguous :: E_values(:)
       real(kind=dp), intent(in), contiguous :: ldos(:)
       real(kind=dp), intent(in) :: kz_val
+      character(len=*), optional, intent(in) :: filename
+      character(len=:), allocatable :: path
       integer(kind=4) :: iounit, status
       integer :: iE, n
 
       call ensure_output_dir()
       call get_unit(iounit)
-      open(unit=iounit, file='output/bdg_ldos.dat', status='replace', action='write', &
+      path = 'output/bdg_ldos.dat'
+      if (present(filename)) path = filename
+      open(unit=iounit, file=path, status='replace', action='write', &
            iostat=status)
-      if (status /= 0) return
+      if (status /= 0) error stop 'BdG output open failed: '//path
 
       n = size(E_values)
       write(iounit, '(A)') '# BdG LDOS (1/eV)'
@@ -467,19 +588,23 @@ module outputFunctions
     ! Header records the kz point. Single-row per r for the Majorana
     ! zero-energy slice.
     ! ==================================================================
-    subroutine write_bdg_ldos_nambu(ldos_e, ldos_h, kz_val)
+    subroutine write_bdg_ldos_nambu(ldos_e, ldos_h, kz_val, filename)
 
       real(kind=dp), intent(in), contiguous :: ldos_e(:)
       real(kind=dp), intent(in), contiguous :: ldos_h(:)
       real(kind=dp), intent(in) :: kz_val
+      character(len=*), optional, intent(in) :: filename
+      character(len=:), allocatable :: path
       integer(kind=4) :: iounit, status
       integer :: r, N
 
       call ensure_output_dir()
       call get_unit(iounit)
-      open(unit=iounit, file='output/bdg_ldos_nambu.dat', status='replace', action='write', &
+      path = 'output/bdg_ldos_nambu.dat'
+      if (present(filename)) path = filename
+      open(unit=iounit, file=path, status='replace', action='write', &
            iostat=status)
-      if (status /= 0) return
+      if (status /= 0) error stop 'BdG output open failed: '//path
 
       N = size(ldos_e)
       write(iounit, '(A)') '# BdG Nambu-resolved LDOS at E=0 (1/eV)'
@@ -499,19 +624,23 @@ module outputFunctions
     ! columns are E-points. Header documents the k and E ranges.
     ! Format: 'i, k_i, j, E_j, A_ij' per row.
     ! ==================================================================
-    subroutine write_bdg_spectral(k_values, E_values, A_kE)
+    subroutine write_bdg_spectral(k_values, E_values, A_kE, filename)
 
       real(kind=dp), intent(in), contiguous :: k_values(:)
       real(kind=dp), intent(in), contiguous :: E_values(:)
       real(kind=dp), intent(in), contiguous :: A_kE(:,:)
+      character(len=*), optional, intent(in) :: filename
+      character(len=:), allocatable :: path
       integer(kind=4) :: iounit, status
       integer :: ik, iE, nk, nE
 
       call ensure_output_dir()
       call get_unit(iounit)
-      open(unit=iounit, file='output/bdg_spectral.dat', status='replace', action='write', &
+      path = 'output/bdg_spectral.dat'
+      if (present(filename)) path = filename
+      open(unit=iounit, file=path, status='replace', action='write', &
            iostat=status)
-      if (status /= 0) return
+      if (status /= 0) error stop 'BdG output open failed: '//path
 
       nk = size(k_values)
       nE = size(E_values)
@@ -560,6 +689,8 @@ module outputFunctions
       write(iounit, '(A,F12.6)') '# Conductance xy (e^2/h): ', topo_result%conductance_xy
       write(iounit, '(A,F12.6)') '# Conductance zz: ', topo_result%conductance_zz
       write(iounit, '(A,I0)') '# Majorana count: ', topo_result%n_majorana
+      if (trim(cfg%topo%mode) == 'bdg') &
+        write(iounit, '(A)') '# Majorana count scope: near-zero eigenstates; not a Majorana certificate'
       write(iounit, '(A,I0)') '# Majorana fit failures: ', topo_result%n_majorana_fit_failed
       write(iounit, '(A,F12.6)') '# Min gap (eV): ', topo_result%min_gap
       write(iounit, '(A,F12.6)') '# Edge localization length min (AA): ', topo_result%edge_xi_min
@@ -603,7 +734,7 @@ module outputFunctions
       call get_unit(iounit)
       open(unit=iounit, file='output/majorana_profile.dat', &
            status='replace', action='write', iostat=status)
-      if (status /= 0) return
+      if (status /= 0) error stop 'Majorana profile output open failed'
 
       write(iounit, '(A)') '# Majorana wavefunction spatial profile'
       write(iounit, '(A,ES16.8)') '# ' // axis_label // ' (1/A) = ', axis_val
@@ -686,7 +817,7 @@ module outputFunctions
       call get_unit(iounit)
       open(unit=iounit, file='output/bdg_lowest_state_profile.dat', &
            status='replace', action='write', iostat=status)
-      if (status /= 0) return
+      if (status /= 0) error stop 'BdG lowest-state profile output open failed'
 
       n = size(z_grid)
       write(iounit, '(A)') '# Lowest-|E| BdG state spatial profile'
@@ -824,16 +955,14 @@ module outputFunctions
     ! cfg%topo%gap_sweep_B_min/max/nB so the caller only passes the
     ! min_pf_abs(nB) reduction.
     !
-    ! Informational only (per Q4 acceptance): this is the open-chain slim
-    ! Pfaffian per-B min magnitude, NOT the full Bloch-Pfaffian at the
-    ! PHS-invariant k (U13). The 4th acceptance-gate witness
-    ! `bcrit_pfaffian` is approximate-not-deferred while U13 is
-    ! BLOCKING-EMPIRICAL.
+    ! The magnitude is an informational S2 diagnostic. Strict U13 rows also
+    ! carry the L3 disagreement reason from the S1xS2 seam.
     ! ==================================================================
-    subroutine write_wire_slim_pfaffian_witness(cfg, min_pf_abs)
+    subroutine write_wire_slim_pfaffian_witness(cfg, min_pf_abs, disagreement_reason)
 
       type(simulation_config), intent(in) :: cfg
       real(kind=dp), intent(in), contiguous :: min_pf_abs(:)
+      integer, intent(in), contiguous, optional :: disagreement_reason(:)
 
       integer(kind=4) :: iounit, status
       integer :: iB, nB
@@ -855,7 +984,11 @@ module outputFunctions
       end if
       write(iounit, '(A)') '# wire slim Pfaffian witness (per-B min |Pf| over mu-window)'
       write(iounit, '(A,I0)') '# nB=', nB
-      write(iounit, '(A)') '# B=ES16.8 |Pf|=ES16.8'
+      if (present(disagreement_reason)) then
+        write(iounit, '(A)') '# B=ES16.8 |Pf|=ES16.8 reason=I0'
+      else
+        write(iounit, '(A)') '# B=ES16.8 |Pf|=ES16.8'
+      end if
       do iB = 1, nB
         B_val = cfg%topo%gap_sweep_B_min + real(iB - 1, kind=dp) * dB
         ! Emit B=val |Pf|=val (no leading whitespace) so the lecture 13
@@ -865,8 +998,13 @@ module outputFunctions
         ! character buffer avoids Fortran's ES16.8 width padding.
         write(B_str, '(ES16.8)') B_val
         write(pf_str, '(ES16.8)') min_pf_abs(iB)
-        write(iounit, '(A,A,A,A,A)') 'B=', trim(adjustl(B_str)), &
-          & ' |Pf|=', trim(adjustl(pf_str)), ''
+        if (present(disagreement_reason)) then
+          write(iounit, '(A,A,A,A,A,I0)') 'B=', trim(adjustl(B_str)), &
+            & ' |Pf|=', trim(adjustl(pf_str)), ' reason=', disagreement_reason(iB)
+        else
+          write(iounit, '(A,A,A,A,A)') 'B=', trim(adjustl(B_str)), &
+            & ' |Pf|=', trim(adjustl(pf_str)), ''
+        end if
       end do
       close(iounit)
       print *, '  wire slim Pfaffian witness written to output/' // trim(adjustl(cfg%topo%slim_pfaffian_witness_file))

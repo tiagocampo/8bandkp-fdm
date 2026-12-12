@@ -119,8 +119,8 @@ contains
     table(26) = strain_entry(4, 2, 5, -IU * SQR3o2, .true.)
     table(27) = strain_entry(2, 5, 7,  IU * RQS2,   .false.)
     table(28) = strain_entry(5, 2, 7, -IU * RQS2,   .false.)
-    table(29) = strain_entry(3, 4, 6, -IU * SQR2,   .false.)
-    table(30) = strain_entry(4, 3, 6,  IU * SQR2,   .true.)
+    table(29) = strain_entry(3, 4, 6,  IU * SQR2,   .false.)
+    table(30) = strain_entry(4, 3, 6, -IU * SQR2,   .true.)
     table(31) = strain_entry(3, 5, 5,  IU * RQS2,   .false.)
     table(32) = strain_entry(5, 3, 5, -IU * RQS2,   .true.)
 
@@ -203,10 +203,14 @@ contains
     allocate(strain_out%eps_xx(ngrid))
     allocate(strain_out%eps_yy(ngrid))
     allocate(strain_out%eps_zz(ngrid))
+    allocate(strain_out%eps_xy(ngrid))
+    allocate(strain_out%eps_xz(ngrid))
     allocate(strain_out%eps_yz(ngrid))
     strain_out%eps_xx = 0.0_dp
     strain_out%eps_yy = 0.0_dp
     strain_out%eps_zz = 0.0_dp
+    strain_out%eps_xy = 0.0_dp
+    strain_out%eps_xz = 0.0_dp
     strain_out%eps_yz = 0.0_dp
 
     ! Check if strain is enabled
@@ -370,14 +374,15 @@ contains
       eps_xx = strain_out%eps_xx(ij)
       eps_yy = strain_out%eps_yy(ij)
       eps_zz = strain_out%eps_zz(ij)
+      eps_xy = strain_out%eps_xy(ij)
+      eps_xz = strain_out%eps_xz(ij)
       eps_yz = strain_out%eps_yz(ij)
-      eps_xy = 0.0_dp  ! not stored; zero for [001] biaxial
-      eps_xz = 0.0_dp  ! not stored; zero for [001] biaxial
 
       Tr_eps = eps_xx + eps_yy + eps_zz
 
       ! Check if strain is negligible
-      if (abs(Tr_eps) < 1.0e-20_dp .and. abs(eps_yz) < 1.0e-20_dp) cycle
+      if (all(abs([eps_xx, eps_yy, eps_zz, eps_xy, eps_xz, eps_yz]) < &
+              1.0e-20_dp)) cycle
 
       ! Single source of truth for Bir-Pikus formulas
       s = compute_bp_scalar(params(mid), eps_xx, eps_yy, eps_zz, &

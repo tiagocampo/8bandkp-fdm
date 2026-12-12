@@ -284,6 +284,18 @@ contains
     deallocate(solver)
   end subroutine test_derive_eigensolver_bulk_canonical
 
+  @test
+  subroutine test_derive_eigensolver_can_skip_backend_construction()
+    type(simulation_config) :: cfg
+    type(eigensolver_config) :: ecfg
+
+    call make_minimal_solver_config('qw', 'DENSE', 'INDEX', 0.0_dp, 0.0_dp, 0, cfg)
+    call derive_eigensolver(cfg, 80, 7, 80, 8, eigen_cfg=ecfg)
+    @assertEqual('DENSE', trim(ecfg%method))
+    @assertEqual(EIGEN_MODE_INDEX, ecfg%mode)
+    @assertEqual(8, ecfg%nev)
+  end subroutine test_derive_eigensolver_can_skip_backend_construction
+
   ! ==================================================================
   ! Helper: geometry-shaped (N, il, iu, nev) inputs for the derivation.
   ! Bulk = 8 (FULL); the others use a small multiple of 8 with a window.

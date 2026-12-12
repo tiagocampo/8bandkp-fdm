@@ -22,7 +22,8 @@ REGENERATION_MAP = [
     ("bandStructure", "qw_alsbw_gasbw_inasw.toml", "qw_alsb_gasb_inas", ["eigenvalues.dat"]),
     # Gfactor (compares stdout, captured as output.txt)
     ("gfactorCalculation", "gfactor_qw_cb.toml", "gfactor_qw_cb", ["output.txt"]),
-    ("gfactorCalculation", "gfactor_bulk_gaas_vb.toml", "gfactor_bulk_gaas_vb", ["output.txt"]),
+    # Bulk GaAs VB is an expected-rejection certification case; it has no
+    # golden output and is exercised by verify_bulk_gfactor_certification.py.
     ("gfactorCalculation", "gfactor_bulk_gaasw_cb.toml", "gfactor_bulk_gaasw_cb", ["output.txt"]),
     ("gfactorCalculation", "gfactor_qw_vb.toml", "gfactor_qw_vb", ["output.txt"]),
     # Landau
@@ -37,11 +38,13 @@ REGENERATION_MAP = [
     ("bandStructure", "sc_mod_doped_gaas_algaas.toml", "sc_mod_doped_gaas_algaas", ["eigenvalues.dat"]),
     ("bandStructure", "sc_qcse_gaas_algaas.toml", "sc_qcse_gaas_algaas", ["eigenvalues.dat"]),
     ("bandStructure", "sc_qcse_gaas_algaas_ef.toml", "sc_qcse_gaas_algaas_ef", ["eigenvalues.dat"]),
-    # Wire
-    ("bandStructure", "wire_gaas_rectangle.toml", "wire_gaas_rectangle", ["eigenvalues.dat"]),
-    ("bandStructure", "wire_inas_gaas_strain.toml", "wire_inas_gaas_core_shell", ["eigenvalues.dat"]),
-    ("bandStructure", "wire_gaas_hexagon.toml", "wire_gaas_hexagon",
-     ["eigenvalues.dat", "output.txt"]),
+    # Wire k=0 physics regressions.  The original broad-sweep configs/data
+    # remain as historical diagnostics and are intentionally not regenerated
+    # by the normal reference workflow.
+    ("bandStructure", "wire_gaas_rectangle_k0.toml", "wire_gaas_rectangle_k0", ["eigenvalues.dat"]),
+    ("bandStructure", "wire_inas_gaas_strain_k0.toml", "wire_inas_gaas_core_shell_k0", ["eigenvalues.dat"]),
+    # The interior-box FEAST test uses an independently calculated DENSE
+    # reference. Preserve it and the older hexagon data during regeneration.
     # SC wire
     ("bandStructure", "sc_wire_gaas.toml", "sc_wire_gaas",
      ["eigenvalues.dat", "output.txt"]),

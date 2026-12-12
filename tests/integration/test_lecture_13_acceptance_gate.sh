@@ -18,7 +18,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-BUILD_DIR="${1:-$REPO/build}"
+BUILD_DIR="$(realpath "${1:-$REPO/build}")"
 LECTURE="$REPO/scripts/lecture_13_topological.py"
 DOC="$REPO/docs/lecture/13-topological-superconductivity.md"
 

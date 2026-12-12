@@ -32,7 +32,7 @@ Controls the k-space sweep direction and range.
 |---|---|---|---|---|---|
 | `mode` | string | `"k0"` | `"k0"`, `"kx"`, `"ky"`, `"kz"`, `"kxky"`, `"kpar"` | B Q W G S | Wave-vector direction for the k-sweep. `"k0"` means single-point calculation at Gamma. |
 | `max` | float | `0.0` | >= 0 (1/A) | B Q W G S | Maximum wave-vector magnitude in inverse Angstroms. 0 for single-point. |
-| `nsteps` | integer | `100` | >= 0 | B Q W G S | Number of steps in the k-sweep. 0 or 1 for single-point. |
+| `nsteps` | integer | `100` | >= 0; >= 3 for optical spectra | B Q W G S | Number of steps in the k-sweep. 0 or 1 is valid for a Gamma-point band calculation; `opticalProperties` requires at least 3 points. |
 | `step` | float | `0.01` | > 0 (1/A) | B Q W G S | Wave-vector step size in inverse Angstroms. |
 
 Example:
@@ -71,7 +71,9 @@ Material layers for bulk and QW simulations. Each layer is a TOML array-of-table
 
 For **bulk**, exactly one `[[material]]` entry is required (no `z_min`/`z_max`).
 
-For **QW**, two or more entries define the layered structure.
+For **QW**, one or more entries define the layered structure. Every layer must
+have `z_min < z_max`, and every later layer must lie within the first layer's
+domain; this makes the first entry the complete simulation domain.
 
 | Key | Type | Default | Valid range | Modes | Description |
 |---|---|---|---|---|---|
@@ -141,15 +143,15 @@ Wire cross-section parameters. Only used when `confinement = "wire"`.
 | `width` | float | -- | > 0 (A) | W | Full width in x for `"rectangle"` shape. |
 | `height` | float | -- | > 0 (A) | W | Full height in y for `"rectangle"` shape. |
 | `radius` | float | -- | > 0 (A) | W | Radius for `"circle"` and `"hexagon"` shapes. |
-| `vertices` | array of [x,y] pairs | -- | >= 3 vertices | W | Polygon vertices for `"polygon"` shape. Each vertex is `[x, y]` in Angstroms. |
+| `vertices` | array of [x,y] pairs | -- | >= 3 vertices, nonzero signed area | W | Polygon vertices for `"polygon"` shape. Each vertex is `[x, y]` in Angstroms. |
 
 ### `[[region]]` material regions
 
 | Key | Type | Default | Valid range | Modes | Description |
 |---|---|---|---|---|---|
 | `material` | string | (required) | any valid material name | W | Material for this region. |
-| `inner` | float | (required) | >= 0 (A) | W | Inner radius/distance of the region in Angstroms. |
-| `outer` | float | (required) | > `inner` (A) | W | Outer radius/distance of the region in Angstroms. |
+| `inner` | float | (required) | >= 0 (A) | W | Inner radius/distance of the region in Angstroms. Regions may touch but must not overlap. |
+| `outer` | float | (required) | > `inner` (A) | W | Outer radius/distance of the region in Angstroms. Regions may touch but must not overlap. At a shared boundary, the first-listed region owns the point because geometry assignment uses first-match semantics. |
 
 Example -- rectangular wire with single region:
 ```toml
@@ -303,11 +305,11 @@ Optional. Enables the self-consistent loop. If the section is absent, no SC calc
 | `max_iterations` | integer | `100` | >= 1 | Q S | Maximum number of SC iterations. |
 | `tolerance` | float | `1.0e-6` | > 0 (eV) | S | Convergence threshold: maximum absolute change in electrostatic potential (infinity norm) in eV. |
 | `mixing_alpha` | float | `0.3` | (0, 1] | S | Linear mixing parameter for the initial warm-up phase before DIIS kicks in. Smaller values are more stable but slower. |
-| `diis_history` | integer | `7` | >= 1 | S | Number of previous iterations stored for DIIS/Pulay acceleration. |
-| `temperature` | float | `300.0` | > 0 (K) | S | Temperature for Fermi-Dirac statistics. |
+| `diis_history` | integer | `7` | >= 0 | S | Number of previous iterations stored for DIIS/Pulay acceleration. 0 or 1 uses linear mixing only. |
+| `temperature` | float | `300.0` | >= 0 (K) | S | Temperature for Fermi-Dirac statistics. |
 | `fermi_mode` | string | `"charge_neutrality"` | `"charge_neutrality"`, `"fixed"` | S | Fermi level determination: `"charge_neutrality"` finds the Fermi level automatically, `"fixed"` uses the `fermi_level` value. |
 | `fermi_level` | float | `0.0` | any (eV) | S | Fixed Fermi level in eV. Only used when `fermi_mode = "fixed"`. |
-| `num_kpar` | integer | `201` | >= 1, odd preferred | S | Number of in-plane wave-vector sampling points for charge density integration. Odd numbers enable Simpson's rule. |
+| `num_kpar` | integer | `201` | >= 3 | S | Requested in-plane wave-vector sampling points for charge density integration. Even requests are reduced to the next lower odd count while retaining both endpoints for Simpson's rule. |
 | `kpar_max` | float | `0.0` | >= 0 (1/A) | S | Maximum in-plane wave-vector. 0 = automatic determination. |
 | `bc_type` | string | `"DD"` | `"DD"`, `"DN"`, `"ND"`, `"NN"` | S | Poisson boundary condition type: D = Dirichlet, N = Neumann. |
 | `bc_left` | float | `0.0` | any (eV) | S | Left boundary potential in eV (Dirichlet). |
@@ -414,6 +416,11 @@ Nested under `[topology]` when `mode = "sweep"`:
 | `spectral_k_grid` | 3 values | `[-0.1, 0.1, 100]` | `[k_min, k_max, nk]` (1/A) | B/Q/W | Wave-vector grid for spectral function. |
 | `spectral_E_grid` | 4 values | `[-0.05, 0.05, 200, 0.001]` | `[E_min, E_max, nE, eta]` (eV) | B/Q/W | Energy grid and Lorentzian width. |
 
+For a QW spectral sweep, `wave_vector.mode = "ky"` uses `(kx,ky)=(0,k)`
+and `"kxky"` uses `(k,k)`; other modes currently use `(k,0)`. The
+confinement direction remains real space. This describes the spectral
+function only, not angular optical integration.
+
 ### Conductance sub-section
 
 | Key | Type | Default | Valid range | Modes | Description |
@@ -462,6 +469,9 @@ Optional. Bogoliubov-de Gennes parameters for topological superconductor / Major
 | `B_vec` | 3 floats | `[0.0, 0.0, 0.0]` | any (T) | W | Magnetic field `[Bx, By, Bz]` for Zeeman splitting in Tesla. |
 | `gauge` | string | `"landau_x"` | `"landau_x"`, `"landau_z"`, `"zeeman"` | W | Gauge choice for magnetic field coupling. |
 | `kz` | float | `0.0` | any (1/A) | W | Out-of-plane wave vector. |
+| `nk_par` | integer | `1` | >= 1 | W | Number of uniform free-direction Bloch wave-vector points used by the wire BdG Pfaffian sweep. `1` preserves the fixed-`kz` path; values > 1 enable the strict S1xS2 product. |
+| `k_par_min` | float | `0.0` | any (1/A) | W | Lower endpoint of the uniform free-direction Bloch grid when `nk_par > 1`. |
+| `k_par_max` | float | `0.0` | any (1/A) | W | Upper endpoint of the uniform free-direction Bloch grid when `nk_par > 1`; it must exceed `k_par_min`. |
 | `self_consistent` | boolean | `false` | `true`/`false` | W | Enable self-consistent gap computation (future). |
 | `B_sweep` | 3 floats | -- | `[min, max, step]` (T) | W | B-field sweep parameters for phase diagram. |
 
@@ -487,16 +497,53 @@ Optional. Enables optical spectra calculation. If the section is absent, no opti
 | `linewidth_lorentzian` | float | `0.030` | >= 0 (eV) | Q W | Lorentzian FWHM linewidth for homogeneous broadening. |
 | `linewidth_gaussian` | float | `0.005` | >= 0 (eV) | Q W | Gaussian FWHM linewidth for inhomogeneous broadening. |
 | `refractive_index` | float | `3.3` | > 0 | Q W | Background refractive index used in the prefactor. |
-| `E_min` | float | `0.5` | > 0 (eV) | Q W | Minimum photon energy in the spectral grid. |
+| `E_min` | float | `0.5` | < `E_max` (eV) | Q W | Minimum photon energy in the spectral grid. |
 | `E_max` | float | `2.0` | > `E_min` (eV) | Q W | Maximum photon energy in the spectral grid. |
-| `num_energy_points` | integer | `200` | >= 1 | Q W | Number of energy grid points. |
-| `temperature` | float | `300.0` | > 0 (K) | Q W | Temperature for Fermi-Dirac occupation factors. |
-| `carrier_density` | float | `0.0` | >= 0 (cm^-2) | Q W | 2D carrier density for equilibrium absorption. 0 means intrinsic. |
-| `gain_enabled` | boolean | `false` | `true`/`false` | Q W | Enable gain spectrum calculation. |
-| `gain_carrier_density` | float | `3.0e12` | > 0 (cm^-2) | Q W | 2D carrier density for gain calculation. |
+| `num_energy_points` | integer | `200` | >= 2 | Q W | Number of energy grid points. |
+| `temperature` | float | `300.0` | >= 0 (K); > 0 for gain | Q W | Temperature for Fermi-Dirac occupation factors. Zero-temperature absorption is supported; gain requires a positive temperature. |
+| `carrier_density` | float | `0.0` | >= 0 (cm^-2) | Q W | Legacy 2D density field; it currently does not set absorption occupations. Absorption uses `[sc].fermi_level`. |
+| `gain_enabled` | boolean | `false` | `true`/`false` | Q W | Enable gain spectrum calculation. Requires `temperature > 0` and a positive geometry-specific injection density. |
+| `gain_carrier_density` | float | `3.0e12` | >= 0 (cm^-2); > 0 for gain | Q W | QW sheet density solved from the retained radial k sweep, for each electron/hole manifold. Wire gain uses `gain_line_density` instead. Zero is valid while gain is disabled. |
+| `gain_line_density` | float | `0.0` | >= 0 (cm^-1); explicit > 0 for wire gain | W | Electron and hole line density reconstructed from the retained full signed kz sweep. No conversion from QW sheet density. Nonzero values are rejected outside wire confinement. |
 | `ISBT` | boolean | `false` | `true`/`false` | Q W | Enable intersubband transition (ISBT) absorption. |
-| `spontaneous` | boolean | `false` | `true`/`false` | Q W | Enable spontaneous emission spectrum. |
+| `spontaneous` | boolean | `false` | `true`/`false` | B Q W | Enable the emission occupation kernel and explicit reference photon-bath tables. With gain enabled it uses the same electron/hole quasi-Fermi levels; otherwise it uses the equilibrium Fermi level. |
 | `spin_resolved` | boolean | `false` | `true`/`false` | Q W | Enable spin-up/down decomposition of absorption spectra. |
+
+For QW gain, electron and hole populations are integrated from the complete
+retained certified sweep with radial state-counting measure `dk*k/(2*pi)`.
+Each explicit eigenstate, including both Kramers partners, is counted once.
+The requested density must be below each retained manifold's finite k-space
+capacity; insufficient k range/band count, zero integration measure or unresolved
+chemical-potential resolution causes an explicit failure before spectra are
+published. The raw population sweep can be checked independently. This is a
+finite radial approximation, with angular isotropy assumed; it does not certify
+angular or spatial/band/k-cutoff convergence.
+
+Wire gain requires an explicit `gain_line_density` in cm^-1. The application
+certifies the retained states on both signs of kz and integrates `dk/(2*pi)`
+per explicit state, converting cm^-1 to angstrom^-1 by 1e-8. It initializes both
+chemical potentials before accumulation. The same raw population file records
+signed momenta, linear weights and `target_cm1`; capacity and resolution checks
+apply before publication. The existing optical spectra retain their positive-k
+integration domain; no implicit doubling or absolute-normalization certificate
+is introduced by the population fix.
+
+Bulk gain still uses the first-point free-electron-mass 2D DOS approximation;
+its volumetric density model remains pending. The spontaneous files use the same optical prefactor as
+absorption, without the photon mode-density factor required for an absolute
+emission rate. They must not be interpreted as photons per second or used as an
+absolute radiative-lifetime prediction. The carrier occupations and polarization
+ratios are tested separately from these unresolved normalizations.
+
+With `spontaneous = true`, additional `reference_photon_emission_*.dat`
+tables use an explicit homogeneous isotropic electric-dipole photon bath with
+the configured constant refractive index. The transverse, longitudinal and
+total tables give photons s^-1 eV^-1 cm^-d (bulk d=3, QW d=2, wire d=1).
+They share the electronic populations, evaluate the rate at each transition
+energy before broadening, and declare false material/continuum certification.
+Their dipole decomposition does not specify a far-field collection direction;
+interfaces, local-field corrections and photon momentum are excluded. See the
+[output reference](output-reference.md#outputreference_photon_emission_dat).
 
 ### Output files
 
@@ -505,12 +552,15 @@ Optional. Enables optical spectra calculation. If the section is absent, no opti
 | `absorption_TE.dat` | `[optics]` present | E(eV), alpha(cm^-1) | Interband TE absorption |
 | `absorption_TM.dat` | `[optics]` present | E(eV), alpha(cm^-1) | Interband TM absorption |
 | `absorption_ISBT.dat` | `ISBT = true` | E(eV), alpha(cm^-1) | ISBT absorption |
-| `gain_TE.dat` | `gain_enabled = true` | E(eV), gain(cm^-1) | Interband TE gain |
-| `gain_TM.dat` | `gain_enabled = true` | E(eV), gain(cm^-1) | Interband TM gain |
-| `spontaneous_TE.dat` | `spontaneous = true` | E(eV), rate(cm^-1) | Spontaneous emission TE |
-| `spontaneous_TM.dat` | `spontaneous = true` | E(eV), rate(cm^-1) | Spontaneous emission TM |
+| `gain_TE.dat` | `gain_enabled = true` | E(eV), signed alpha(cm^-1) | TE: negative values indicate gain |
+| `gain_TM.dat` | `gain_enabled = true` | E(eV), signed alpha(cm^-1) | TM: negative values indicate gain |
+| `gain_population_sweep.dat` | QW with `gain_enabled = true` | k ordinal, k(Angstrom^-1), weight(Angstrom^-2), retained VB/CB energies(eV) | Quasi-Fermi levels/density metadata and raw sweep for independent population reconstruction; finite radial scope |
+| `spontaneous_TE.dat` | `spontaneous = true` | E(eV), kernel | TE emission occupation kernel, absorption-prefactor normalization |
+| `spontaneous_TM.dat` | `spontaneous = true` | E(eV), kernel | TM emission occupation kernel, absorption-prefactor normalization |
 | `absorption_TE_up.dat` | `spin_resolved = true` | E(eV), alpha(cm^-1) | Spin-up TE absorption |
 | `absorption_TE_dw.dat` | `spin_resolved = true` | E(eV), alpha(cm^-1) | Spin-down TE absorption |
+| `optical_transition_sweep.dat` | QW with `num_cb = 2`, `num_vb = 2` | `kx(Angstrom^-1)`, `vb_ordinal(1-based)`, `cb_ordinal(1-based)`, `DeltaE(eV)`, `f_TE(dimensionless)`, `f_TM(dimensionless)` | Finite-kx four-channel raw-M transition certificate table; the file begins with an exact `# columns:` header |
+| `optical_certificate.dat` | QW with `num_cb = 2`, `num_vb = 2` | key=value | Transition-table quadrature, Gamma selection-rule, and complete-state TRK evidence |
 
 Example:
 ```toml
@@ -579,7 +629,7 @@ based on the confinement mode.
 | `mode` | string | `"AUTO"` | `AUTO`, `FULL`, `INDEX`, `ENERGY` | Eigenvalue selection mode. `FULL` = all eigenvalues, `INDEX` = range il:iu, `ENERGY` = range [emin, emax]. |
 | `emin` | float | `0.0` | any (eV) | Lower bound of the energy search interval (ENERGY mode). 0 = automatic. |
 | `emax` | float | `0.0` | any (eV) | Upper bound of the energy search interval (ENERGY mode). 0 = automatic. |
-| `m0` | integer | `0` | >= 0 | Initial subspace dimension for FEAST. 0 = automatic (2 * number of eigenvalues sought). |
+| `m0` | integer | `0` | >= 0 | Initial subspace dimension for FEAST. 0 = automatic. For `ENERGY`, size it above the largest expected number of states inside `[emin, emax]` over the whole sweep. |
 
 ### Smart defaults (AUTO)
 
@@ -601,6 +651,21 @@ When `mode = "AUTO"` (the default), the code selects:
 | QW | `INDEX` (eigenvalues il:iu, defaulting to requested band range) |
 | wire | `ENERGY` (uses emin/emax or auto-computed window) |
 | Landau | `FULL` |
+
+An `ENERGY` window is a spectral selection, not a promise that every `k`-point
+contains the same number of states. Consumers that need all states in the
+window accept that variable cardinality. Consumers that select named wire
+bands or optical transitions apply a stricter completeness/count check and
+report the configured window and returned count when it fails.
+
+Bulk optics requires all eight explicit states at every radial sweep point.
+It honors the configured DENSE `FULL`, `INDEX` or `ENERGY` mode. Explicit
+energy bounds are preserved; when both bounds are zero, a fixed automatic
+envelope is derived from the sweep endpoint Hamiltonians. Every point is
+checked for spectral completeness before accumulation, so an insufficient
+window fails without publishing spectra. FEAST is rejected for bulk by
+configuration validation. The bulk radial spherical approximation and
+absolute optical normalization remain separate physical limitations.
 
 ### Valid combinations
 
@@ -939,6 +1004,80 @@ compute_chern = true
 compute_hall = true
 ```
 
+### Controlled Majorana Stage 1 (finite wire)
+
+The controlled-wire path is selected by `[topology] mode = "bdg"` together
+with `[topology.controlled_wire]`. It is a dedicated projected 1D BdG model
+for a rectangular wire: the transverse basis is built from the ordinary wire
+configuration, then the controlled module adds the longitudinal dispersion,
+Rashba term, transverse Zeeman term and Kramers pairing. The checked-in
+acceptance fixture uses homogeneous InAs, no orbital coupling, and synthetic
+Rashba/pairing parameters. This table does not configure the general-purpose
+BdG solver.
+
+```toml
+[topology]
+mode = "bdg"
+
+[topology.controlled_wire]
+length_z = 20000.0                 # Angstrom
+a_z = 100.0                        # Angstrom longitudinal lattice pitch
+num_modes = 2                      # transverse Kramers doublets
+alpha_rashba = 0.20                # eV Angstrom
+delta_zero = 0.20                  # meV
+chemical_potential_offset = 0.50   # meV above lowest conduction mode
+g_star = 15.0                      # Zeeman coefficient; see convention below
+b_x_start = 0.0                   # Tesla
+b_x_end = 1.5                     # Tesla
+b_x_points = 151                   # integer; minimum 11
+tolerance_purity = 0.90            # minimum conduction-band envelope purity
+tolerance_zero_energy = 1.0e-6     # eV
+orbital_enabled = false            # true is rejected by Stage 1
+finite_solver = "DENSE"             # DENSE (compatibility default) or native FEAST energy windows
+```
+
+| Key | Type and unit | Default | Meaning and validation |
+| --- | --- | ---: | --- |
+| `length_z` | real, Å | 20000 | Positive finite physical wire length. |
+| `a_z` | real, Å | 100 | Positive finite longitudinal discretization pitch. `length_z/a_z` sets the site count after grid resolution. |
+| `num_modes` | integer, doublets | 2 | Number of transverse Kramers doublets; must be at least 1. |
+| `alpha_rashba` | real, eV·Å | 0.20 | Nonnegative projected Rashba coefficient. |
+| `delta_zero` | real, meV | 0.20 | Positive pairing amplitude. |
+| `chemical_potential_offset` | real, meV | 0.50 | Offset above the lowest projected conduction mode. |
+| `g_star` | real, dimensionless | 15 | Positive coefficient in `H_Z = g_star μ_B B_x σ_x`; the conventional physical Landé factor is therefore `g = 2*g_star`. No normalization change is made here. |
+| `b_x_start` | real, T | 0 | Finite lower field bound. |
+| `b_x_end` | real, T | 1.5 | Finite upper field bound, greater than the start. |
+| `b_x_points` | integer, points | 31 | At least 11. |
+| `tolerance_purity` | real, fraction | 0.90 | In `(0,1]`; lower bound for projected conduction-band purity. |
+| `tolerance_zero_energy` | real, eV | 1e-6 | Positive finite near-zero-pair tolerance. |
+| `orbital_enabled` | boolean | false | Must be false; Stage 1 fails closed when orbital coupling is requested. Legacy `orbital` is accepted as an alias and also fails closed when true. |
+| `finite_solver` | string | `DENSE` | `DENSE` preserves the full-spectrum LAPACK route. `FEAST` selects certified symmetric energy-window eigenpairs for finite-wire solves; LDOS still uses the complete recursive resolvent. Other values and non-string values are rejected. FEAST certificates remain fail-closed at physical Tier 2 until a selected-field lattice topology and global-gap witness is implemented. |
+
+Controlled Stage 1 rejects nonzero/nonfinite legacy `[bdg] B_vec`, non-x
+controlled field directions, strain, Poisson self-consistency, and active
+external electrostatic fields. It emits a deterministic seven-file artifact
+bundle and a `controlled-majorana-stage1-v1` certificate. The 2 μm fixture is
+an intentional physical FAIL control; it exercises artifact and gate behavior
+without claiming topological end modes. Its currently measured failures are
+left/right overlap, exponential-decay residual, and center-to-end LDOS ratio.
+All physical tolerances remain as declared in the certificate.
+
+The reference resource contract is at most 60 s wall time and 500 MiB peak RSS
+on `broly` using 12 physical cores (one BLAS thread per worker). It is not a
+general hardware-independent promise. The checked-in fixture selects
+`B_cert = 0.631 T` whenever its field interval brackets that value; otherwise
+it selects a clamped value near the analytical `B_c`. Current certification
+checks opposite class-D invariants at the sweep endpoints, but does not yet
+independently require that the selected `B_cert` itself has class-D invariant
+−1 and a positive bulk minigap. Treat `B_cert` selection as an implementation
+limitation when interpreting non-fixture parameter tables.
+
+The canonical projected Nambu basis uses `Xi = τ_x K`. Local signed
+polarization is evaluated from `2 Re(Σ_m u_m v_m)/ρ` with no separate spin or
+pairing phase. The artifact verifier checks the reported polarization gate;
+site-resolved `u/v` components are not currently included in the artifact
+schema, so the independent Python verifier cannot recompute this overlap.
+
 ### BdG / Majorana modes
 
 ```toml
@@ -982,6 +1121,7 @@ gauge = "landau_x"
 - Optional sections are enabled by their presence in the file (no separate enable flags).
 - Comments use `#` prefix (standard TOML).
 - Material names are case-sensitive and must match the database in `src/core/parameters.f90` (e.g. `GaAs`, `InAsW`, `Al20Ga80As`).
+- The internal Foreman renormalization path keeps `A` and the modified Luttinger parameters dimensionless; Hamiltonian builders apply `hbar^2/(2*m0)` once. This follows Foreman, *Phys. Rev. B* **56**, R12748 (1997): Eq. (6) for the conduction coefficient and Eqs. (9)--(10) for the modified Luttinger parameters and their kinetic scaling, [doi:10.1103/PhysRevB.56.R12748](https://doi.org/10.1103/PhysRevB.56.R12748).
 - Alloy materials like `Al20Ga80As` use linear interpolation between endpoint binaries with the indicated composition fraction.
 - The `fd_step` field is the user-specified grid size for bulk and QW modes. Internally, the grid system (`cfg%grid`) manages the actual point count, accessible via `cfg%grid%npoints()`: bulk returns 1, QW returns `fd_step`, wire returns `nx * ny`, Landau returns `landau.nx`.
 - For bulk mode, the `[[material]]` entry does not need `z_min`/`z_max`.

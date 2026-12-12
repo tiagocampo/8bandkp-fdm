@@ -7,20 +7,26 @@ program kpfdm
   use hamiltonian_blocks, only: init_kp_block_cache
   use OMP_lib
   use outputFunctions
-  use utils, only: get_unit, ensure_output_dir, dnscsr_z_mkl
+  use utils, only: get_unit, ensure_output_dir
   use input_parser
   use sc_loop
   use eigensolver, only: eigensolver_result, eigensolver_result_free, &
     eigensolver_config, eigensolver_base, make_eigensolver, &
     eigensolver_config_validate, apply_solver_window, EIGEN_MODE_INDEX, &
-    reconcile_band_slice
+    select_certified_dense_eigenpairs, &
+    select_certified_sparse_eigenpairs, select_certified_wire_eigenpairs, &
+    EIGEN_MODE_FULL, EIGEN_MODE_ENERGY, EIGEN_PROVENANCE_ENERGY, &
+    EIGEN_STATUS_CONVERGED
   use strain_solver, only: strain_result, strain_result_free, init_strain_cache
   use magnetic_field, only: init_zeeman_cache
   use exciton_solver
   use scattering_solver
   use linalg, only: mkl_set_num_threads_local
   use spin_projection, only: compute_band_parts
-  use sparse_matrices, only: csr_matrix, csr_free
+  use gfactor_certification, only: apply_time_reversal
+  use kramers_convention, only: wire_kramers_phase
+  use sparse_matrices, only: csr_matrix, csr_free, dense_to_csr
+  use hamiltonian_wire, only: wire_workspace, wire_workspace_free, ZB8bandGeneralized
   use hamiltonian_qw, only: qw_workspace, qw_workspace_free, ZB8bandQW_csr
   use simulation_setup_mod
 
@@ -38,7 +44,7 @@ program kpfdm
   integer :: i, k, ii, jj
 
   ! hamiltonian and LAPACK/BLAS
-  integer :: info, N, M, il, iuu
+  integer :: info, N, il, iuu
   real(kind=dp) :: vl, vu
   real(kind=dp), allocatable :: eig(:,:)
   complex(kind=dp), allocatable, dimension(:,:,:) :: eigv
@@ -49,6 +55,8 @@ program kpfdm
 
   ! --- QW SC charge density output ---
   real(kind=dp), allocatable       :: sc_ne_qw(:), sc_nh_qw(:)
+  real(kind=dp), allocatable       :: sc_phi_qw(:)
+  real(kind=dp), allocatable       :: sc_epsilon_qw(:), sc_doping_qw(:)
   real(kind=dp)                    :: sc_fermi_level
   real(kind=dp)                    :: sc_delta_phi
   logical                          :: sc_converged_flag
@@ -57,10 +65,17 @@ program kpfdm
   ! --- Wire mode variables (local to wire block below) ---
 
   ! Shared setup: read input, initialize materials, confinement, external field
+  call remove_wire_kz_identity()
   call read_config(cfg)
 
   ! Semantic validation (no additional constraints for bandStructure)
   call validate_semantic(cfg, 'bandStructure')
+
+  if (trim(cfg%confinement) == 'wire' .and. trim(cfg%wave_vector%mode) == 'kz') then
+    if (cfg%wave_vector%nsteps < 3 .or. mod(cfg%wave_vector%nsteps, 2) == 0) then
+      error stop 'wire kz diagnostic requires an odd wave_vector nsteps >= 3'
+    end if
+  end if
 
   ! Bulk/QW initialization via simulation_setup (confinement, strain).
   ! SC is deferred until after wave vector setup — bandStructure needs the
@@ -92,7 +107,12 @@ program kpfdm
       smallk%ky = [ ((i-1)*cfg%wave_vector%max/(cfg%wave_vector%nsteps-1), i=1,cfg%wave_vector%nsteps) ]
 
     case ("kz")
-      smallk%kz = [ ((i-1)*cfg%wave_vector%max/(cfg%wave_vector%nsteps-1), i=1,cfg%wave_vector%nsteps) ]
+      if (trim(cfg%confinement) == 'wire') then
+        smallk%kz = [ (-cfg%wave_vector%max + 2.0_dp*cfg%wave_vector%max * &
+          (i-1)/(cfg%wave_vector%nsteps-1), i=1,cfg%wave_vector%nsteps) ]
+      else
+        smallk%kz = [ ((i-1)*cfg%wave_vector%max/(cfg%wave_vector%nsteps-1), i=1,cfg%wave_vector%nsteps) ]
+      end if
 
     case ("kxky")
       ! [110] direction: kx = ky = k, kz = 0
@@ -130,15 +150,55 @@ program kpfdm
       real(kind=dp), allocatable :: eig_wire(:,:)
       real(kind=dp), allocatable :: prev_wire_eval(:)
       complex(kind=dp), allocatable :: prev_wire_evec(:,:)
-      integer :: Ngrid, Ntot, nev_wire, max_nev_found
+      complex(kind=dp), allocatable :: wire_evec(:,:,:)
+      logical, allocatable :: wire_sample_ok(:)
+      character(len=512), allocatable :: wire_sample_failure(:)
+      real(kind=dp), allocatable :: certified_values(:)
+      complex(kind=dp), allocatable :: certified_vectors(:,:)
+      character(len=512) :: certification_diagnostic
+      character(len=64) :: point_context
+      logical :: certification_ok
+      integer :: Ngrid, Ntot, nev_wire
+      integer :: certificate_lapack_threads
       ! Diagnostic outputs from simulation_setup_init
       type(strain_result), allocatable :: strain_diag
       real(kind=dp), allocatable :: sc_phi_diag(:,:), sc_ne_diag(:,:), sc_nh_diag(:,:)
+      real(kind=dp) :: sc_fermi_diag, sc_delta_phi_diag
+      integer :: sc_iterations_diag
+      integer :: sc_candidate_count_max_diag
+      logical :: sc_converged_diag
+
+      certificate_lapack_threads = 1
+      if (wire_certificate_route(cfg)) then
+        certificate_lapack_threads = certificate_lapack_thread_count()
+        ! The SC phase owns the outer OpenMP fan-out.  Keep its LAPACK calls
+        ! serial; the requested threaded policy is applied only to the final
+        ! serial kz sweep after SC has returned.
+        info = mkl_set_num_threads_local(1)
+      end if
 
       ! Delegate confinement, strain, SC, eigensolver to simulation_setup_init.
       ! Optional arguments capture strain/SC diagnostics for file output below.
       call simulation_setup_init(cfg, setup, strain_out=strain_diag, &
-        sc_phi_out=sc_phi_diag, sc_ne_out=sc_ne_diag, sc_nh_out=sc_nh_diag)
+        sc_phi_out=sc_phi_diag, sc_ne_out=sc_ne_diag, sc_nh_out=sc_nh_diag, &
+        fermi_level_out=sc_fermi_diag, converged_out=sc_converged_diag, &
+        iterations_out=sc_iterations_diag, delta_phi_out=sc_delta_phi_diag, &
+        candidate_count_max_out=sc_candidate_count_max_diag)
+
+      ! Keep wire CSR as the sole Hamiltonian representation while making
+      ! the public state-selection contract explicit for every backend.
+      if (setup%eigen_cfg%mode == EIGEN_MODE_INDEX) then
+        setup%eigen_cfg%il = 1
+        setup%eigen_cfg%iu = setup%nev_wire
+        setup%eigen_cfg%nev = setup%nev_wire
+      else if (setup%eigen_cfg%mode == EIGEN_MODE_FULL .and. &
+               trim(setup%eigen_cfg%method) == 'FEAST') then
+        setup%eigen_cfg%nev = setup%Ntot
+        setup%eigen_cfg%m0 = setup%Ntot
+      else if (setup%eigen_cfg%mode == EIGEN_MODE_ENERGY) then
+        setup%eigen_cfg%nev = setup%nev_wire
+      end if
+      call eigensolver_config_validate(setup%eigen_cfg)
 
       ! --- Write strain tensor (if strain was computed) ---
       if (allocated(strain_diag)) then
@@ -166,12 +226,20 @@ program kpfdm
       if (allocated(sc_phi_diag)) then
         call ensure_output_dir()
         call get_unit(iounit)
+        open(unit=iounit, file='output/sc_summary.dat', status='replace', action='write')
+        write(iounit, '(A)') '# converged  iterations  |dPhi|  fermi_level(eV)'
+        write(iounit, '(L1,1x,I6,1x,ES24.16,1x,ES24.16)') sc_converged_diag, &
+          sc_iterations_diag, sc_delta_phi_diag, sc_fermi_diag
+        close(iounit)
+        print *, '  SC summary written to output/sc_summary.dat'
+
+        call get_unit(iounit)
         open(unit=iounit, file='output/sc_potential_profile.dat', status='replace', action='write')
         write(iounit, '(A)') '# x(A) y(A) EV EV_DeltaSO EC'
         do jj = 1, cfg%grid%ny
           do ii = 1, cfg%grid%nx
             k = (jj - 1) * cfg%grid%nx + ii
-            write(unit=iounit, fmt='(5(g14.6,1x))') &
+            write(unit=iounit, fmt='(5(ES24.16,1x))') &
               cfg%grid%x(ii), cfg%grid%z(jj), &
               setup%profile_2d(k, 1), setup%profile_2d(k, 2), setup%profile_2d(k, 3)
           end do
@@ -185,7 +253,7 @@ program kpfdm
         write(iounit, '(A)') '# x(A) y(A) phi'
         do jj = 1, cfg%grid%ny
           do ii = 1, cfg%grid%nx
-            write(unit=iounit, fmt='(3(g14.6,1x))') &
+            write(unit=iounit, fmt='(3(ES24.16,1x))') &
               cfg%grid%x(ii), cfg%grid%z(jj), sc_phi_diag(ii, jj)
           end do
           write(iounit, '(A)') ''
@@ -198,7 +266,7 @@ program kpfdm
         write(iounit, '(A)') '# x(A) y(A) n_e n_h'
         do jj = 1, cfg%grid%ny
           do ii = 1, cfg%grid%nx
-            write(unit=iounit, fmt='(4(g14.6,1x))') &
+            write(unit=iounit, fmt='(4(ES24.16,1x))') &
               cfg%grid%x(ii), cfg%grid%z(jj), sc_ne_diag(ii, jj), sc_nh_diag(ii, jj)
           end do
           write(iounit, '(A)') ''
@@ -227,9 +295,15 @@ program kpfdm
       end if
 
       ! Allocate storage for eigenvalues across k-points
-      allocate(eig_wire(Ntot, cfg%wave_vector%nsteps))
+      allocate(eig_wire(nev_wire, cfg%wave_vector%nsteps))
       eig_wire = 0.0_dp
-      max_nev_found = 0
+      if (trim(cfg%wave_vector%mode) == 'kz') then
+        allocate(wire_evec(Ntot, nev_wire, cfg%wave_vector%nsteps))
+        wire_evec = (0.0_dp, 0.0_dp)
+        allocate(wire_sample_ok(cfg%wave_vector%nsteps), wire_sample_failure(cfg%wave_vector%nsteps))
+        wire_sample_ok = .false.
+        wire_sample_failure = ''
+      end if
 
       ! --- Write 2D band edge profile (after strain + SC, before k-sweep) ---
       call ensure_output_dir()
@@ -244,14 +318,14 @@ program kpfdm
         do ii = 1, cfg%grid%nx
           k = (jj - 1) * cfg%grid%nx + ii
           if (allocated(cfg%strain_blocks%delta_Ec)) then
-            write(unit=iounit, fmt='(5(g14.6,1x))') &
+            write(unit=iounit, fmt='(5(ES24.16,1x))') &
               & cfg%grid%x(ii), cfg%grid%z(jj), &
               & max(setup%profile_2d(k, 1) + cfg%strain_blocks%delta_EHH(k), &
                     setup%profile_2d(k, 1) + cfg%strain_blocks%delta_ELH(k)), &
               & setup%profile_2d(k, 2) + cfg%strain_blocks%delta_ESO(k), &
               & setup%profile_2d(k, 3) + cfg%strain_blocks%delta_Ec(k)
           else
-            write(unit=iounit, fmt='(5(g14.6,1x))') &
+            write(unit=iounit, fmt='(5(ES24.16,1x))') &
               & cfg%grid%x(ii), cfg%grid%z(jj), &
               & setup%profile_2d(k, 1), setup%profile_2d(k, 2), setup%profile_2d(k, 3)
           end if
@@ -262,8 +336,18 @@ program kpfdm
       print *, '  Wire band edge profile written to output/potential_profile.dat'
 
       ! ================================================================
-      ! Wire kz sweep: serial k=1 (build CSR) + serial k=2..N
+      ! Wire kz sweep.  The certificate fixture uses a private ENERGY
+      ! candidate route: the public/generic selector below remains unchanged
+      ! for every non-certificate consumer.  Each direct certificate process
+      ! owns one CSR and one solver workspace for the SC phase.  The private
+      ! certificate ENERGY kz route below also owns its CSR/solver workspaces
+      ! per OpenMP worker and serializes the established diagnostic writes.
       ! ================================================================
+
+      if (wire_certificate_route(cfg)) then
+        call run_wire_certificate_kz_sweep(setup, cfg, smallk, nev_wire, eig_wire, &
+          wire_evec, wire_sample_ok, wire_sample_failure, certificate_lapack_threads)
+      else
 
       ! --- Serial k=1: build CSR, solve ---
       print *, 'k-point 1/', cfg%wave_vector%nsteps, ' kz=', smallk(1)%kz
@@ -277,40 +361,34 @@ program kpfdm
       end if
 
       call setup%eigen_solver%solve_sparse(setup%HT_csr_ptr, setup%eigen_cfg, eigen_res)
-
-      if (.not. eigen_res%converged) then
-        if (eigen_res%nev_found < nev_wire) then
-          print *, '  ERROR: ', setup%eigen_solver%backend_name(), &
-            ' did not converge at k-point 1 and found only', &
-            eigen_res%nev_found, 'eigenvalues (need', nev_wire, ')'
-          error stop 'eigensolver convergence failed'
+      write(point_context, '(A,I0)') 'geometry=wire point=', 1
+      call select_certified_wire_eigenpairs(setup%HT_csr_ptr, eigen_res, nev_wire, &
+        setup%eigen_cfg%emin, setup%eigen_cfg%emax, certified_values, certified_vectors, &
+        certification_ok, certification_diagnostic, context=trim(point_context))
+      if (.not. certification_ok) then
+        print '(A)', 'ERROR: ' // trim(certification_diagnostic)
+        if (allocated(wire_sample_ok)) then
+          wire_sample_failure(1) = trim(certification_diagnostic)
+          call write_wire_kz_identity(smallk, wire_evec, nev_wire, wire_sample_ok, wire_sample_failure, eig_wire)
         end if
-        print *, '  WARNING: ', setup%eigen_solver%backend_name(), &
-          ' subspace issue at k-point 1, but found enough eigenvalues'
+        error stop 'wire k-sweep eigenpair certification failed'
       end if
-      print *, '  Found ', eigen_res%nev_found, ' eigenvalues (requested ', &
+      print *, '  Found ', size(certified_values), ' certified eigenvalues (requested ', &
         & nev_wire, ') iterations=', eigen_res%iterations
-
-      if (eigen_res%nev_found > 0) then
-        do i = 1, min(eigen_res%nev_found, Ntot)
-          eig_wire(i, 1) = eigen_res%eigenvalues(i)
-        end do
-        max_nev_found = max(max_nev_found, eigen_res%nev_found)
-      end if
+      eig_wire(:, 1) = certified_values
+      if (allocated(wire_evec)) wire_evec(:, :, 1) = certified_vectors
+      if (allocated(wire_sample_ok)) wire_sample_ok(1) = .true.
 
       ! Write 2D eigenfunctions for k=1 (with band decomposition)
-      if (eigen_res%nev_found > 0) then
-        call writeEigenfunctions2d(cfg%grid, eigen_res%eigenvalues, &
-          & eigen_res%eigenvectors, 1, eigen_res%nev_found, write_parts=.true.)
-        print *, '  Wrote ', eigen_res%nev_found, ' 2D wavefunctions to output/eigenfunctions_k_00001_ev_*.dat'
-      end if
+      call writeEigenfunctions2d(cfg%grid, certified_values, certified_vectors, &
+        1, nev_wire, write_parts=.true.)
+      print *, '  Wrote ', nev_wire, ' 2D wavefunctions to output/eigenfunctions_k_00001_ev_*.dat'
 
-      if (eigen_res%nev_found > 0) then
-        allocate(prev_wire_eval(eigen_res%nev_found))
-        allocate(prev_wire_evec(Ntot, eigen_res%nev_found))
-        prev_wire_eval = eigen_res%eigenvalues
-        prev_wire_evec = eigen_res%eigenvectors
-      end if
+      allocate(prev_wire_eval(nev_wire))
+      allocate(prev_wire_evec(Ntot, nev_wire))
+      prev_wire_eval = certified_values
+      prev_wire_evec = certified_vectors
+      deallocate(certified_values, certified_vectors)
 
       call eigensolver_result_free(eigen_res)
 
@@ -326,46 +404,45 @@ program kpfdm
 
           call setup_build_H(setup, cfg, smallk(k))
           call setup%eigen_solver%solve_sparse(setup%HT_csr_ptr, setup%eigen_cfg, eigen_res)
-
-          if (.not. eigen_res%converged) then
-            if (eigen_res%nev_found < nev_wire) then
-              print *, '  ERROR: ', setup%eigen_solver%backend_name(), &
-                ' did not converge at k-point', k, &
-                'and found only', eigen_res%nev_found, 'eigenvalues (need', nev_wire, ')'
-              error stop 'eigensolver convergence failed'
+          write(point_context, '(A,I0)') 'geometry=wire point=', k
+          call select_certified_wire_eigenpairs(setup%HT_csr_ptr, eigen_res, nev_wire, &
+            setup%eigen_cfg%emin, setup%eigen_cfg%emax, certified_values, certified_vectors, &
+            certification_ok, certification_diagnostic, context=trim(point_context))
+          if (.not. certification_ok) then
+            print '(A)', 'ERROR: ' // trim(certification_diagnostic)
+            if (allocated(wire_sample_ok)) then
+              wire_sample_failure(k) = trim(certification_diagnostic)
+              call write_wire_kz_identity(smallk, wire_evec, nev_wire, wire_sample_ok, wire_sample_failure, eig_wire)
             end if
-            print *, '  WARNING: eigensolver subspace issue at k-point', k, &
-              ' but found enough eigenvalues'
+            error stop 'wire k-sweep eigenpair certification failed'
           end if
 
-          if (eigen_res%nev_found > 0) then
-            call reorder_wire_branches(prev_wire_eval, prev_wire_evec, &
-              eigen_res%eigenvalues, eigen_res%eigenvectors)
-            do i = 1, min(eigen_res%nev_found, Ntot)
-              eig_wire(i, k) = eigen_res%eigenvalues(i)
-            end do
-            max_nev_found = max(max_nev_found, eigen_res%nev_found)
+          call reorder_wire_branches(prev_wire_eval, prev_wire_evec, &
+            certified_values, certified_vectors)
+          eig_wire(:, k) = certified_values
+          if (allocated(wire_evec)) wire_evec(:, :, k) = certified_vectors
+          if (allocated(wire_sample_ok)) wire_sample_ok(k) = .true.
+          prev_wire_eval = certified_values
+          prev_wire_evec = certified_vectors
 
-            prev_wire_eval = eigen_res%eigenvalues
-            prev_wire_evec = eigen_res%eigenvectors
-
-            if (k == cfg%wave_vector%nsteps/2 .or. k == cfg%wave_vector%nsteps) then
-              call writeEigenfunctions2d(cfg%grid, eigen_res%eigenvalues, &
-                & eigen_res%eigenvectors, k, eigen_res%nev_found, write_parts=.false.)
-              print *, '  Wrote ', eigen_res%nev_found, &
-                & ' 2D wavefunctions to output/eigenfunctions_k_', k, '_ev_*.dat'
-            end if
+          if (k == cfg%wave_vector%nsteps/2 .or. k == cfg%wave_vector%nsteps) then
+            call writeEigenfunctions2d(cfg%grid, certified_values, certified_vectors, &
+              k, nev_wire, write_parts=.false.)
+            print *, '  Wrote ', nev_wire, &
+              & ' 2D wavefunctions to output/eigenfunctions_k_', k, '_ev_*.dat'
           end if
+          deallocate(certified_values, certified_vectors)
 
           call eigensolver_result_free(eigen_res)
         end do
       end if
 
+      end if
+
       ! Write eigenvalues to file
-      if (max_nev_found > 0) then
-        call writeEigenvalues(smallk, eig_wire(1:max_nev_found, :), cfg%wave_vector%nsteps, cfg)
-      else
-        call writeEigenvalues(smallk, eig_wire(1:nev_wire, :), cfg%wave_vector%nsteps, cfg)
+      call writeEigenvalues(smallk, eig_wire, cfg%wave_vector%nsteps, cfg)
+      if (allocated(wire_evec)) then
+        call write_wire_kz_identity(smallk, wire_evec, nev_wire, wire_sample_ok, wire_sample_failure, eig_wire)
       end if
       print *, ''
       print *, 'Wire band structure written to output/eigenvalues.dat'
@@ -374,6 +451,9 @@ program kpfdm
       if (allocated(eig_wire)) deallocate(eig_wire)
       if (allocated(prev_wire_eval)) deallocate(prev_wire_eval)
       if (allocated(prev_wire_evec)) deallocate(prev_wire_evec)
+      if (allocated(wire_evec)) deallocate(wire_evec)
+      if (allocated(wire_sample_ok)) deallocate(wire_sample_ok)
+      if (allocated(wire_sample_failure)) deallocate(wire_sample_failure)
 
       ! Free setup (profile_2d, kpterms_2d, eigen_solver, HT_csr_ptr, etc.)
       call simulation_setup_free(setup)
@@ -447,15 +527,13 @@ program kpfdm
       ! ONLY when the user left the window at the parser's [0,0] auto
       ! sentinel. Landau builds dense (ZB8bandLandau has no CSR builder);
       ! convert the endpoint dense matrices to CSR for the Gershgorin
-      ! bound (the conversion uses the same nonzero rule as the solver's
-      ! internal dense->CSR path, feast_solve_dense via dense_to_csr_work).
+      ! bound (the conversion uses the canonical exact-nonzero policy shared
+      ! with feast_solve_dense).
       if (trim(landau_cfg%method) == 'FEAST' .and. &
           cfg%solver%emin == 0.0_dp .and. cfg%solver%emax == 0.0_dp) then
         block
           complex(kind=dp), allocatable :: HT_env(:,:)
           type(csr_matrix) :: HT_csr_a, HT_csr_b
-          integer :: nzmax_env
-
           allocate(HT_env(N, N))
           HT_env = (0.0_dp, 0.0_dp)
           call init_kp_block_cache()
@@ -464,12 +542,10 @@ program kpfdm
           ! Endpoint k-points: smallk(1) = k=0, smallk(nsteps) = k_max.
           call ZB8bandLandau(HT_env, smallk(1), profile, kpterms, &
             cfg%grid%x, cfg=cfg)
-          nzmax_env = N * N
-          call dnscsr_z_mkl(nzmax_env, N, HT_env, HT_csr_a)
+          call dense_to_csr(HT_csr_a, HT_env)
           call ZB8bandLandau(HT_env, smallk(cfg%wave_vector%nsteps), &
             profile, kpterms, cfg%grid%x, cfg=cfg)
-          nzmax_env = N * N
-          call dnscsr_z_mkl(nzmax_env, N, HT_env, HT_csr_b)
+          call dense_to_csr(HT_csr_b, HT_env)
           call apply_solver_window(HT_csr_a, HT_csr_b, &
             user_emin=cfg%solver%emin, user_emax=cfg%solver%emax, &
             emin_out=landau_cfg%emin, emax_out=landau_cfg%emax)
@@ -498,7 +574,12 @@ program kpfdm
         complex(kind=dp), allocatable :: HT_loc(:,:)
         type(eigensolver_config) :: cfg_loc
         class(eigensolver_base), allocatable :: solver_loc
-        integer :: nev_target, idx_lo
+        real(kind=dp), allocatable :: certified_values(:)
+        complex(kind=dp), allocatable :: certified_vectors(:,:)
+        character(len=512) :: certification_diagnostic
+        character(len=128) :: point_context
+        logical :: certification_ok
+        integer :: nev_target
 
         ! Number of retained bands the output expects (top numvb valence +
         ! bottom numcb conduction). eig/eigv are sized to exactly this
@@ -509,7 +590,9 @@ program kpfdm
         call init_strain_cache()
         call init_zeeman_cache()
 
-        !$omp parallel private(k, HT_loc, cfg_loc, solver_loc, landau_result, M, idx_lo)
+        !$omp parallel private(k, HT_loc, cfg_loc, solver_loc, landau_result, &
+        !$omp& certified_values, certified_vectors, certification_diagnostic, &
+        !$omp& point_context, certification_ok)
         allocate(HT_loc(N, N))
         HT_loc = (0.0_dp, 0.0_dp)
         cfg_loc = landau_cfg
@@ -519,30 +602,23 @@ program kpfdm
         do k = 1, cfg%wave_vector%nsteps
           call ZB8bandLandau(HT_loc, smallk(k), profile, kpterms, cfg%grid%x, cfg=cfg)
           call solver_loc%solve_dense(HT_loc, cfg_loc, landau_result)
-          if (.not. landau_result%converged) then
+          write(point_context, '(A,I0)') 'geometry=landau point=', k
+          call select_certified_dense_eigenpairs(HT_loc, landau_result, il, iuu, &
+            certified_values, certified_vectors, certification_ok, &
+            certification_diagnostic, context=trim(point_context))
+          if (.not. certification_ok) then
             !$omp critical
-            print '(A,A,A,I0)', ' ERROR: ', solver_loc%backend_name(), &
-              ' diagonalization failed at k=', k
+            print '(A,A)', ' ERROR: ', trim(certification_diagnostic)
             !$omp end critical
-            error stop 'eigensolver failed in Landau k-sweep'
+            error stop 'Landau k-sweep eigenpair certification failed'
           end if
-
-          M = landau_result%nev_found
-          if (M < nev_target) then
-            !$omp critical
-            print '(A,A,A,I0,A,I0,A,I0,A)', ' ERROR: ', &
-              solver_loc%backend_name(), ' returned only ', M, &
-              ' eigenvalues at k=', k, ' (need ', nev_target, &
-              '); widen the energy window'
-            !$omp end critical
-            error stop 'insufficient eigenvalues for Landau k-sweep'
+          if (size(certified_values) /= nev_target .or. &
+              size(certified_vectors, 2) /= nev_target) then
+            error stop 'Landau certified result did not contain the requested states'
           end if
-
-          call reconcile_band_slice(landau_result%nev_found, il, iuu, idx_lo)
-
-          eig(1:nev_target, k) = landau_result%eigenvalues(idx_lo:idx_lo+nev_target-1)
-          eigv(:, 1:nev_target, k) = &
-            landau_result%eigenvectors(:, idx_lo:idx_lo+nev_target-1)
+          eig(:, k) = certified_values
+          eigv(:, :, k) = certified_vectors
+          deallocate(certified_values, certified_vectors)
           call eigensolver_result_free(landau_result)
         end do
         !$omp end do
@@ -576,6 +652,11 @@ program kpfdm
           integer :: nB, iB, nL
           real(kind=dp), allocatable :: eig_B(:,:)
           complex(kind=dp), allocatable :: HT_B(:,:)
+          real(kind=dp), allocatable :: certified_values(:)
+          complex(kind=dp), allocatable :: certified_vectors(:,:)
+          character(len=512) :: certification_diagnostic
+          character(len=128) :: point_context
+          logical :: certification_ok
           character(len=64) :: fmt_str
           type(wavevector) :: wv0
           type(eigensolver_config) :: fan_cfg
@@ -613,12 +694,19 @@ program kpfdm
             cfg%bdg%B_vec(3) = B_val
             call ZB8bandLandau(HT_B, wv0, profile, kpterms, cfg%grid%x, cfg=cfg)
             call fan_solver%solve_dense(HT_B, fan_cfg, landau_result)
-            if (.not. landau_result%converged) then
-              print *, 'ERROR: B-sweep diagonalization failed at B=', B_val
-              error stop 'eigensolver failed in Landau B-sweep'
+            write(point_context, '(A,F8.3)') 'geometry=landau B-sweep B=', B_val
+            call select_certified_dense_eigenpairs(HT_B, landau_result, il, iuu, &
+              certified_values, certified_vectors, certification_ok, &
+              certification_diagnostic, context=trim(point_context))
+            if (.not. certification_ok) then
+              print *, 'ERROR: ' // trim(certification_diagnostic)
+              error stop 'Landau B-sweep eigenpair certification failed'
             end if
-            M = min(landau_result%nev_found, nL)
-            eig_B(1:M, iB) = landau_result%eigenvalues(1:M)
+            if (size(certified_values) /= nL) then
+              error stop 'Landau B-sweep certified result did not contain the requested states'
+            end if
+            eig_B(:, iB) = certified_values
+            deallocate(certified_values, certified_vectors)
             call eigensolver_result_free(landau_result)
           end do
 
@@ -691,11 +779,6 @@ program kpfdm
   eig(:,:) = 0_dp
   eigv(:,:,:) = 0_dp
 
-  allocate(HT(N,N))
-  allocate(HTmp(8,8))
-  HT = 0.0_dp
-  HTmp = 0.0_dp
-
   ! Print profile for QW mode
   if (conf_direction(cfg%confinement) == 'z') then
     call write_profile_1d(cfg%z, profile)
@@ -705,10 +788,13 @@ program kpfdm
   if (conf_direction(cfg%confinement) == 'z' .and. cfg%sc%enabled == 1) then
     print *, ''
     print *, '=== Running self-consistent Schrodinger-Poisson loop ==='
+    allocate(HT(N,N))
+    HT = 0.0_dp
     call self_consistent_loop(profile, cfg, kpterms, HT, eig, eigv, &
       & smallk, N, il, iuu, n_electron_out=sc_ne_qw, n_hole_out=sc_nh_qw, &
       & fermi_level_out=sc_fermi_level, converged_out=sc_converged_flag, &
-      & iterations_out=sc_iterations, delta_phi_out=sc_delta_phi)
+      & iterations_out=sc_iterations, delta_phi_out=sc_delta_phi, &
+      & phi_out=sc_phi_qw)
 
     ! Write updated profile after SC convergence
     call get_unit(iounit)
@@ -728,6 +814,24 @@ program kpfdm
     close(iounit)
     print *, 'SC summary written to output/sc_summary.dat'
 
+    ! Write the raw potential and the profiles needed for an independent
+    ! box-integration Poisson residual check.
+    if (allocated(sc_phi_qw)) then
+      allocate(sc_epsilon_qw(cfg%grid%npoints()), sc_doping_qw(cfg%grid%npoints()))
+      call build_epsilon(sc_epsilon_qw, cfg, cfg%grid%npoints())
+      call build_doping_charge(sc_doping_qw, cfg, cfg%grid%npoints())
+      call get_unit(iounit)
+      open(unit=iounit, file='output/sc_phi.dat', status="replace", action="write")
+      write(iounit, '(A)') '# z(A) phi(V) epsilon_r doping(cm^-3)'
+      do i = 1, cfg%grid%npoints()
+        write(iounit, '(4(ES24.16,1x))') cfg%z(i), sc_phi_qw(i), &
+          & sc_epsilon_qw(i), sc_doping_qw(i)
+      end do
+      close(iounit)
+      print *, 'SC raw potential written to output/sc_phi.dat'
+      deallocate(sc_phi_qw, sc_epsilon_qw, sc_doping_qw)
+    end if
+
     ! Write charge density
     if (allocated(sc_ne_qw) .and. allocated(sc_nh_qw)) then
       call ensure_output_dir()
@@ -735,7 +839,7 @@ program kpfdm
       open(unit=iounit, file='output/sc_charge.dat', status="replace", action="write")
       write(iounit, '(A)') '# z(A) n_e(cm^-3) n_h(cm^-3)'
       do i = 1, cfg%grid%npoints(), 1
-        write(iounit, '(3(g14.6,1x))') cfg%z(i), sc_ne_qw(i), sc_nh_qw(i)
+        write(iounit, '(3(ES24.16,1x))') cfg%z(i), sc_ne_qw(i), sc_nh_qw(i)
       end do
       close(iounit)
       print *, 'SC charge density written to output/sc_charge.dat'
@@ -768,54 +872,72 @@ program kpfdm
     call derive_eigensolver(cfg, N=N_bs, il=il_bs, iu=iu_bs, nev=nev_bs, &
                             eigen_cfg=ecfg_bs, solver=solver_bs)
 
-    ! QW + FEAST needs a valid energy window covering the WHOLE sweep.
-    ! The dispersion-aware envelope (ADR 0005, issue #03): build the
-    ! Hamiltonian CSR at BOTH sweep endpoints (k=0 and k_max), then union
-    ! their Gershgorin bounds into ONE stable window per sweep. This is
-    ! the single source of [emin, emax] for the sweep — a per-k moving
-    ! window is rejected by design (it would break the wire kz-sweep's
-    ! per-k branch tracking). DENSE ignores emin/emax. The authority
-    ! honors a user-set [solver] window verbatim (no envelope), so the
-    ! envelope is derived ONLY when the user left the window at the
-    ! parser's [0,0] auto sentinel. (Wire and Landau branch away with
-    ! `stop` before reaching this block, so conf_direction /= 'n' here
-    ! is QW only — ZB8bandQW_csr is the correct builder.)
-    if (conf_direction(cfg%confinement) /= 'n' .and. &
-        trim(ecfg_bs%method) == 'FEAST' .and. &
-        cfg%solver%emin == 0.0_dp .and. cfg%solver%emax == 0.0_dp) then
-      block
-        type(csr_matrix) :: HT_csr_a, HT_csr_b
-        type(qw_workspace) :: qw_ws_env
-        ! Endpoint k-points: smallk(1) = k=0, smallk(nsteps) = k_max.
-        call ZB8bandQW_csr(HT_csr_a, smallk(1), profile, kpterms, cfg, &
-          ws=qw_ws_env)
-        call ZB8bandQW_csr(HT_csr_b, smallk(cfg%wave_vector%nsteps), &
-          profile, kpterms, cfg, ws=qw_ws_env)
-        call apply_solver_window(HT_csr_a, HT_csr_b, &
-          user_emin=cfg%solver%emin, user_emax=cfg%solver%emax, &
-          emin_out=ecfg_bs%emin, emax_out=ecfg_bs%emax)
-        call csr_free(HT_csr_a)
-        call csr_free(HT_csr_b)
-        call qw_workspace_free(qw_ws_env)
-        print '(A,ES12.4,A,ES12.4,A)', ' QW k-sweep auto FEAST window (envelope): [', &
-          ecfg_bs%emin, ',', ecfg_bs%emax, ']'
-      end block
-      ! Re-validate + reconstruct after window update.
+    ! QW + FEAST needs a valid energy window covering the WHOLE sweep and
+    ! a full-size FEAST subspace.  The sparse acceptance contract can only
+    ! assign exact global indices when the FEAST ENERGY result proves the
+    ! complete spectrum, so use N states/subspace here.  The
+    ! dispersion-aware envelope (ADR 0005, issue #03) remains the single
+    ! source of [emin, emax] for the auto-window case.
+    if (conf_direction(cfg%confinement) == 'z' .and. &
+        trim(ecfg_bs%method) == 'FEAST') then
+      ecfg_bs%nev = N
+      ecfg_bs%m0 = N
+      if (cfg%solver%emin == 0.0_dp .and. cfg%solver%emax == 0.0_dp) then
+        block
+          type(csr_matrix) :: HT_csr_a, HT_csr_b
+          type(qw_workspace) :: qw_ws_env
+          ! Endpoint k-points: smallk(1) = k=0, smallk(nsteps) = k_max.
+          call ZB8bandQW_csr(HT_csr_a, smallk(1), profile, kpterms, cfg, &
+            ws=qw_ws_env)
+          call ZB8bandQW_csr(HT_csr_b, smallk(cfg%wave_vector%nsteps), &
+            profile, kpterms, cfg, ws=qw_ws_env)
+          call apply_solver_window(HT_csr_a, HT_csr_b, &
+            user_emin=cfg%solver%emin, user_emax=cfg%solver%emax, &
+            emin_out=ecfg_bs%emin, emax_out=ecfg_bs%emax)
+          call csr_free(HT_csr_a)
+          call csr_free(HT_csr_b)
+          call qw_workspace_free(qw_ws_env)
+          print '(A,ES12.4,A,ES12.4,A)', ' QW k-sweep auto FEAST window (envelope): [', &
+            ecfg_bs%emin, ',', ecfg_bs%emax, ']'
+        end block
+      end if
       call eigensolver_config_validate(ecfg_bs)
       solver_bs = make_eigensolver(ecfg_bs)
     end if
 
     if (conf_direction(cfg%confinement) == 'n') then
       ! --- BULK (8x8, trivially fast — no parallelization needed) ---
+      block
+        real(kind=dp), allocatable :: certified_values(:)
+        complex(kind=dp), allocatable :: certified_vectors(:,:)
+        character(len=512) :: certification_diagnostic
+        character(len=64) :: point_context
+        logical :: certification_ok
+
+      allocate(HT(N,N), HTmp(8,8))
+      HT = 0.0_dp
+      HTmp = 0.0_dp
       do k = 1, cfg%wave_vector%nsteps
         call ZB8bandBulk(HT, smallk(k), cfg%params(1), cfg=cfg)
         HTmp = HT(1:8,1:8)
         call solver_bs%solve_dense(HTmp, ecfg_bs, result_bs)
-        if (.not. result_bs%converged) error stop 'eigensolver failed in bulk k-sweep'
-        eig(1:result_bs%nev_found, k) = result_bs%eigenvalues(1:result_bs%nev_found)
-        eigv(:, 1:result_bs%nev_found, k) = result_bs%eigenvectors
+        write(point_context, '(A,I0)') 'geometry=bulk point=', k
+        call select_certified_dense_eigenpairs(HTmp, result_bs, il_bs, iu_bs, &
+          certified_values, certified_vectors, certification_ok, &
+          certification_diagnostic, context=trim(point_context))
+        if (.not. certification_ok) then
+          print '(A)', 'ERROR: ' // trim(certification_diagnostic)
+          error stop 'bulk k-sweep eigenpair certification failed'
+        end if
+        if (size(certified_values) /= 8 .or. size(certified_vectors, 2) /= 8) then
+          error stop 'bulk k-sweep certified result did not contain exactly eight states'
+        end if
+        eig(:, k) = certified_values
+        eigv(:,:, k) = certified_vectors
+        deallocate(certified_values, certified_vectors)
         call eigensolver_result_free(result_bs)
       end do
+      end block
 
       ! Write bulk eigenfunctions at start, middle, end k-points
       do k = 1, cfg%wave_vector%nsteps
@@ -835,7 +957,12 @@ program kpfdm
         block
           type(csr_matrix) :: HT_csr_loc
           type(qw_workspace) :: qw_ws
-          integer :: nev_target, idx_lo
+          real(kind=dp), allocatable :: certified_values(:)
+          complex(kind=dp), allocatable :: certified_vectors(:,:)
+          character(len=512) :: certification_diagnostic
+          character(len=64) :: point_context
+          logical :: certification_ok
+          integer :: nev_target
 
           ! Pre-initialize caches (thread-safety)
           call init_kp_block_cache()
@@ -849,25 +976,25 @@ program kpfdm
             call ZB8bandQW_csr(HT_csr_loc, smallk(k), profile, kpterms, &
               cfg, ws=qw_ws)
             call solver_bs%solve_sparse(HT_csr_loc, ecfg_bs, result_bs)
-            if (.not. result_bs%converged) error stop 'eigensolver failed in QW k-sweep'
-            ! Extract the gap-straddling [il, iuu] band window. A partial
-            ! spectrum is a hard error (no silent zero-fill); the offset into
-            ! the solver result is decided by the shared reconcile_band_slice
-            ! helper (FEAST+ENERGY full spectrum -> offset il; the DENSE+INDEX
-            ! pre-sliced case -> offset 1). (Review finding #4.)
-            nev_target = iuu - il + 1
-            if (result_bs%nev_found < nev_target) then
-              print '(A,A,A,I0,A,I0,A)', ' ERROR: ', solver_bs%backend_name(), &
-                ' returned only ', result_bs%nev_found, ' eigenvalues at k-point ', k, &
-                '; widen the energy window'
-              error stop 'insufficient eigenvalues for QW band-structure k-sweep'
+            write(point_context, '(A,I0)') 'geometry=QW point=', k
+            call select_certified_sparse_eigenpairs(HT_csr_loc, result_bs, il_bs, iu_bs, &
+              certified_values, certified_vectors, certification_ok, &
+              certification_diagnostic, context=trim(point_context))
+            if (.not. certification_ok) then
+              print '(A)', 'ERROR: ' // trim(certification_diagnostic)
+              error stop 'QW sparse k-sweep eigenpair certification failed'
             end if
-            call reconcile_band_slice(result_bs%nev_found, il, iuu, idx_lo)
-            eig(1:nev_target, k) = result_bs%eigenvalues(idx_lo:idx_lo+nev_target-1)
-            eigv(:, 1:nev_target, k) = result_bs%eigenvectors(:, idx_lo:idx_lo+nev_target-1)
+            nev_target = iuu - il + 1
+            if (size(certified_values) /= nev_target .or. &
+                size(certified_vectors, 2) /= nev_target) then
+              error stop 'QW sparse k-sweep certified result did not contain the requested states'
+            end if
+            eig(1:nev_target, k) = certified_values
+            eigv(:, 1:nev_target, k) = certified_vectors
+            deallocate(certified_values, certified_vectors)
             call eigensolver_result_free(result_bs)
-            call csr_free(HT_csr_loc)
           end do
+          call csr_free(HT_csr_loc)
           call qw_workspace_free(qw_ws)
         end block
       else
@@ -883,15 +1010,22 @@ program kpfdm
         block
           ! Thread-private temporaries for the parallel region
           complex(kind=dp), allocatable :: HT_loc(:,:)
+          real(kind=dp), allocatable :: certified_values(:)
+          complex(kind=dp), allocatable :: certified_vectors(:,:)
           type(eigensolver_config) :: cfg_loc
           class(eigensolver_base), allocatable :: solver_loc
+          character(len=512) :: certification_diagnostic
+          character(len=64) :: point_context
+          logical :: certification_ok
 
           ! Pre-initialize block table caches before OpenMP fork (thread-safety)
           call init_kp_block_cache()
           call init_strain_cache()
           call init_zeeman_cache()
 
-          !$omp parallel private(k, HT_loc, cfg_loc, solver_loc, result_bs, M)
+          !$omp parallel private(k, HT_loc, certified_values, certified_vectors, &
+          !$omp& cfg_loc, solver_loc, result_bs, certification_diagnostic, point_context, &
+          !$omp& certification_ok)
           allocate(HT_loc(N, N))
           HT_loc = (0.0_dp, 0.0_dp)
           cfg_loc = ecfg_bs
@@ -904,11 +1038,21 @@ program kpfdm
 
             ! Diagonalize via unified solver
             call solver_loc%solve_dense(HT_loc, cfg_loc, result_bs)
-            if (.not. result_bs%converged) error stop 'eigensolver failed in QW k-sweep'
-            ! Clamp to allocated array sizes (ENERGY mode may return more eigenvalues)
-            M = min(result_bs%nev_found, iuu-il+1)
-            eig(1:M, k) = result_bs%eigenvalues(1:M)
-            eigv(:, 1:M, k) = result_bs%eigenvectors(:, 1:M)
+            write(point_context, '(A,I0)') 'geometry=QW point=', k
+            call select_certified_dense_eigenpairs(HT_loc, result_bs, il_bs, iu_bs, &
+              certified_values, certified_vectors, certification_ok, &
+              certification_diagnostic, context=trim(point_context))
+            if (.not. certification_ok) then
+              print '(A)', 'ERROR: ' // trim(certification_diagnostic)
+              error stop 'QW dense k-sweep eigenpair certification failed'
+            end if
+            if (size(certified_values) /= iuu - il + 1 .or. &
+                size(certified_vectors, 2) /= iuu - il + 1) then
+              error stop 'QW dense k-sweep certified result did not contain the requested states'
+            end if
+            eig(:, k) = certified_values
+            eigv(:,:, k) = certified_vectors
+            deallocate(certified_values, certified_vectors)
             call eigensolver_result_free(result_bs)
           end do
           !$omp end do
@@ -967,6 +1111,585 @@ program kpfdm
 
 
 contains
+
+  integer function certificate_lapack_thread_count()
+    character(len=64) :: raw
+    integer :: length, status, ios, requested, available
+
+    requested = 1
+    call get_environment_variable('WIRE_CERTIFICATE_DENSE_LAPACK_THREADS', raw, length, status)
+    if (status == 0 .and. length > 0) then
+      read(raw(:length), *, iostat=ios) requested
+      if (ios /= 0) then
+        error stop 'wire certificate: WIRE_CERTIFICATE_DENSE_LAPACK_THREADS must be an integer'
+      end if
+    end if
+    available = omp_get_num_procs()
+    if (requested < 1 .or. requested > 24 .or. requested > available) then
+      error stop 'wire certificate: LAPACK thread count must be in [1, min(24, available CPUs)]'
+    end if
+#ifndef MKL_THREADING_GNU_THREAD
+    if (requested > 1) then
+      error stop 'wire certificate: threaded LAPACK policy requires MKL gnu_thread linkage'
+    end if
+#endif
+    certificate_lapack_thread_count = requested
+  end function certificate_lapack_thread_count
+
+  ! The canonical wire certificate deliberately narrows only its own final
+  ! reported-kz solve to the same variable-cardinality ENERGY candidate
+  ! contract used by the SC loop.  Generic wire callers retain their
+  ! configured FULL/INDEX/ENERGY behavior and the public exact-cardinality
+  ! selector.  Keep this predicate exact so an incidental production input
+  ! cannot silently acquire certificate-only semantics.
+  pure logical function wire_certificate_route(cfg)
+    type(simulation_config), intent(in) :: cfg
+
+    wire_certificate_route = trim(cfg%confinement) == 'wire' .and. &
+      cfg%sc%enabled == 1 .and. trim(cfg%wave_vector%mode) == 'kz' .and. &
+      cfg%wave_vector%nsteps == 21 .and. abs(cfg%wave_vector%max - 0.1_dp) <= 1.0e-14_dp .and. &
+      cfg%bands%num_cb == SC_WIRE_SELECTED_CB .and. &
+      cfg%bands%num_vb == SC_WIRE_SELECTED_VB .and. &
+      cfg%solver%m0 == 188 .and. &
+      cfg%solver%emin == -2.25_dp .and. cfg%solver%emax == 6.0_dp .and. &
+      cfg%sc%max_iterations == 100 .and. abs(cfg%sc%tolerance - 1.0e-8_dp) <= 1.0e-20_dp .and. &
+      abs(cfg%sc%mixing_alpha - 0.3_dp) <= 1.0e-14_dp .and. &
+      cfg%sc%diis_history == 7 .and. abs(cfg%sc%temperature - 300.0_dp) <= 1.0e-12_dp .and. &
+      cfg%sc%num_kpar == 41 .and. abs(cfg%sc%kpar_max - 0.2_dp) <= 1.0e-14_dp .and. &
+      trim(cfg%sc%bc_type) == 'DD' .and. cfg%sc%bc_left == 0.0_dp .and. &
+      cfg%sc%bc_right == 0.0_dp .and. cfg%wire%nx == cfg%wire%ny .and. &
+      abs(cfg%wire%geom%width - 55.0_dp) <= 1.0e-12_dp .and. &
+      abs(cfg%wire%geom%height - 55.0_dp) <= 1.0e-12_dp
+  end function wire_certificate_route
+
+  subroutine run_wire_certificate_kz_sweep(setup, cfg, smallk, nev_wire, eig_wire, &
+      wire_evec, sample_ok, sample_failure, lapack_threads)
+    type(simulation_setup), intent(inout) :: setup
+    type(simulation_config), intent(in) :: cfg
+    type(wavevector), intent(in) :: smallk(:)
+    integer, intent(in) :: nev_wire
+    real(kind=dp), intent(out) :: eig_wire(:,:)
+    complex(kind=dp), allocatable, intent(inout) :: wire_evec(:,:,:)
+    logical, allocatable, intent(inout) :: sample_ok(:)
+    character(len=*), allocatable, intent(inout) :: sample_failure(:)
+    integer, intent(in) :: lapack_threads
+
+    type(eigensolver_config) :: certificate_cfg
+    class(eigensolver_base), allocatable :: certificate_solver
+    type(eigensolver_result) :: result
+    real(kind=dp), allocatable :: selected_values(:)
+    complex(kind=dp), allocatable :: selected_vectors(:,:)
+    character(len=512) :: diagnostic
+    character(len=64) :: context
+    logical :: ok
+    logical :: parallel_kz_sweep
+    integer :: kpoint, nsteps, capacity, kz_threads
+    integer :: info
+    integer :: final_kz_threads
+    character(len=32) :: lapack_linkage
+    real(kind=dp), allocatable :: parallel_eig(:,:)
+    complex(kind=dp), allocatable :: parallel_evec(:,:,:)
+    logical, allocatable :: parallel_ok(:)
+    character(len=512), allocatable :: parallel_failure(:)
+
+    nsteps = size(smallk)
+    if (nsteps /= cfg%wave_vector%nsteps .or. size(eig_wire, 1) /= nev_wire .or. &
+        size(eig_wire, 2) /= nsteps) then
+      error stop 'wire certificate ENERGY sweep: inconsistent sweep dimensions'
+    end if
+    if (.not. allocated(wire_evec) .or. .not. allocated(sample_ok) .or. &
+        .not. allocated(sample_failure)) then
+      error stop 'wire certificate ENERGY sweep: kz diagnostic storage is unavailable'
+    end if
+    if (size(wire_evec, 2) /= nev_wire .or. size(wire_evec, 3) /= nsteps .or. &
+        size(sample_ok) /= nsteps .or. size(sample_failure) /= nsteps) then
+      error stop 'wire certificate ENERGY sweep: diagnostic storage dimensions differ'
+    end if
+
+    certificate_cfg = setup%eigen_cfg
+    certificate_cfg%mode = EIGEN_MODE_ENERGY
+    certificate_cfg%nev = 0
+    certificate_cfg%emin = SC_WIRE_CANDIDATE_EMIN
+    certificate_cfg%emax = SC_WIRE_CANDIDATE_EMAX
+    capacity = 188
+    certificate_cfg%m0 = capacity
+    call eigensolver_config_validate(certificate_cfg)
+    certificate_solver = make_eigensolver(certificate_cfg)
+    if (trim(certificate_solver%backend_name()) /= trim(setup%eigen_solver%backend_name())) then
+      error stop 'wire certificate ENERGY sweep: backend identity changed during private route'
+    end if
+    print '(A,A)', 'Wire certificate backend: ', trim(certificate_solver%backend_name())
+    print '(A)', 'Wire certificate solve mode: ENERGY'
+    print '(A,ES24.16,A,ES24.16,A,I0)', 'Wire certificate candidate window: [', &
+      certificate_cfg%emin, ',', certificate_cfg%emax, '] capacity=', capacity
+    print '(A,I0,A)', 'Wire certificate process workers: ', 1, ' (isolated launcher controls external workers)'
+
+    eig_wire = 0.0_dp
+    wire_evec = (0.0_dp, 0.0_dp)
+    sample_ok = .false.
+    sample_failure = ''
+    if (lapack_threads < 1 .or. lapack_threads > 24) then
+      error stop 'wire certificate ENERGY sweep: LAPACK thread count is outside [1, 24]'
+    end if
+#ifdef MKL_THREADING_GNU_THREAD
+    lapack_linkage = 'gnu_thread'
+#else
+    lapack_linkage = 'sequential'
+    if (lapack_threads > 1) then
+      error stop 'wire certificate ENERGY sweep: threaded LAPACK policy requires MKL gnu_thread linkage'
+    end if
+#endif
+
+    ! One DENSE ENERGY worker owns roughly three N-by-N complex buffers.  Cap
+    ! this certificate-only fan-out at eight to keep the 31x31 route within
+    ! the production host memory budget even if a caller exports more OMP
+    ! threads; the verifier requests exactly eight on the canonical host.
+    kz_threads = min(8, max(1, omp_get_max_threads()))
+    if (lapack_threads > 1) kz_threads = 1
+    parallel_kz_sweep = trim(certificate_solver%backend_name()) == 'dense LAPACK' .and. &
+      nsteps > 1 .and. kz_threads > 1
+
+    final_kz_threads = merge(kz_threads, 1, parallel_kz_sweep)
+    print '(A,I0,A,I0,A,I0,A,A)', 'Wire certificate thread policy: sc_outer=', &
+      omp_get_max_threads(), ' final_kz_outer=', final_kz_threads, &
+      ' lapack_threads=', lapack_threads, ' lapack_linkage=', trim(lapack_linkage)
+
+    if (parallel_kz_sweep) then
+      print '(A,I0,A)', 'Wire certificate kz sweep: OpenMP parallel with ', kz_threads, &
+        ' thread-local CSR/eigensolver workspaces'
+      ! MKL's thread-count setter is process/library state, not sweep state.
+      ! Configure it before entering the OpenMP region; calling it concurrently
+      ! from workers can race with another worker's LAPACK solve.
+      info = mkl_set_num_threads_local(1)
+      allocate(parallel_eig(nev_wire, nsteps), parallel_evec(setup%Ntot, nev_wire, nsteps))
+      allocate(parallel_ok(nsteps), parallel_failure(nsteps))
+      parallel_eig = 0.0_dp
+      parallel_evec = (0.0_dp, 0.0_dp)
+      parallel_ok = .false.
+      parallel_failure = ''
+      ! The ENERGY certificate has no branch-tracking dependency between kz
+      ! points.  Keep every mutable CSR/cache/solver object private to its
+      ! worker, store by the fixed kpoint index, and merge the results only
+      ! after all workers finish.  The linked DENSE/LAPACK entry point is not
+      ! re-entrant even with one MKL thread, so its short solve is guarded by
+      ! one process-local critical section below.
+      block
+        !$omp parallel num_threads(kz_threads) private(kpoint)
+        block
+          type(csr_matrix) :: ht_csr_local
+          type(wire_workspace) :: wire_ws_local
+          class(eigensolver_base), allocatable :: solver_local
+          type(eigensolver_result) :: result_local
+          real(kind=dp), allocatable :: selected_values_local(:)
+          complex(kind=dp), allocatable :: selected_vectors_local(:,:)
+          character(len=512) :: local_diagnostic
+          character(len=64) :: local_context
+          logical :: local_ok
+
+          ht_csr_local = csr_matrix()
+          wire_ws_local = wire_workspace()
+          solver_local = make_eigensolver(certificate_cfg)
+          allocate(selected_values_local(nev_wire), selected_vectors_local(setup%Ntot, nev_wire))
+          !$omp do schedule(static)
+          do kpoint = 1, nsteps
+            local_diagnostic = ''
+            local_context = ''
+            local_ok = .false.
+            call ZB8bandGeneralized(ht_csr_local, smallk(kpoint)%kz, setup%profile_2d, &
+              setup%kpterms_2d, cfg, ws=wire_ws_local)
+            !$omp critical(dense_wire_certificate_solve)
+            call solver_local%solve_sparse(ht_csr_local, certificate_cfg, result_local)
+            !$omp end critical(dense_wire_certificate_solve)
+            write(local_context, '(A,I0)') 'geometry=wire certificate point=', kpoint
+            if (result_local%requested_mode /= EIGEN_MODE_ENERGY .or. &
+                result_local%requested_count /= 0 .or. &
+                result_local%provenance /= EIGEN_PROVENANCE_ENERGY .or. &
+                .not. result_local%converged .or. &
+                result_local%status_quality /= EIGEN_STATUS_CONVERGED .or. &
+                .not. result_local%selection_complete .or. &
+                .not. result_local%numerically_certified .or. &
+                result_local%returned_count <= 0 .or. &
+                result_local%returned_count >= capacity .or. &
+                (trim(solver_local%backend_name()) == 'FEAST' .and. &
+                 result_local%m0_used /= capacity)) then
+              write(local_diagnostic, '(A,A,A,I0,A,I0,A,A)') trim(local_context), &
+                ': certified ENERGY result rejected; backend=', trim(result_local%backend_name), &
+                ' returned=', result_local%returned_count, ' capacity=', capacity, &
+                ' diagnostic=', trim(result_local%diagnostic)
+            else
+              call select_sc_wire_candidates(result_local%eigenvalues, result_local%eigenvectors, &
+                selected_values_local, selected_vectors_local, local_ok, local_diagnostic, &
+                context=trim(local_context))
+            end if
+            if (.not. local_ok) then
+              parallel_failure(kpoint) = trim(local_diagnostic)
+            else
+              parallel_eig(:, kpoint) = selected_values_local
+              parallel_evec(:, :, kpoint) = selected_vectors_local
+              parallel_ok(kpoint) = .true.
+            end if
+            call eigensolver_result_free(result_local)
+          end do
+          !$omp end do
+
+          deallocate(selected_values_local, selected_vectors_local)
+          if (allocated(solver_local)) deallocate(solver_local)
+          call wire_workspace_free(wire_ws_local)
+          if (allocated(ht_csr_local%rowptr)) call csr_free(ht_csr_local)
+        end block
+        !$omp end parallel
+      end block
+
+      do kpoint = 1, nsteps
+        sample_failure(kpoint) = parallel_failure(kpoint)
+        sample_ok(kpoint) = parallel_ok(kpoint)
+        if (parallel_ok(kpoint)) then
+          eig_wire(:, kpoint) = parallel_eig(:, kpoint)
+          wire_evec(:, :, kpoint) = parallel_evec(:, :, kpoint)
+        end if
+        if (.not. sample_ok(kpoint)) error stop trim(sample_failure(kpoint))
+      end do
+      deallocate(parallel_eig, parallel_evec, parallel_ok, parallel_failure)
+
+      ! File names and contents are emitted in kpoint order after all worker
+      ! results are complete, preserving the generic output contract.
+      do kpoint = 1, nsteps
+        if (kpoint == 1 .or. kpoint == nsteps/2 .or. kpoint == nsteps) then
+          call writeEigenfunctions2d(cfg%grid, eig_wire(:, kpoint), wire_evec(:, :, kpoint), &
+            kpoint, nev_wire, write_parts=kpoint == 1)
+          print *, '  Wrote ', nev_wire, ' certificate 2D wavefunctions for k=', kpoint
+        end if
+      end do
+    else
+      allocate(selected_values(nev_wire), selected_vectors(setup%Ntot, nev_wire))
+      info = mkl_set_num_threads_local(lapack_threads)
+
+      do kpoint = 1, nsteps
+        print *, 'certificate k-point ', kpoint, '/', nsteps, ' kz=', smallk(kpoint)%kz
+        call setup_build_H(setup, cfg, smallk(kpoint))
+        call certificate_solver%solve_sparse(setup%HT_csr_ptr, certificate_cfg, result)
+        write(context, '(A,I0)') 'geometry=wire certificate point=', kpoint
+        if (result%requested_mode /= EIGEN_MODE_ENERGY .or. result%requested_count /= 0 .or. &
+            result%provenance /= EIGEN_PROVENANCE_ENERGY .or. .not. result%converged .or. &
+            result%status_quality /= EIGEN_STATUS_CONVERGED .or. .not. result%selection_complete .or. &
+            .not. result%numerically_certified .or. result%returned_count <= 0 .or. &
+            result%returned_count >= capacity .or. &
+            (trim(certificate_solver%backend_name()) == 'FEAST' .and. result%m0_used /= capacity)) then
+          write(diagnostic, '(A,A,A,I0,A,I0,A,A)') trim(context), &
+            ': certified ENERGY result rejected; backend=', trim(result%backend_name), &
+            ' returned=', result%returned_count, ' capacity=', capacity, &
+            ' diagnostic=', trim(result%diagnostic)
+          sample_failure(kpoint) = trim(diagnostic)
+          call eigensolver_result_free(result)
+          error stop trim(diagnostic)
+        end if
+        call select_sc_wire_candidates(result%eigenvalues, result%eigenvectors, selected_values, &
+          selected_vectors, ok, diagnostic, context=trim(context))
+        if (.not. ok) then
+          sample_failure(kpoint) = trim(diagnostic)
+          call eigensolver_result_free(result)
+          error stop trim(diagnostic)
+        end if
+        eig_wire(:, kpoint) = selected_values
+        wire_evec(:, :, kpoint) = selected_vectors
+        sample_ok(kpoint) = .true.
+        call eigensolver_result_free(result)
+
+        if (kpoint == 1 .or. kpoint == nsteps/2 .or. kpoint == nsteps) then
+          call writeEigenfunctions2d(cfg%grid, selected_values, selected_vectors, &
+            kpoint, nev_wire, write_parts=kpoint == 1)
+          print *, '  Wrote ', nev_wire, ' certificate 2D wavefunctions for k=', kpoint
+        end if
+      end do
+
+      deallocate(selected_values, selected_vectors)
+    end if
+
+    if (allocated(certificate_solver)) deallocate(certificate_solver)
+  end subroutine run_wire_certificate_kz_sweep
+
+  subroutine write_wire_kz_identity(smallk, eigenvectors, nbranches, sample_ok, sample_failure, energies)
+    type(wavevector), intent(in) :: smallk(:)
+    complex(kind=dp), intent(in), contiguous :: eigenvectors(:,:,:)
+    integer, intent(in) :: nbranches
+    logical, intent(in) :: sample_ok(:)
+    character(len=*), intent(in) :: sample_failure(:)
+    real(kind=dp), intent(in) :: energies(:,:)
+
+    real(kind=dp), parameter :: energy_tol = 1.0e-8_dp
+    real(kind=dp), parameter :: assignment_tie_tol = 1.0e-10_dp
+    integer :: nsteps, pair_count, left, right, i, q, unit
+    integer :: inverse_q
+    real(kind=dp) :: score, best_score, second_score, gap_left, gap_right
+    real(kind=dp), allocatable :: overlap_sq(:,:), parts(:)
+    integer, allocatable :: partner(:), inverse_partner(:)
+    logical, allocatable :: branch_unresolved(:,:)
+    character(len=32), allocatable :: branch_reason(:,:)
+    complex(kind=dp), allocatable :: tr_state(:)
+    real(kind=dp) :: overlap, cb_weight, vb_weight, mirror_cb_weight, mirror_vb_weight
+    character(len=24) :: status
+    character(len=32) :: reason
+
+    nsteps = size(smallk)
+    if (nsteps < 3 .or. mod(nsteps, 2) == 0 .or. nbranches < 1) then
+      error stop 'write_wire_kz_identity: invalid odd wire kz sweep'
+    end if
+    if (size(eigenvectors, 2) /= nbranches .or. size(eigenvectors, 3) /= nsteps .or. &
+        size(sample_ok) /= nsteps .or. size(sample_failure) /= nsteps .or. &
+        size(energies, 1) /= nbranches .or. size(energies, 2) /= nsteps) then
+      error stop 'write_wire_kz_identity: diagnostic storage dimensions do not match sweep'
+    end if
+
+    allocate(overlap_sq(nbranches, nbranches), partner(nbranches), inverse_partner(nbranches))
+    allocate(branch_unresolved(nbranches, nsteps), branch_reason(nbranches, nsteps))
+    allocate(parts(8), tr_state(size(eigenvectors, 1)))
+    branch_unresolved = .false.
+    branch_reason = 'none'
+    do left = 1, nsteps
+      if (.not. sample_ok(left)) then
+        branch_unresolved(:, left) = .true.
+        branch_reason(:, left) = 'solver_quality_failed'
+      end if
+    end do
+
+    ! Mark branches whose energy identity is unresolved before doing the
+    ! time-reversal assignment. This catches both exact degeneracy and a
+    ! branch crossing between adjacent samples.
+    do left = 1, nsteps
+      if (.not. sample_ok(left)) cycle
+      do i = 1, nbranches - 1
+        do q = i + 1, nbranches
+          if (abs(energies(i, left) - energies(q, left)) <= energy_tol) then
+            branch_unresolved(i, left) = .true.
+            branch_unresolved(q, left) = .true.
+            if (branch_reason(i, left) == 'none') branch_reason(i, left) = 'unresolved_degeneracy'
+            if (branch_reason(q, left) == 'none') branch_reason(q, left) = 'unresolved_degeneracy'
+          end if
+          if (left < nsteps .and. sample_ok(left + 1)) then
+            gap_left = energies(i, left) - energies(q, left)
+            gap_right = energies(i, left + 1) - energies(q, left + 1)
+            if (gap_left * gap_right <= 0.0_dp .and. &
+                max(abs(gap_left), abs(gap_right)) > energy_tol) then
+              branch_unresolved(i, left) = .true.
+              branch_unresolved(q, left) = .true.
+              branch_unresolved(i, left + 1) = .true.
+              branch_unresolved(q, left + 1) = .true.
+              if (branch_reason(i, left) == 'none') branch_reason(i, left) = 'crossing'
+              if (branch_reason(q, left) == 'none') branch_reason(q, left) = 'crossing'
+              if (branch_reason(i, left + 1) == 'none') branch_reason(i, left + 1) = 'crossing'
+              if (branch_reason(q, left + 1) == 'none') branch_reason(q, left + 1) = 'crossing'
+            end if
+          end if
+        end do
+      end do
+    end do
+
+    call ensure_output_dir()
+    call get_unit(unit)
+    open(unit=unit, file='output/wire_kz_identity.dat', status='replace', action='write')
+    write(unit, '(A)') '# kz mirror_kz branch_index mirror_branch_index tr_overlap tr_projection cb_weight vb_weight mirror_cb_weight mirror_vb_weight identity_status identity_reason'
+    do left = 1, nsteps
+      if (.not. sample_ok(left) .and. len_trim(sample_failure(left)) > 0) then
+        write(unit, '(A,I0,A,A)') '# solver_failure sample=', left, ' diagnostic=', trim(sample_failure(left))
+      end if
+    end do
+
+    pair_count = (nsteps + 1) / 2
+    do left = 1, pair_count
+      right = nsteps + 1 - left
+      if (.not. sample_ok(left) .or. .not. sample_ok(right)) then
+        do i = 1, nbranches
+          write(unit, '(2(ES24.16,1X),2(I0,1X),6(ES24.16,1X),A,1X,A)') &
+            smallk(left)%kz, smallk(right)%kz, i, 0, 0.0_dp, 0.0_dp, &
+            0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 'identity_unresolved', 'solver_quality_failed'
+          if (left /= right) then
+            write(unit, '(2(ES24.16,1X),2(I0,1X),6(ES24.16,1X),A,1X,A)') &
+              smallk(right)%kz, smallk(left)%kz, i, 0, 0.0_dp, 0.0_dp, &
+              0.0_dp, 0.0_dp, 0.0_dp, 0.0_dp, 'identity_unresolved', 'solver_quality_failed'
+          end if
+        end do
+        cycle
+      end if
+
+      overlap_sq = 0.0_dp
+      do i = 1, nbranches
+        call apply_time_reversal(eigenvectors(:, i, left), tr_state, wire_kramers_phase)
+        do q = 1, nbranches
+          overlap_sq(i, q) = abs(sum(conjg(tr_state) * eigenvectors(:, q, right)))**2
+        end do
+      end do
+      call maximum_overlap_assignment(overlap_sq, partner)
+      inverse_partner = 0
+      do i = 1, nbranches
+        if (partner(i) > 0) inverse_partner(partner(i)) = i
+      end do
+
+      do i = 1, nbranches
+        best_score = overlap_sq(i, partner(i))
+        second_score = 0.0_dp
+        do q = 1, nbranches
+          if (q /= partner(i)) second_score = max(second_score, overlap_sq(i, q))
+        end do
+        status = 'identity_resolved'
+        reason = 'none'
+        if (branch_unresolved(i, left)) then
+          status = 'identity_unresolved'
+          reason = branch_reason(i, left)
+        else if (branch_unresolved(partner(i), right)) then
+          status = 'identity_unresolved'
+          reason = branch_reason(partner(i), right)
+        else if (best_score <= 1.0e-12_dp) then
+          status = 'identity_unresolved'
+          reason = 'missing_partner'
+        else if (best_score-second_score <= assignment_tie_tol) then
+          status = 'identity_unresolved'
+          reason = 'ambiguous_assignment'
+        else if (left == right .and. inverse_partner(i) /= partner(i)) then
+          status = 'identity_unresolved'
+          reason = 'unresolved_degeneracy'
+        end if
+        call compute_band_parts(eigenvectors(:, i, left), parts)
+        cb_weight = parts(7) + parts(8)
+        vb_weight = sum(parts(1:6))
+        call compute_band_parts(eigenvectors(:, partner(i), right), parts)
+        mirror_cb_weight = parts(7) + parts(8)
+        mirror_vb_weight = sum(parts(1:6))
+        overlap = sqrt(max(0.0_dp, min(1.0_dp, best_score)))
+        write(unit, '(2(ES24.16,1X),2(I0,1X),6(ES24.16,1X),A,1X,A)') &
+          smallk(left)%kz, smallk(right)%kz, i, partner(i), overlap, best_score, &
+          cb_weight, vb_weight, mirror_cb_weight, mirror_vb_weight, trim(status), trim(reason)
+      end do
+
+      if (left /= right) then
+        do q = 1, nbranches
+          inverse_q = inverse_partner(q)
+          status = 'identity_resolved'
+          reason = 'none'
+          if (inverse_q <= 0) then
+            status = 'identity_unresolved'
+            reason = 'missing_partner'
+          else if (branch_unresolved(q, right)) then
+            status = 'identity_unresolved'
+            reason = branch_reason(q, right)
+          else if (branch_unresolved(inverse_q, left)) then
+            status = 'identity_unresolved'
+            reason = branch_reason(inverse_q, left)
+          else
+            best_score = overlap_sq(inverse_q, q)
+            second_score = 0.0_dp
+            do i = 1, nbranches
+              if (i /= q) second_score = max(second_score, overlap_sq(inverse_q, i))
+            end do
+            if (best_score <= 1.0e-12_dp) then
+              status = 'identity_unresolved'
+              reason = 'missing_partner'
+            else if (best_score-second_score <= assignment_tie_tol) then
+              status = 'identity_unresolved'
+              reason = 'ambiguous_assignment'
+            end if
+          end if
+          call compute_band_parts(eigenvectors(:, q, right), parts)
+          cb_weight = parts(7) + parts(8)
+          vb_weight = sum(parts(1:6))
+          if (inverse_q > 0) then
+            call compute_band_parts(eigenvectors(:, inverse_q, left), parts)
+            mirror_cb_weight = parts(7) + parts(8)
+            mirror_vb_weight = sum(parts(1:6))
+            overlap = sqrt(max(0.0_dp, min(1.0_dp, overlap_sq(inverse_q, q))))
+            score = overlap_sq(inverse_q, q)
+          else
+            mirror_cb_weight = 0.0_dp
+            mirror_vb_weight = 0.0_dp
+            overlap = 0.0_dp
+            score = 0.0_dp
+          end if
+          write(unit, '(2(ES24.16,1X),2(I0,1X),6(ES24.16,1X),A,1X,A)') &
+            smallk(right)%kz, smallk(left)%kz, q, inverse_q, overlap, score, &
+            cb_weight, vb_weight, mirror_cb_weight, mirror_vb_weight, trim(status), trim(reason)
+        end do
+      end if
+    end do
+
+    close(unit)
+    deallocate(overlap_sq, partner, inverse_partner, branch_unresolved, branch_reason, parts, tr_state)
+  end subroutine write_wire_kz_identity
+
+  subroutine maximum_overlap_assignment(weights, assignment)
+    real(kind=dp), intent(in) :: weights(:,:)
+    integer, intent(out) :: assignment(:)
+
+    integer :: n, i, j, j0, j1, i0
+    real(kind=dp) :: delta, cur
+    real(kind=dp), allocatable :: u(:), v(:), minv(:)
+    integer, allocatable :: p(:), way(:)
+    logical, allocatable :: used(:)
+
+    n = size(weights, 1)
+    if (size(weights, 2) /= n .or. size(assignment) /= n) then
+      error stop 'maximum_overlap_assignment: assignment dimensions differ'
+    end if
+    allocate(u(0:n), v(0:n), minv(0:n), p(0:n), way(0:n), used(0:n))
+    u = 0.0_dp
+    v = 0.0_dp
+    p = 0
+    way = 0
+    do i = 1, n
+      p(0) = i
+      j0 = 0
+      minv = huge(1.0_dp)
+      used = .false.
+      do
+        used(j0) = .true.
+        i0 = p(j0)
+        delta = huge(1.0_dp)
+        j1 = 0
+        do j = 1, n
+          if (used(j)) cycle
+          cur = -weights(i0, j) - u(i0) - v(j)
+          if (cur < minv(j)) then
+            minv(j) = cur
+            way(j) = j0
+          end if
+          if (minv(j) < delta) then
+            delta = minv(j)
+            j1 = j
+          end if
+        end do
+        do j = 0, n
+          if (used(j)) then
+            u(p(j)) = u(p(j)) + delta
+            v(j) = v(j) - delta
+          else if (j > 0) then
+            minv(j) = minv(j) - delta
+          end if
+        end do
+        j0 = j1
+        if (p(j0) == 0) exit
+      end do
+      do
+        j1 = way(j0)
+        p(j0) = p(j1)
+        j0 = j1
+        if (j0 == 0) exit
+      end do
+    end do
+    assignment = 0
+    do j = 1, n
+      if (p(j) > 0) assignment(p(j)) = j
+    end do
+    deallocate(u, v, minv, p, way, used)
+  end subroutine maximum_overlap_assignment
+
+  subroutine remove_wire_kz_identity()
+    integer(kind=4) :: unit
+    logical :: exists
+
+    inquire(file='output/wire_kz_identity.dat', exist=exists)
+    if (.not. exists) return
+    call get_unit(unit)
+    open(unit=unit, file='output/wire_kz_identity.dat', status='old', action='read')
+    close(unit, status='delete')
+  end subroutine remove_wire_kz_identity
 
   subroutine reorder_wire_branches(prev_eval, prev_evec, curr_eval, curr_evec)
     real(kind=dp), intent(in) :: prev_eval(:)

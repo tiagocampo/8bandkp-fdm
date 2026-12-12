@@ -8,6 +8,10 @@ solver for a GaAs/AlGaAs quantum well at k=0:
   2. HH ground state: verify HH character > 90%
   3. Normalization: Euclidean sum |v_i|^2 = 1 (LAPACK convention)
   4. Wavefunction plot with per-band decomposition
+
+Evidence ledger: F03-CHARACTER/F03-NORMALIZATION. A nonzero exit status is the
+hard stop for validation claims; generated plots are derived illustrations,
+not evidence by themselves.
 """
 import glob
 import os

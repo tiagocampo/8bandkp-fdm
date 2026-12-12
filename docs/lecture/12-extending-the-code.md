@@ -418,6 +418,18 @@ python3 scripts/lecture_12_extending.py
 
 Running the architecture walkthrough:
 - **Architecture walkthrough**: no assertions (code tour only)
-- **Eigenvalues match expected parameter values**: verified via standard configs
+- **Reference Gamma spectrum**: the accepted `A12-GAMMA` verifier owns the
+  numerical claim; the walkthrough only displays that output.
 
 ![Overlay plot](figures/lecture_12_example.png)
+
+### Evidence status
+
+`A12-ARCH` is illustrative: `lecture_12_extending.py` is a pedagogical code
+tour and deliberately has no numerical assertions. `A12-GAMMA` is the
+separate numerically certified reference spectrum from the bulk k=0 verifier.
+The generated architecture figure is a derived artifact, not a proof of the
+claims it annotates.
+
+See the [applied evidence ledger](evidence/applied-bandstructure.md) for the
+runner, configuration, and artifact boundary.

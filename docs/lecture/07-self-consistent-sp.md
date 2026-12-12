@@ -9,7 +9,7 @@ In reality, free carriers (electrons and holes) generate their own electrostatic
 1. **Quantum mechanics**: the Schrodinger equation determines the eigenstates and charge density for a given potential.
 2. **Electrostatics**: the Poisson equation determines the potential for a given charge distribution.
 
-Neither can be solved independently. The self-consistent Schrodinger-Poisson (SP) loop iterates between the two until both are satisfied simultaneously. This chapter develops the theory, explains the numerical implementation in the code, and walks through three complete examples with actual computed results.
+Neither can be solved independently. The self-consistent Schrodinger-Poisson (SP) loop iterates between the two until both are satisfied simultaneously. This chapter develops the theory, explains the numerical implementation in the code, and walks through illustrative examples whose numbers are not an accepted SP certificate.
 
 ---
 
@@ -336,7 +336,11 @@ $$|\Phi_{n+1} - \Phi_n|_\infty = \max_z |\Phi_{n+1}(z) - \Phi_n(z)| < \text{tol}
 
 The default tolerance is $10^{-6}$ eV. Since the potential is in volts and 1 V = 1 eV for a single electron charge, this is a 1 microvolt convergence threshold.
 
-If convergence is not reached within `max_iter` iterations (default 100), the loop exits with a warning and returns the best available potential.
+If convergence is not reached within `max_iter` iterations (default 100), the
+loop exits with a warning and returns the best available potential. Treat that
+profile as diagnostic output, not as a converged physical result: for QW runs
+check `output/sc_summary.dat` (`converged = T` and `|dPhi| < tolerance`); wire
+runs report the convergence status in stdout.
 
 ### 7.7.5 Practical considerations
 
@@ -361,7 +365,21 @@ This means `confinementInitialization` and `ZB8bandQW` are called identically wh
 
 ## 7.9 Computed Examples
 
+> **SP_NUMERIC_EXAMPLES_STATUS: illustrative_benchmark_only_expected_rejection**
+>
+> Every numerical value in Sections 7.9.1--7.9.5 is illustrative,
+> benchmark-only, or expected-rejection material. These examples explain the
+> algorithm and are not themselves the published SP fixed-point certificate.
+> The accepted cross-route matrix rows mechanically associated with this lecture are
+> `STRAIN-BULK-INAS-GAAS`, `STRAIN-BULK-GAAS-INP`, and
+> `STRAIN-QW-INAS-GAAS`, plus the separately published
+> `STRAIN-WIRE-DE-CARO-PERIODIC` periodic-strip certificate and
+> `SP-QW-CHARGE-NEUTRAL` certificate. The fixed-Fermi and k-parallel SP rows are
+> numerical controls, not additional physical claims.
+
 ### 7.9.1 Uniformly doped GaAs/AlAs quantum well
+
+> Status: illustrative / benchmark-only; expected-rejection as a physical SP certificate.
 
 **Physical setup.** We simulate a 300-Angstrom structure with a 100-Angstrom GaAs well clad by AlAs barriers. The GaAs well is n-doped at $N_D = 5 \times 10^{18}$ cm$^{-3}$. The Fermi level is found self-consistently by charge neutrality. Temperature is 300 K.
 
@@ -490,6 +508,8 @@ The peak density of $7.66 \times 10^{18}$ cm$^{-3}$ exceeds the nominal doping o
 
 ### 7.9.2 Modulation-doped GaAs/AlAs quantum well
 
+> Status: illustrative / benchmark-only; expected-rejection as a physical SP certificate.
+
 **Physical setup.** The same 300-Angstrom structure, but now the AlAs barriers are doped at $N_D = 5 \times 10^{17}$ cm$^{-3}$ while the GaAs well is undoped. This is the modulation-doping geometry: donors in the barriers release electrons that fall into the undoped well, creating a high-mobility 2D electron gas separated from the ionized impurities. The Fermi level is determined by charge neutrality.
 
 **Config:** `tests/regression/configs/sc_mod_doped_gaas_algaas.toml`
@@ -586,6 +606,8 @@ The peak electron density ($\sim 5.3 \times 10^{17}$ cm$^{-3}$) near the well/ba
 
 ### 7.9.3 Snider/Tan benchmark comparison
 
+> Status: benchmark-only literature context; expected-rejection as a physical SP certificate.
+
 **Reference.** Tan, Snider, Chang, and Hu, *J. Appl. Phys.* **68**, 4071 (1990) introduced a canonical benchmark for self-consistent Schrodinger-Poisson solvers. The structure is a modulation-doped GaAs/AlGaAs heterostructure with a Schottky barrier, cross-validated by three independent codes:
 
 - **nextnano** (Birner et al., *IEEE Trans. Electron Devices* **54**, 2137, 2007)
@@ -629,6 +651,8 @@ The 1--2 meV spread among the three codes arises from differences in grid spacin
 3. **DIIS convergence**: Our solver converges in 25--62 iterations depending on doping configuration. The nextnano and Aestimo solvers report similar iteration counts (8--50), confirming that our DIIS implementation is competitive.
 
 ### 7.9.4 Narrow-gap InAsW/AlSbW quantum well
+
+> Status: illustrative / benchmark-only; expected-rejection pending a complete independent payload.
 
 **Physical setup.** The InAs/AlSb material system is a technically important narrow-gap heterostructure used in mid-infrared detectors and high-electron-mobility transistors. The band gap of InAs is approximately 0.36 eV (Winkler parameters), and the InAs/AlSb interface exhibits a type-II broken-gap alignment that complicates the subband structure. We simulate a 50-A InAsW quantum well clad by AlSbW barriers, with the well doped at $N_D = 5 \times 10^{17}$ cm$^{-3}$ at 77 K. The 8-band k.p treatment is essential here because the narrow gap produces strong band mixing and nonparabolicity.
 
@@ -712,6 +736,8 @@ The narrow gap makes the InAs/AlSb system much more sensitive to the details of 
 **Reference.** Pfeffer and Zawadzki, *Phys. Rev. B* **59**, R5312 (1999) computed the g-factor and subband structure of InAs/AlSb QWs using a 5-level (14-band) k.p model. Our 8-band results provide a useful baseline for comparison, with the 14-band corrections expected to be smaller in this narrow-gap system where the CB-VB coupling dominates.
 
 ### 7.9.5 Delta-doped GaAs
+
+> Status: illustrative / benchmark-only; expected-rejection as a physical SP certificate.
 
 A single GaAs layer (200 A) with a delta-doping plane at $z = 0$:
 
@@ -867,6 +893,38 @@ script verifies:
 ---
 
 ## Verification
+
+### Evidence status
+
+`A07-SC-QW` and `A07-SC-CONVERGENCE` are numerically certified application
+anchors. The bounded charge-neutral QW SP route is physically validated as
+`SP-QW-CHARGE-NEUTRAL` from the complete committed payload
+`docs/lecture/evidence/sc-convergence.json`. A downstream claim still requires
+the final profile, Fermi policy, state identity, complete finite eigenpair-quality
+evidence, raw potential/charge, independently recomputed Poisson residual,
+and route-appropriate velocity operators rebuilt from that final profile.
+The Snider/Tan, InAsW/AlSbW, and
+delta-doped examples are `A07-SNIDER`, `A07-INAS`, and `A07-DELTA`:
+benchmark-only or illustrative because their figures and literature values
+are not independent acceptance gates. The InAsW/AlSbW result is explicitly
+physically unresolved pending a dedicated external benchmark. A plot or a
+successful lecture run does not upgrade any of those rows.
+
+The accepted matrix row IDs are `STRAIN-BULK-INAS-GAAS`,
+`STRAIN-BULK-GAAS-INP`, `STRAIN-QW-INAS-GAAS`,
+`STRAIN-WIRE-DE-CARO-PERIODIC`, and `SP-QW-CHARGE-NEUTRAL`. The fixed-Fermi
+and k-parallel SP rows remain numerical controls, not independent physical
+claims.
+
+This effort does not certify optical absorption, gain, spontaneous emission,
+ISBT, or spin-resolved accumulation. The first possible optical consumer is a
+matched strain-only QW row. The combined strain+SP route has a canonical
+`expected_rejection` under the fixed 60-second numerical controls; see the
+[combined final verdict](evidence/combined-strain-sp-candidate.json). Bulk SP
+remains excluded.
+
+See the [applied evidence ledger](evidence/applied-bandstructure.md) for
+stable provenance and the hard-stop owner for each claim.
 
 This lecture's derivations can be verified by running the executable lecture-test pair:
 

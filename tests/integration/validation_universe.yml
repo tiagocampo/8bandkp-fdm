@@ -29,12 +29,14 @@ metadata:
     - SC_convergence
     - CB_ground_state
     - dense_sparse_agreement
+    - solver_provenance
     - optical_selection
     - conductance
     - rashba_phase
     - ISBT_dipole
     - ISBT_oscillator_strength
     - charge_neutrality
+    - poisson_residual
     - subband_shift
     - potential_profile
     - exciton_Eb
@@ -42,10 +44,28 @@ metadata:
     - bdg_ldos_topological
     - bdg_spectral_function_topological
     - bdg_nambu_ldos_topological
+    - eigensolver_dispatch_consistency
+    - eigensolver_certification
+    - eigensolver_rejection
+    - eigensolver_defaults
+    - band_structure
+    - absorption_spectra
+    - qw_solver_dispatch_index
+    - energy_window_envelope
+    - bdg_spectrum
+    - validation
+    - majorana_number
+    - bdg_ldos
+    - bdg_spectral_function
+    - majorana_polarization
+    - particle_hole_pairing
   geometries:
     - bulk
     - QW
     - wire
+    - landau
+    - wire_hexagon
+    - any
   materials:
     - GaAs
     - InAs
@@ -59,6 +79,7 @@ metadata:
     - GaSbW
     - AlSbW
     - GaAs/AlGaAs
+    - GaAs/AlAs
     - InAs/GaAs
     - InAsW/GaSbW
     - InAsW/AlSbW
@@ -66,8 +87,27 @@ metadata:
     - InAs/GaAs-core-shell
     - InGaAs/AlGaAs
     - InGaAs/InAlAs
+    - GaSbW/InAsW
+    - GaSbW/InAsW/AlSbW
+    - GaAs/InAs
+    - InAs/GaAs-wide
+    - InAsW/GaSbW/AlSbW
+    - any
 
 cells:
+  # ── Eigensolver result provenance ───────────────────────────
+  - observable: solver_provenance
+    geometry: bulk
+    material: GaAs
+    tier: required
+    reference: exact global-index contract
+
+  - observable: solver_provenance
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+    reference: exact global-index contract
+
   # ── Bulk: band gap ──────────────────────────────────────────
   - observable: Eg
     geometry: bulk
@@ -171,6 +211,12 @@ cells:
   - observable: g*_cb
     geometry: bulk
     material: InSb
+    tier: required
+    reference: Winkler2003 Eq 6.42 (Roth)
+
+  - observable: g*_cb
+    geometry: bulk
+    material: GaSb
     tier: required
     reference: Winkler2003 Eq 6.42 (Roth)
 
@@ -285,6 +331,33 @@ cells:
     tier: required
     reference: Hartree_analytical
 
+  # Certified SP baseline uses an explicit GaAs/AlAs fixture. Keep its
+  # conservation and electrostatic cells separate from the GaAs/AlGaAs
+  # benchmark vocabulary above.
+  - observable: charge_neutrality
+    geometry: QW
+    material: GaAs/AlAs
+    tier: required
+    reference: conservation_law
+
+  - observable: poisson_residual
+    geometry: QW
+    material: GaAs/AlAs
+    tier: required
+    reference: independent_poisson_recompute
+
+  - observable: fermi_level
+    geometry: QW
+    material: GaAs/AlAs
+    tier: required
+    reference: fixed_point_reproducibility
+
+  - observable: subband_shift
+    geometry: QW
+    material: GaAs/AlAs
+    tier: required
+    reference: grid_and_k_parallel_refinement
+
   # ── Phase 21: Exciton benchmark ─────────────────────────────
   - observable: exciton_Eb
     geometry: QW
@@ -302,6 +375,159 @@ cells:
   - observable: g*_cb
     geometry: wire
     material: InSbW
+    tier: required
+
+  - observable: g*_cb
+    geometry: wire
+    material: GaAs
+    tier: required
+    reference: FD-mesh commutator + full-spectrum Lowdin partitioning
+
+  # ── Cross-geometry cert matrix ──────────────────────────────
+  - observable: g*_cb
+    geometry: any
+    material: any
+    tier: cross-geometry-cert
+    reference: cross-geometry cert matrix
+      (output/cross_geometry_cert_matrix.dat)
+
+  # ── Solver and backend certification metadata ─────────────────
+  - observable: eigensolver_dispatch_consistency
+    geometry: bulk
+    material: GaAs
+    tier: required
+  - observable: eigensolver_dispatch_consistency
+    geometry: landau
+    material: GaAs
+    tier: required
+  - observable: dense_sparse_agreement
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: eigensolver_certification
+    geometry: bulk
+    material: GaAs
+    tier: required
+  - observable: eigensolver_certification
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: eigensolver_certification
+    geometry: wire
+    material: GaAs
+    tier: required
+  - observable: eigensolver_rejection
+    geometry: bulk
+    material: GaAs
+    tier: required
+  - observable: eigensolver_rejection
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: eigensolver_defaults
+    geometry: bulk
+    material: GaAs
+    tier: required
+  - observable: eigensolver_defaults
+    geometry: QW
+    material: GaAs
+    tier: required
+  - observable: eigensolver_defaults
+    geometry: wire
+    material: GaAs
+    tier: required
+  - observable: eigensolver_defaults
+    geometry: landau
+    material: InAs
+    tier: required
+  - observable: band_structure
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: absorption_spectra
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: qw_solver_dispatch_index
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: energy_window_envelope
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: bdg_spectrum
+    geometry: wire
+    material: InAs/GaAs
+    tier: required
+  - observable: g*_cb
+    geometry: QW
+    material: InAsW/GaSbW/AlSbW
+    tier: required
+  - observable: g*_cb
+    geometry: QW
+    material: GaSbW/InAsW
+    tier: required
+  - observable: g*_cb
+    geometry: QW
+    material: GaSbW/InAsW/AlSbW
+    tier: required
+  - observable: g*_vb
+    geometry: QW
+    material: GaSbW/InAsW/AlSbW
+    tier: required
+  - observable: g*_cb
+    geometry: QW
+    material: GaAs/InAs
+    tier: required
+  - observable: g*_cb
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: g*_vb
+    geometry: QW
+    material: InAsW/GaSbW/AlSbW
+    tier: required
+  - observable: g*_vb
+    geometry: wire
+    material: GaAs
+    tier: required
+  - observable: subband_spacing
+    geometry: QW
+    material: AlSbW/GaSbW/InAsW
+    tier: required
+  - observable: CB_ground_state
+    geometry: QW
+    material: AlSbW/GaSbW/InAsW
+    tier: required
+  - observable: optical_selection
+    geometry: QW
+    material: GaAs/AlGaAs
+    tier: required
+  - observable: SC_convergence
+    geometry: wire
+    material: GaAs
+    tier: required
+  - observable: strain_shift
+    geometry: wire
+    material: InAs/GaAs-wide
+    tier: required
+  - observable: HH_LH_splitting
+    geometry: wire
+    material: InAs/GaAs-wide
+    tier: required
+  - observable: majorana_number
+    geometry: wire
+    material: InAs
+    tier: aspirational
+  - observable: validation
+    geometry: any
+    material: any
+    tier: required
+  # Requires a mesh that contains the hexagon and has nontrivial cut cells.
+  - observable: CB_ground_state
+    geometry: wire_hexagon
+    material: GaAs
     tier: required
 
   # ── Wire: ground state ──────────────────────────────────────

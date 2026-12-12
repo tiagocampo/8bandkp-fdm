@@ -24,6 +24,58 @@ _Avoid_: "number of eigenvalues", "nev" — `nev` is the solver-internal count
 *returned*, which may exceed or fall short of the requested window and is
 clamped at the call site.
 
+**Certified eigenpair**:
+An energy eigenpair accepted by the shared diagonalization result contract:
+it has the requested identity and cardinality, passes the residual,
+normalization, orthogonality, and window/provenance gates, and may be consumed
+by a downstream observable. A valid-looking plot or eigenvalue list is not
+certified evidence by itself.
+_Avoid_: treating every solver output as certified, or using "raw bandstructure"
+as if it identified a correctness tier.
+
+**Uncertified band-structure output**:
+An eigenvalue/eigenvector table, plot, or lecture snapshot whose provenance has
+not been tied to a passing diagonalization certification case. It may be used
+as illustrative material, but it cannot support a quantitative correctness
+claim or downstream observable certification.
+_Avoid_: "raw bandstructure" when the distinction is between certified and
+illustrative evidence.
+
+**Lecture evidence status**:
+Evidence has two independent dimensions. Numerical status is **numerically
+certified** when the current diagonalization result contract passes, or
+**expected-rejection** when an intentional fixture demonstrates a required
+failure. Physical provenance is **physically validated** when the certified
+result also passes the applicable reference and convergence evidence,
+**benchmark-only** when a physical comparison exists without current numerical
+certification, and **illustrative** when no current reproducible evidence
+supports the output. A result may be numerically certified but physically
+unresolved; quantitative physical claims require both dimensions.
+_Avoid_: using "certified" as shorthand for physical correctness, or treating
+a plot, copied output, or source line anchor as evidence by itself.
+
+**Kramers doublet**:
+At a time-reversal-invariant point, a two-dimensional degenerate eigensubspace
+that is closed under time reversal. Its individual eigenvectors are a basis of
+the doublet, not physical spin-up/spin-down identities.
+_Avoid_: "spin-up/down pair" unless a separate basis choice has been certified.
+
+**CB-leading / VB-leading doublet**:
+A Kramers doublet classified by its invariant projection weight onto the basis
+CB manifold (bands 7–8) or the VB/SO manifold (bands 1–6). A confined doublet
+may be strongly mixed; the leading label means only that one weight strictly
+dominates the other.
+_Avoid_: calling a mixed confined eigenstate a pure CB or pure VB state.
+
+**Target manifold and doublet ordinal** (`which_band`, `band_idx`):
+`which_band = 0` selects CB-leading doublets and `which_band = 1` selects
+VB-leading doublets. `band_idx` is a one-based doublet ordinal: CB-leading
+doublets are ranked upward from the lowest CB-leading edge, while VB-leading
+doublets are ranked downward from the highest VB-leading edge, independently
+of whether a global band gap exists.
+_Avoid_: treating `band_idx` as an eigenvector position or using a largest
+spectral gap to define the target manifold.
+
 **AUTO** (method or mode = `"AUTO"`):
 "Resolve to a valid default for the resolved method/confinement pair" — not
 "the confinement's default, independently." Method resolves first (confinement
@@ -79,6 +131,16 @@ wire as a QW and flip the axis). "Growth direction" (strain's term, = z) and
 "propagation direction" (the wire's free z-axis) name different roles than the
 QW confinement direction, even when they coincide on z.
 
+**Composition eigenstrain** (`eps_composition`):
+The isotropic, stress-free lattice-mismatch strain subtracted from the elastic
+deformation: `eps_total = eps_elastic - eps_composition I`.
+_Avoid_: bare "mismatch strain" when its sign or constitutive role is unclear.
+
+**Total strain / elastic strain**:
+**Total strain** is the tensor consumed by Bir–Pikus; **elastic strain** is
+`eps_total + eps_composition I` and is the tensor used for stress and traction.
+_Avoid_: bare "strain" when total and elastic strain differ.
+
 **Mode**: overloaded across three namespaces — disambiguate by context. (1)
 **Confinement mode** — an informal synonym for a `confinement` value (bulk / qw
 / wire / landau); it is *not* a code field (the field is `confinement`). (2)
@@ -105,3 +167,10 @@ yield correct absolute results.
 _Avoid_: treating the commutator and k-derivative sources as different operators
 (they are identical); "g1" / "g2" modes (absent from the source — only `g='g'`
 and `g='g3'` exist); "current operator" (not used in this codebase).
+
+**Löwdin partitioning**: The second-order effective magnetic response obtained
+by eliminating the complete complementary eigenstate manifold around a target
+Kramers doublet. The target is a two-dimensional subspace, not an ordered pair
+of physical eigenvectors; its signed g-components are defined in fixed
+laboratory axes and must be unchanged by a basis rotation within that
+subspace.

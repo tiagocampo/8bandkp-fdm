@@ -141,24 +141,20 @@ The code stores forward and backward coefficients for all orders 2--10 in
 `FDforwardCoeffs2nd` and `FDbackwardCoeffs2nd` (and analogous routines for
 the first derivative).
 
-### 9.2.4 Toeplitz Structure (Order 2)
+### 9.2.4 Interior and Boundary Structure (Order 2)
 
-For second-order accuracy ($n=2$), the FD matrix has a **tridiagonal
-Toeplitz** structure built by the subroutine `toeplitz`:
+For second-order accuracy ($n=2$), `buildFD2ndDerivMatrix` uses a
+**tridiagonal interior stencil with three-point one-sided boundary rows**.
+For $2 \le i \le N-1$, the interior stencil is
 
 $$
-D_2^{(2)} = \frac{1}{\Delta z^2}
-\begin{pmatrix}
--2 & 1 & & \\
-1 & -2 & 1 & \\
- & \ddots & \ddots & \ddots \\
- & & 1 & -2
-\end{pmatrix}
+(D_2^{(2)} f)_i = \frac{f_{i-1} - 2f_i + f_{i+1}}{\Delta z^2}.
 $$
 
-For hard-wall (Dirichlet) boundaries, the "missing" point outside the domain
-is zero, effectively setting $\psi = 0$ at the boundary. This is the default
-boundary condition.
+At the first and last grid points, the builder instead evaluates
+$(f_1 - 2f_2 + f_3)/\Delta z^2$ and
+$(f_{N-2} - 2f_{N-1} + f_N)/\Delta z^2$, respectively. These are the
+three-point forward and backward second-derivative boundary stencils.
 
 ---
 
@@ -632,7 +628,7 @@ MKL PARDISO, using the same box-integration discretization on a 2D grid.
 
 | Component | 1D (QW) | 2D (Wire) |
 |-----------|---------|-----------|
-| FD matrix | Dense (Toeplitz or full) | CSR via Kronecker products |
+| FD matrix | Dense full matrix (tridiagonal interior stencil with three-point one-sided boundary rows at order 2) | CSR via Kronecker products |
 | Eigensolver | `dense_lapack_solver_t` (`zheevx`) | `feast_solver_t` (`zfeast_hcsrev`) via `make_eigensolver` |
 | Hamiltonian size | $8N_z$ | $8N_xN_y$ |
 | Typical $N$ | 50--500 | 2500--50000 |
@@ -664,11 +660,22 @@ python3 scripts/lecture_09_numerical.py
 
 ### Code-Output Anchors
 
-Running `bulk_gaas_fd_order.toml` produces:
+Running `lecture_09_numerical.py` generates the bulk and QW FD-order fixtures and produces:
 - **k=0 eigenvalues**: identical across FD orders 2-8 (bulk is grid-independent)
-- **QW convergence rate**: matches theoretical FD order (slope on log-log plot)
+- **QW convergence**: the accepted order sweep checks stabilization; the
+  fitted slope is an empirical result, not a universal rate claim.
 
 ![Overlay plot](figures/lecture_09_convergence.png)
+
+### Evidence status
+
+`A09-FD-ORDER` is numerically certified by the QW order-convergence gate and
+the script's bulk invariance check. `A09-TIMING` is benchmark-only because
+wall-clock values and the crossover depend on machine, thread, and backend
+configuration. The timing figure is therefore not a performance guarantee.
+
+See the [applied evidence ledger](evidence/applied-bandstructure.md) for
+stable runner, fixture, backend, and artifact provenance.
 
 ---
 

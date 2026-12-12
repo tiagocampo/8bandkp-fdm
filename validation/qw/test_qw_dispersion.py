@@ -139,7 +139,7 @@ def test_qw_dispersion():
             well_mat = map_material(well, qw_mode=True)
             kd_results = run_qw(
                 barrier_mat, well_mat, l_well_nm, l_barrier_nm,
-                k_points_nm, zres=zres, neig=50, energy=700.0,
+                k_points_nm, zres=zres, neig=50, energy=700.0, rel_strain="none",
             )
             kd_cb1 = extract_cb1_dispersion(kd_results, well)
         except (ImportError, RuntimeError, ValueError, OSError) as e:

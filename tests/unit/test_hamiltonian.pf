@@ -7,14 +7,63 @@ module test_hamiltonian
   use confinement_init, only: confinementInitialization_raw
   use hamiltonian_wire, only: build_velocity_matrices
   use hamiltonian_qw, only: qw_workspace, qw_workspace_free, ZB8bandQW_csr
-  use magnetic_field, only: compute_zeeman_vz
-  use strain_solver, only: bir_pikus_blocks_free, compute_bp_scalar
+  use hamiltonian_blocks, only: init_kp_block_cache
+  use spin_matrices_8band, only: get_spin_matrices_8band
+  use magnetic_field, only: init_zeeman_cache
+  use strain_solver, only: bir_pikus_blocks_free, compute_bp_scalar, compute_strain, &
+    compute_bir_pikus_blocks, strain_result, strain_result_free, init_strain_cache
   use eigensolver, only: eigensolver_result, eigensolver_result_free, eigensolver_config, &
-    EIGEN_MODE_FULL
-  use csr_test_helpers, only: eigensolve_csr
+    eigensolver_base, make_eigensolver, select_certified_dense_eigenpairs, &
+    EIGEN_MODE_FULL, EIGEN_RESIDUAL_TOL, EIGEN_NUMERICAL_TOL, apply_solver_window
+  use csr_test_helpers, only: eigensolve_csr, csr_to_dense
   implicit none
 
 contains
+
+  @test
+  subroutine test_qw_gaas_endpoint_window_sampled_sweep()
+    integer, parameter :: ngrid=11, n=8*ngrid
+    real(dp) :: z(ngrid), lo, hi, k
+    real(dp), allocatable :: profile(:,:), terms(:,:,:)
+    complex(dp) :: h(n,n)
+    character(len=255) :: material(1)
+    type(paramStruct) :: params(1)
+    type(simulation_config) :: cfg
+    type(wavevector) :: wv
+    type(csr_matrix) :: first, last
+    type(eigensolver_config) :: ecfg
+    type(eigensolver_result) :: result
+    class(eigensolver_base), allocatable :: solver
+    integer :: i
+
+    z = [(real(i-1,dp)*5.0_dp, i=1,ngrid)]
+    material(1) = 'GaAs'
+    call paramDatabase(material, 1, params)
+    allocate(terms(ngrid,ngrid,10)); terms=0.0_dp
+    call confinementInitialization_raw(z, [1], [ngrid], material, 1, params, 'z', profile, terms, 2)
+    cfg%grid%ndim=1; cfg%grid%nx=1; cfg%grid%ny=ngrid
+    cfg%grid%z=z; cfg%grid%material_id=[(1, i=1,ngrid)]
+    wv=wavevector(0.0_dp,0.0_dp,0.0_dp)
+    call ZB8bandQW_csr(first, wv, profile, terms, cfg)
+    wv=wavevector(0.1_dp,0.0_dp,0.0_dp)
+    call ZB8bandQW_csr(last, wv, profile, terms, cfg)
+    call apply_solver_window(first, last, 0.0_dp, 0.0_dp, lo, hi)
+    write(*,'(A,2ES20.10)') 'QW sampled endpoint window: ', lo, hi
+    ecfg%method='DENSE'; ecfg%mode=EIGEN_MODE_FULL
+    solver=make_eigensolver(ecfg)
+    do i=0,4
+      k=real(i,dp)*0.025_dp
+      wv=wavevector(k,0.0_dp,0.0_dp)
+      h=cmplx(0.0_dp,0.0_dp,dp)
+      call ZB8bandQW(h, wv, profile, terms, cfg=cfg)
+      call solver%solve_dense(h, ecfg, result)
+      @assertTrue(result%numerically_certified)
+      @assertEqual(n, result%nev_found)
+      write(*,'(A,3ES20.10)') 'QW k, sampled eigenvalue bounds: ', k, &
+        minval(result%eigenvalues), maxval(result%eigenvalues)
+      @assertTrue(minval(result%eigenvalues)>=lo .and. maxval(result%eigenvalues)<=hi)
+    end do
+  end subroutine test_qw_gaas_endpoint_window_sampled_sweep
 
   @test
   subroutine test_bulk_hermitian()
@@ -459,7 +508,7 @@ contains
     type(simulation_config) :: cfg
 
     ! Expected Zeeman shifts
-    real(kind=dp) :: mu_B_val, B_mag, g_f, Vz(8)
+    complex(dp) :: sx(8,8), sy(8,8), sz(8,8)
     real(kind=dp) :: expected_shift(8)
     real(kind=dp) :: diag_noZ, diag_zeeman, actual_shift, max_err
     real(kind=dp) :: tol
@@ -505,18 +554,13 @@ contains
     call ZB8bandQW(HT_zeeman, wavevector(0.0_dp, 0.0_dp, 0.0_dp), profile, kpterms, cfg=cfg)
     deallocate(profile, kpterms)
 
-    ! ---- Compute expected Zeeman shifts ----
-    mu_B_val = mu_B  ! Bohr magneton from defs.f90 (CODATA value in eV/T)
-    B_mag = 1.0_dp
-    g_f = 2.0_dp
-    call compute_zeeman_vz(g_f, mu_B_val, B_mag, Vz)
-    ! Vz(1:2) = HH: -1.5*g*mu_B*B
-    ! Vz(3:4) = LH: +0.5*g*mu_B*B
-    ! Vz(5:6) = SO: -0.5*g*mu_B*B
-    ! Vz(7)   = CB1: -1.0*g*mu_B*B
-    ! Vz(8)   = CB2: +1.0*g*mu_B*B
+    ! The signed vector model uses sigma_z in the repository basis.
+    call get_spin_matrices_8band(sx, sy, sz)
+    do b = 1, 8
+      expected_shift(b) = -0.5_dp * cfg%bdg%g_factor * mu_B * cfg%bdg%B_vec(3) * real(sz(b,b), dp)
+    end do
 
-    ! ---- Verify: diagonal of each band should differ by Vz(band) ----
+    ! Compare the expected shift at every grid point in each band.
     ! QW basis ordering is band-major: band b occupies rows (b-1)*N+1 .. b*N
     ! So diagonal of band b at spatial point i is HT((b-1)*N+i, (b-1)*N+i)
     tol = 1.0e-12_dp
@@ -526,10 +570,10 @@ contains
         diag_noZ = real(HT_noZ((b-1)*ngrid + i, (b-1)*ngrid + i), kind=dp)
         diag_zeeman = real(HT_zeeman((b-1)*ngrid + i, (b-1)*ngrid + i), kind=dp)
         actual_shift = diag_zeeman - diag_noZ
-        max_err = max(max_err, abs(actual_shift - Vz(b)))
+        max_err = max(max_err, abs(actual_shift - expected_shift(b)))
       end do
     end do
-    @assertTrue(max_err < tol, message="QW Zeeman diagonal shift matches Vz(band)")
+    @assertTrue(max_err < tol, message="QW Zeeman diagonal shift matches the signed spin operator")
 
     deallocate(HT_noZ, HT_zeeman)
   end subroutine test_qw_zeeman_splitting
@@ -1240,5 +1284,260 @@ contains
     deallocate(eig_dense, profile, kpterms)
 
   end subroutine test_qw_csr_vs_dense
+
+  ! ==================================================================
+  ! Ticket 07: dense/CSR QW operator equivalence with all shared terms.
+  ! The CSR workspace is intentionally warmed at k=0, reused at finite k,
+  ! and reused once more at k=0.  Matrix equality is checked element-wise;
+  ! the accepted eigenvectors are checked by residual/norm/orthogonality
+  ! gates and by a projector comparison for the selected subspace.
+  ! ==================================================================
+  @test
+  subroutine test_qw_dense_csr_operator_equivalence_warm_cache()
+    integer, parameter :: ngrid = 11, mat_size = 8 * ngrid
+    integer, parameter :: nlayers = 2
+    real(kind=dp), parameter :: dz_val = 5.0_dp
+    integer, parameter :: requested_il = 6 * ngrid - 6 + 1
+    integer, parameter :: requested_iu = 6 * ngrid + 2
+    character(len=255) :: material(nlayers)
+    type(paramStruct) :: params(nlayers)
+    integer :: int_start_pos(nlayers), int_end_pos(nlayers)
+    real(kind=dp) :: z(ngrid)
+    real(kind=dp), allocatable :: profile(:,:), kpterms(:,:,:)
+    complex(kind=dp), allocatable :: H_dense(:,:), H_csr_dense(:,:)
+    type(csr_matrix) :: H_csr
+    type(qw_workspace) :: qw_ws
+    type(simulation_config) :: cfg
+    type(eigensolver_config) :: eig_cfg
+    type(eigensolver_result) :: dense_result, csr_result
+    class(eigensolver_base), allocatable :: solver
+    type(wavevector) :: wv
+    integer :: i, point
+    real(kind=dp) :: max_operator_error
+    character(len=64) :: point_context
+
+    do i = 1, ngrid
+      z(i) = -25.0_dp + real(i - 1, kind=dp) * dz_val
+    end do
+    int_start_pos = [1, 4]
+    int_end_pos = [ngrid, 8]
+    material = ['GaAs', 'InAs']
+    call paramDatabase(material, nlayers, params)
+
+    allocate(kpterms(ngrid, ngrid, 10))
+    kpterms = 0.0_dp
+    call confinementInitialization_raw(z, int_start_pos, int_end_pos, material, &
+      nlayers, params, 'z', profile, kpterms, FDorder=2)
+
+    ! Use the production strain dispatcher and Bir-Pikus table rather than
+    ! reproducing any strain formula in the test fixture.
+    cfg%confinement = 'qw'
+    cfg%grid%ndim = 1
+    cfg%grid%nx = 1
+    cfg%grid%ny = ngrid
+    cfg%grid%dy = dz_val
+    cfg%grid%z = z
+    allocate(cfg%grid%material_id(ngrid))
+    cfg%grid%material_id = 1
+    cfg%grid%material_id(4:8) = 2
+    cfg%strain%enabled = .true.
+    block
+      type(strain_result) :: strain
+      call compute_strain(cfg%grid, params, cfg%grid%material_id, cfg%strain, &
+        params(1)%a0, strain)
+      call compute_bir_pikus_blocks(strain, params, cfg%grid%material_id, &
+        cfg%grid, cfg%strain_blocks)
+      call strain_result_free(strain)
+    end block
+    cfg%bdg%B_vec = [0.0_dp, 0.0_dp, 1.25_dp]
+    cfg%bdg%g_factor = 3.5_dp
+
+    ! Warm every table cache before exercising the QW CSR workspace.
+    call init_kp_block_cache()
+    call init_strain_cache()
+    call init_zeeman_cache()
+
+    eig_cfg%method = 'DENSE'
+    eig_cfg%mode = EIGEN_MODE_FULL
+    solver = make_eigensolver(eig_cfg)
+
+    do point = 1, 3
+      select case (point)
+      case (1, 3)
+        wv = wavevector(0.0_dp, 0.0_dp, 0.0_dp)
+      case (2)
+        wv = wavevector(0.037_dp, 0.021_dp, 0.0_dp)
+      end select
+
+      allocate(H_dense(mat_size, mat_size), H_csr_dense(mat_size, mat_size))
+      H_dense = cmplx(0.0_dp, 0.0_dp, kind=dp)
+      call ZB8bandQW(H_dense, wv, profile, kpterms, cfg=cfg)
+      call ZB8bandQW_csr(H_csr, wv, profile, kpterms, cfg, ws=qw_ws)
+      call csr_to_dense(H_csr, H_csr_dense)
+
+      max_operator_error = maxval(abs(H_dense - H_csr_dense))
+      write(point_context, '(A,I0)') 'geometry=QW operator point=', point
+      @assertTrue(max_operator_error < 1.0e-12_dp, message=trim(point_context) // ': dense and CSR entries disagree')
+
+      call solver%solve_dense(H_dense, eig_cfg, dense_result)
+      call solver%solve_sparse(H_csr, eig_cfg, csr_result)
+      call assert_qw_dense_csr_eigenpairs(H_dense, H_csr_dense, dense_result, &
+        csr_result, requested_il, requested_iu, trim(point_context))
+
+      call eigensolver_result_free(dense_result)
+      call eigensolver_result_free(csr_result)
+      call csr_free(H_csr)
+      deallocate(H_dense, H_csr_dense)
+    end do
+
+    call qw_workspace_free(qw_ws)
+    call bir_pikus_blocks_free(cfg%strain_blocks)
+    deallocate(solver)
+    deallocate(profile, kpterms)
+  end subroutine test_qw_dense_csr_operator_equivalence_warm_cache
+
+  subroutine assert_qw_dense_csr_eigenpairs(H_dense, H_csr, dense_result, &
+      csr_result, requested_il, requested_iu, context)
+    complex(kind=dp), intent(in), contiguous :: H_dense(:,:), H_csr(:,:)
+    type(eigensolver_result), intent(inout) :: dense_result, csr_result
+    integer, intent(in) :: requested_il, requested_iu
+    character(len=*), intent(in) :: context
+
+    real(kind=dp), allocatable :: dense_values(:), csr_values(:)
+    complex(kind=dp), allocatable :: dense_vectors(:,:), csr_vectors(:,:)
+    complex(kind=dp), allocatable :: dense_projector(:,:), csr_projector(:,:)
+    character(len=512) :: diagnostic
+    logical :: ok
+    integer :: i, j, n, m
+    real(kind=dp) :: matrix_scale, vector_norm, residual_norm, scaled_residual
+    real(kind=dp) :: orthogonality_error, max_projector_error
+    complex(kind=dp), allocatable :: residual(:)
+
+    call select_certified_dense_eigenpairs(H_dense, dense_result, requested_il, &
+      requested_iu, dense_values, dense_vectors, ok, diagnostic, context=context)
+    @assertTrue(ok, message=trim(diagnostic))
+    call select_certified_dense_eigenpairs(H_csr, csr_result, requested_il, &
+      requested_iu, csr_values, csr_vectors, ok, diagnostic, context=context)
+    @assertTrue(ok, message=trim(diagnostic))
+
+    n = size(H_dense, 1)
+    m = size(dense_values)
+    @assertEqual(m, size(csr_values))
+    @assertTrue(maxval(abs(dense_values - csr_values)) < 1.0e-10_dp, message=trim(context) // ': selected eigenvalues disagree')
+
+    matrix_scale = max(1.0_dp, maxval(sum(abs(H_dense), dim=1)))
+    allocate(residual(n))
+    do i = 1, m
+      vector_norm = sqrt(sum(abs(dense_vectors(:, i))**2))
+      residual = matmul(H_dense, dense_vectors(:, i)) - &
+        dense_values(i) * dense_vectors(:, i)
+      residual_norm = sqrt(sum(abs(residual)**2))
+      scaled_residual = residual_norm / max(1.0_dp, matrix_scale * vector_norm + &
+        abs(dense_values(i)) * vector_norm)
+      @assertTrue(scaled_residual <= EIGEN_RESIDUAL_TOL, message=trim(context) // ': dense residual gate failed')
+      @assertTrue(abs(vector_norm - 1.0_dp) <= EIGEN_NUMERICAL_TOL, message=trim(context) // ': dense normalization gate failed')
+
+      vector_norm = sqrt(sum(abs(csr_vectors(:, i))**2))
+      residual = matmul(H_csr, csr_vectors(:, i)) - &
+        csr_values(i) * csr_vectors(:, i)
+      residual_norm = sqrt(sum(abs(residual)**2))
+      scaled_residual = residual_norm / max(1.0_dp, matrix_scale * vector_norm + &
+        abs(csr_values(i)) * vector_norm)
+      @assertTrue(scaled_residual <= EIGEN_RESIDUAL_TOL, message=trim(context) // ': CSR residual gate failed')
+      @assertTrue(abs(vector_norm - 1.0_dp) <= EIGEN_NUMERICAL_TOL, message=trim(context) // ': CSR normalization gate failed')
+    end do
+    deallocate(residual)
+
+    do i = 1, m - 1
+      do j = i + 1, m
+        orthogonality_error = abs(dot_product(dense_vectors(:, i), dense_vectors(:, j)))
+        @assertTrue(orthogonality_error <= EIGEN_NUMERICAL_TOL, message=trim(context) // ': dense orthogonality gate failed')
+        orthogonality_error = abs(dot_product(csr_vectors(:, i), csr_vectors(:, j)))
+        @assertTrue(orthogonality_error <= EIGEN_NUMERICAL_TOL, message=trim(context) // ': CSR orthogonality gate failed')
+      end do
+    end do
+
+    allocate(dense_projector(n, n), csr_projector(n, n))
+    dense_projector = matmul(dense_vectors, transpose(conjg(dense_vectors)))
+    csr_projector = matmul(csr_vectors, transpose(conjg(csr_vectors)))
+    max_projector_error = maxval(abs(dense_projector - csr_projector))
+    @assertTrue(max_projector_error < 1.0e-9_dp, message=trim(context) // ': selected subspace projectors disagree')
+    deallocate(dense_projector, csr_projector)
+  end subroutine assert_qw_dense_csr_eigenpairs
+
+  @test
+  subroutine test_qw_csr_persistent_structure_reuse()
+    ! Test multi-kpoint execution with persistent HT_csr and qw_workspace.
+    ! Asserts operator matrix entries match dense reference to < 1e-12 at every point.
+    integer, parameter :: ngrid = 11
+    real(kind=dp), parameter :: dz_val = 5.0_dp
+    integer :: mat_size, point
+    real(kind=dp) :: z(ngrid)
+    integer, parameter :: nlayers = 1
+    character(len=255) :: material(nlayers)
+    type(paramStruct) :: params(nlayers)
+    integer :: int_start_pos(nlayers), int_end_pos(nlayers)
+    real(kind=dp), allocatable :: profile(:,:), kpterms(:,:,:)
+    complex(kind=dp), allocatable :: H_dense(:,:), H_csr_dense(:,:)
+    type(csr_matrix) :: H_csr
+    type(qw_workspace) :: qw_ws
+    type(simulation_config) :: cfg
+    type(wavevector) :: wv
+    real(kind=dp) :: max_operator_error
+    character(len=128) :: point_context
+
+    mat_size = ngrid * 8
+
+    do point = 1, ngrid
+      z(point) = real(point - 1, kind=dp) * dz_val
+    end do
+    int_start_pos(1) = 1; int_end_pos(1) = ngrid
+    material(1) = "GaAs"
+    call paramDatabase(material, nlayers, params)
+    allocate(kpterms(ngrid, ngrid, 10))
+    kpterms = 0.0_dp
+    call confinementInitialization_raw(z, int_start_pos, int_end_pos, material, &
+      nlayers, params, 'z', profile, kpterms, FDorder=2)
+
+    cfg%grid%ndim = 1
+    cfg%grid%nx = 1; cfg%grid%ny = ngrid
+    allocate(cfg%grid%z(ngrid))
+    cfg%grid%z = z
+    allocate(cfg%grid%material_id(ngrid))
+    cfg%grid%material_id = 1
+    cfg%strain%enabled = .false.
+    cfg%bdg%enabled = .false.
+
+    ! Persistent CSR matrix
+    call csr_init(H_csr, mat_size, mat_size)
+
+    do point = 1, 3
+      select case (point)
+      case (1)
+        wv = wavevector(0.0_dp, 0.0_dp, 0.0_dp)
+      case (2)
+        wv = wavevector(0.037_dp, 0.021_dp, 0.0_dp)
+      case (3)
+        wv = wavevector(-0.015_dp, 0.042_dp, 0.0_dp)
+      end select
+
+      allocate(H_dense(mat_size, mat_size), H_csr_dense(mat_size, mat_size))
+      H_dense = cmplx(0.0_dp, 0.0_dp, kind=dp)
+
+      call ZB8bandQW(H_dense, wv, profile, kpterms, cfg=cfg)
+      call ZB8bandQW_csr(H_csr, wv, profile, kpterms, cfg, ws=qw_ws)
+      call csr_to_dense(H_csr, H_csr_dense)
+
+      max_operator_error = maxval(abs(H_dense - H_csr_dense))
+      write(point_context, '(A,I0)') 'persistent geometry=QW operator point=', point
+      @assertTrue(max_operator_error < 1.0e-12_dp, message=trim(point_context) // ': dense and CSR entries disagree')
+
+      deallocate(H_dense, H_csr_dense)
+    end do
+
+    call csr_free(H_csr)
+    call qw_workspace_free(qw_ws)
+    deallocate(profile, kpterms)
+  end subroutine test_qw_csr_persistent_structure_reuse
 
 end module test_hamiltonian

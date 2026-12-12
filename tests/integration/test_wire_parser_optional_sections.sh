@@ -1,10 +1,10 @@
 #!/bin/bash
 # COVERAGE: observable=CB_ground_state geometry=wire material=GaAs
-# Integration test: optional optics/exciton/scattering sections must not
-# consume subsequent solver or strain settings in wire configs.
+# Integration test: optional external_field and strain sections must not
+# consume subsequent solver settings in wire configs.
 #
-# Verifies that [solver] emin/emax are used (via "Manual energy window" print)
-# and that strain computation runs (strain.dat produced).
+# Verifies that a staged DENSE/FULL wire run certifies its requested states
+# and that the parsed strain section produces strain.dat.
 #
 # Args:
 #   <bandStructure_exe> <wire_dense_cfg> <wire_strain_cfg>
@@ -19,38 +19,40 @@ run_case() {
     local workdir
     workdir=$(mktemp -d)
     /bin/cp "$cfg" "$workdir/input.toml"
-    sed -i 's/^nsteps = .*/nsteps = 2/' "$workdir/input.toml"
+    sed -i 's/^nsteps = .*/nsteps = 3/' "$workdir/input.toml"
     sed -i 's/^nx = .*/nx = 7/' "$workdir/input.toml"
     sed -i 's/^ny = .*/ny = 7/' "$workdir/input.toml"
+    sed -i '/^\[solver\]$/,/^\[/ {
+        s/^method = .*/method = "DENSE"/
+        s/^mode = .*/mode = "FULL"/
+        s/^emin = .*/emin = 0.0/
+        s/^emax = .*/emax = 0.0/
+        /^emax = /a\
+m0 = 0
+    }' "$workdir/input.toml"
     mkdir -p "$workdir/output"
+    local rc=0
     (
         cd "$workdir"
         "$EXE" > test_output.log 2>&1
-    )
+    ) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "FAIL: bandStructure returned exit code $rc" >&2
+        cat "$workdir/test_output.log" >&2
+        return "$rc"
+    fi
     echo "$workdir"
 }
 
 WORKDIR_DENSE=$(run_case "$DENSE_CFG")
 trap 'rm -rf "$WORKDIR_DENSE" "${WORKDIR_STRAIN:-}"' EXIT
 
-# Verify solver energy window was parsed by checking the "Manual energy window"
-# print which includes the solver emin/emax values.
-if ! grep -q "Manual energy window" "$WORKDIR_DENSE/test_output.log"; then
-    echo "FAIL: solver emin/emax not used (no Manual energy window print)"
+# Verify the staged DENSE/FULL solver completed the exact certified state request.
+if ! grep -Eq 'Found[[:space:]]+24[[:space:]]+certified eigenvalues[[:space:]]+\(requested[[:space:]]+24[[:space:]]*\)' "$WORKDIR_DENSE/test_output.log"; then
+    echo "FAIL: staged DENSE/FULL solver did not certify 24 states"
     cat "$WORKDIR_DENSE/test_output.log"
     exit 1
 fi
-
-# Verify the energy window contains the expected solver values [-1.5, 2.0]
-if ! grep -q "\[  -1.5000000000000000      ,   2.0000000000000000" "$WORKDIR_DENSE/test_output.log"; then
-    echo "FAIL: solver emin/emax values incorrect in energy window"
-    cat "$WORKDIR_DENSE/test_output.log"
-    exit 1
-fi
-
-# method = "DENSE" selects dense LAPACK path (not FEAST), which prints
-# "Dense eigensolver" or runs through the dense path without FEAST.
-# The "Manual energy window" print itself confirms dense path was taken.
 
 WORKDIR_STRAIN=$(run_case "$STRAIN_CFG")
 

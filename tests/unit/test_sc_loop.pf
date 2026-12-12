@@ -663,17 +663,163 @@ contains
   end subroutine test_find_fermi_level_wire_with_doping
 
 
+  @test
+  subroutine test_sc_wire_candidate_selection_is_fixed_and_classified()
+    integer, parameter :: ngrid = 1, n = 8, ncandidates = 14
+    real(kind=dp) :: energies(ncandidates), selected_values(12)
+    complex(kind=dp) :: vectors(n, ncandidates), selected_vectors(n, 12)
+    character(len=256) :: diagnostic
+    logical :: ok
+    integer :: i
+
+    ! Five CB candidates (bands 7--8); the highest one must not be selected.
+    energies(1:5) = [0.4_dp, 0.5_dp, 0.6_dp, 0.7_dp, 0.8_dp]
+    ! Nine VB candidates (bands 1--6); the lowest one must not be selected.
+    energies(6:14) = [-1.0_dp, -0.9_dp, -0.8_dp, -0.7_dp, -0.6_dp, -0.5_dp, -0.4_dp, -0.3_dp, -0.2_dp]
+    vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    do i = 1, 5
+      vectors(7, i) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    end do
+    do i = 6, 14
+      vectors(1, i) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    end do
+
+    call select_sc_wire_candidates(energies, vectors, selected_values, selected_vectors, &
+      & ok, diagnostic, context='unit SC candidate selection')
+
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertEqual(12, size(selected_values))
+    @assertEqual(12, size(selected_vectors, 2))
+    do i = 1, 8
+      @assertEqual(-1.0_dp + 0.1_dp * real(i, kind=dp), selected_values(i), tolerance=1.0e-12_dp)
+    end do
+    do i = 1, 4
+      @assertEqual(0.3_dp + 0.1_dp * real(i, kind=dp), selected_values(8 + i), tolerance=1.0e-12_dp)
+    end do
+  end subroutine test_sc_wire_candidate_selection_is_fixed_and_classified
+
+
+  @test
+  subroutine test_sc_wire_candidate_selection_rejects_ambiguous_state()
+    integer, parameter :: n = 8, ncandidates = 12
+    real(kind=dp) :: energies(ncandidates), selected_values(12)
+    complex(kind=dp) :: vectors(n, ncandidates), selected_vectors(n, 12)
+    character(len=256) :: diagnostic
+    logical :: ok
+    integer :: i
+
+    energies(1:4) = [0.4_dp, 0.5_dp, 0.6_dp, 0.7_dp]
+    energies(5:12) = [-0.9_dp, -0.8_dp, -0.7_dp, -0.6_dp, -0.5_dp, -0.4_dp, -0.3_dp, -0.2_dp]
+    vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    do i = 1, 4
+      vectors(7, i) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    end do
+    do i = 5, 12
+      vectors(1, i) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    end do
+    vectors(:, 12) = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    vectors(1, 12) = cmplx(1.0_dp / sqrt(2.0_dp), 0.0_dp, kind=dp)
+    vectors(7, 12) = cmplx(1.0_dp / sqrt(2.0_dp), 0.0_dp, kind=dp)
+
+    call select_sc_wire_candidates(energies, vectors, selected_values, selected_vectors, &
+      & ok, diagnostic, context='unit ambiguous SC candidate')
+
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'ambiguous') > 0, message=trim(diagnostic))
+  end subroutine test_sc_wire_candidate_selection_rejects_ambiguous_state
+
+
+  @test
+  subroutine test_sc_wire_candidate_selection_tie_and_projector_contract()
+    integer, parameter :: n = 8, ncandidates = 12
+    real(kind=dp) :: energies(ncandidates), selected_values(12), root06
+    complex(kind=dp) :: vectors(n, ncandidates), selected_vectors(n, 12)
+    character(len=256) :: diagnostic
+    logical :: ok
+
+    energies(1:4) = [0.5_dp, 0.5_dp, 0.6_dp, 0.7_dp]
+    energies(5:12) = [-0.9_dp, -0.8_dp, -0.7_dp, -0.6_dp, -0.5_dp, -0.4_dp, -0.3_dp, -0.2_dp]
+    vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    root06 = sqrt(0.6_dp)
+    vectors(7, 1) = cmplx(root06, 0.0_dp, kind=dp)
+    vectors(1, 1) = cmplx(sqrt(0.4_dp), 0.0_dp, kind=dp)
+    vectors(8, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(7, 3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(8, 4) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(1, 5:12) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+
+    call select_sc_wire_candidates(energies, vectors, selected_values, selected_vectors, &
+      & ok, diagnostic, context='unit SC tie selection')
+
+    @assertTrue(ok, message=trim(diagnostic))
+    ! Equal-energy conduction candidates are ordered by descending winning
+    ! weight, so ordinal 2 (weight 1) precedes ordinal 1 (weight 0.6).
+    @assertEqual(1.0_dp, abs(selected_vectors(8, 9)), tolerance=1.0e-12_dp)
+    @assertEqual(root06, abs(selected_vectors(7, 10)), tolerance=1.0e-12_dp)
+
+    ! A repeated vector in a near-degenerate cluster cannot be treated as an
+    ! invariant orthonormal subspace, even though each vector is normalized.
+    vectors(7, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(8, 2) = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    call select_sc_wire_candidates(energies, vectors, selected_values, selected_vectors, &
+      & ok, diagnostic, context='unit SC invalid projector')
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'projector') > 0, message=trim(diagnostic))
+  end subroutine test_sc_wire_candidate_selection_tie_and_projector_contract
+
+
+  @test
+  subroutine test_sc_wire_rotated_degenerate_aggregate_invariance()
+    integer, parameter :: ngrid = 1, n = 8, ncandidates = 12
+    real(kind=dp) :: energies(ncandidates), selected_values(12)
+    complex(kind=dp) :: vectors(n, ncandidates), selected_vectors(n, 12)
+    real(kind=dp) :: aggregate_before(2), aggregate_after(2)
+    real(kind=dp), parameter :: angle = 0.37_dp
+    character(len=256) :: diagnostic
+    logical :: ok
+    integer :: i
+
+    energies(1:4) = [0.5_dp, 0.5_dp, 0.6_dp, 0.7_dp]
+    energies(5:12) = [-0.9_dp, -0.8_dp, -0.7_dp, -0.6_dp, -0.5_dp, -0.4_dp, -0.3_dp, -0.2_dp]
+    vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    vectors(7, 1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(8, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(7, 3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(8, 4) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(1, 5:12) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+
+    call select_sc_wire_candidates(energies, vectors, selected_values, selected_vectors, &
+      & ok, diagnostic, context='unit SC degenerate subspace')
+    @assertTrue(ok, message=trim(diagnostic))
+    aggregate_before = sum(abs(selected_vectors(7:8, 9:10))**2, dim=2)
+
+    vectors(7, 1) = cmplx(cos(angle), 0.0_dp, kind=dp)
+    vectors(8, 1) = cmplx(sin(angle), 0.0_dp, kind=dp)
+    vectors(7, 2) = cmplx(-sin(angle), 0.0_dp, kind=dp)
+    vectors(8, 2) = cmplx(cos(angle), 0.0_dp, kind=dp)
+    call select_sc_wire_candidates(energies, vectors, selected_values, selected_vectors, &
+      & ok, diagnostic, context='unit SC rotated subspace')
+    @assertTrue(ok, message=trim(diagnostic))
+    aggregate_after = sum(abs(selected_vectors(7:8, 9:10))**2, dim=2)
+    do i = 1, 2
+      @assertEqual(aggregate_before(i), aggregate_after(i), tolerance=1.0e-12_dp)
+    end do
+  end subroutine test_sc_wire_rotated_degenerate_aggregate_invariance
+
+
   ! ==================================================================
-  ! Integration test: full wire SC loop convergence
+  ! Integration fixture: full wire SC candidate-window convergence.  The
+  ! 20-A cell spacing is intentional so this tiny 3x3 harness has states in
+  ! the fixed [-1.75,5.5]-eV candidate window; it is not the 55-A certificate.
   !
   ! 3x3 GaAs wire, uniform ND=1e18 cm^-3, 3 k-points, T=300K.
   ! Exercises: grid -> kpterms -> Hamiltonian -> eigensolve ->
   !            charge density -> Poisson -> mixing -> convergence.
   ! ==================================================================
   @test
-  subroutine test_sc_loop_wire_convergence()
+  subroutine test_sc_loop_wire_candidate_window_fixture()
     integer, parameter :: nx = 3, ny = 3
-    real(kind=dp), parameter :: dx = 5.0_dp, dy = 5.0_dp  ! Angstrom
+    real(kind=dp), parameter :: dx = 20.0_dp, dy = 20.0_dp  ! Angstrom
 
     integer :: ngrid, ntot, ij, num_subbands, nk_sc
     type(spatial_grid) :: grid
@@ -717,8 +863,8 @@ contains
     ! ---- Step 4: Configure simulation ----
     cfg%confinement = 'wire'
     cfg%grid = grid
-    cfg%bands%num_cb = 2
-    cfg%bands%num_vb = 6
+    cfg%bands%num_cb = 4
+    cfg%bands%num_vb = 8
     cfg%wave_vector%max = 0.5_dp
 
     ! Material parameters and doping
@@ -737,7 +883,7 @@ contains
     cfg%sc%max_iterations = 20
     cfg%sc%tolerance = 1.0e-4_dp
     cfg%sc%mixing_alpha = 0.3_dp
-    cfg%sc%diis_history = 1   ! minimal DIIS history (linear mixing with diis_history < 2)
+    cfg%sc%diis_history = 0   ! zero-length history is valid and remains linear-only
     cfg%sc%temperature = 300.0_dp
     cfg%sc%fermi_mode = 0    ! charge neutrality
     cfg%sc%num_kpar = 3      ! 3 k-points (odd for Simpson)
@@ -747,7 +893,7 @@ contains
 
     ! ---- Step 5: Eigensolver config ----
     ! Dense LAPACK eigensolver
-    num_subbands = cfg%bands%num_cb + cfg%bands%num_vb  ! 8
+    num_subbands = cfg%bands%num_cb + cfg%bands%num_vb  ! 12
     eigen_cfg%method = 'DENSE'
     eigen_cfg%nev = num_subbands
     eigen_cfg%emin = -5.0_dp
@@ -801,7 +947,7 @@ contains
     ! deep copy of the allocatable components.  Both grid and cfg%grid
     ! will be auto-deallocated when they go out of scope.
 
-  end subroutine test_sc_loop_wire_convergence
+  end subroutine test_sc_loop_wire_candidate_window_fixture
 
 
   @test

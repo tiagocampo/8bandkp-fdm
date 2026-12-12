@@ -135,17 +135,27 @@ $$\text{row}_{\text{global}} = (\alpha - 1) \cdot N_{\text{grid}} + \text{row}_{
 
 The COO triplets are then converted to CSR (Compressed Sparse Row) format via merge sort and duplicate merging. This conversion is done once for the first $k_z$ point, and a COO-to-CSR index mapping is cached so that subsequent $k_z$ points can update the values in $O(\text{NNZ})$ time without resorting.
 
-### 1.8 G-factor for wire: Lowdin partitioning in 2D
+### 1.8 G-factor for wire: certified Löwdin partitioning in 2D
 
-The Landau g-factor for a wire subband is computed using second-order Lowdin partitioning, extending the formalism from the quantum well case (Chapter 05) to the 2D geometry. The g-factor tensor is:
+The wire g-factor is computed using the shared second-order Löwdin contract from
+Chapter 05. The target is a physical two-dimensional Kramers subspace at
+$k_z=0$, and the sum uses the complete certified complement.
 
-$$g_{ij} = g_{\text{free}} \, \delta_{ij} - \frac{2}{m_0} \sum_{l \in \text{remote}} \frac{\langle 0 | p_i | l \rangle \langle l | p_j | 0 \rangle + \langle 0 | p_j | l \rangle \langle l | p_i | 0 \rangle}{E_l - E_0}$$
+$$G_{ij}^{(d)} = -\frac{i}{\hbar^2/(2m_0)} \sum_{l \in Q}
+\frac{M_1(n,l)M_2(l,m)-M_2(n,l)M_1(l,m)}{2}
+\left[\frac{1}{E_n-E_l}+\frac{1}{E_m-E_l}\right]
+-\frac{g_0}{2}\Sigma_{ij}^{(d)}$$
 
-where $|0\rangle$ is the target subband state and the sum runs over remote subbands. For wire mode, the spatial integrals are 2D integrals over the wire cross-section:
+where $|0\rangle$ denotes the target subspace and the raw operators are
+$M_\alpha=\hbar v_\alpha$ in eV Angstrom. For wire mode, matrix application is
+performed over the 2D cross-section:
 
 $$\langle n | \hat{O} | m \rangle = \sum_{i_x, i_y} F_n^*(i_x, i_y) \, \hat{O}[F_m](i_x, i_y)$$
 
-where $\hat{O}$ is the perturbation Hamiltonian in the appropriate direction. Note that the code uses a **bare dot product** (no $\Delta x \cdot \Delta y$ spatial integration weight), consistent with `sigmaElem_2d` and `pMatrixEleCalc_2d` using bare `zdotc` calls. The velocity operator is computed via the commutator-based `build_velocity_matrices` subroutine in `hamiltonianConstructor.f90`, which computes $v_\alpha = -i [r_\alpha, H]$ element-wise on the CSR Hamiltonian. For the $z$-direction, `ZB8bandGeneralized` with `g='g3'` is used.
+where $\hat{O}$ is the raw operator in the appropriate direction. The CSR
+commutator adapters provide x/y; the free propagation direction z uses the
+existing `g3` k-derivative. The certificate records the representation and
+`units=eV Angstrom`; it does not silently convert to physical velocity.
 
 ### 1.9 Optical transitions in wire geometry
 
@@ -256,10 +266,13 @@ The assembly algorithm:
 
 4. **Convert COO to CSR:** On the first call, `csr_build_from_coo_cached` sorts, merges duplicates, and saves the COO-to-CSR mapping. On subsequent calls, `csr_set_values_from_coo` reuses the cached mapping for $O(\text{NNZ})$ value updates.
 
-The optional `g` parameter enables perturbation mode for g-factor calculations:
-- `g='g1'` builds only the $x$-direction perturbation (uses `kpterms_2d(12,14)`)
-- `g='g2'` builds only the $y$-direction perturbation (uses `kpterms_2d(13,15)`)
-- `g='g3'` builds only the $z$-direction perturbation (uses $k_z$-linear terms)
+The supported derivative names are deliberately narrow:
+- `g` denotes the canonical k-derivative adapter used where the Hamiltonian
+  exposes the requested direction.
+- `g3` denotes the free propagation-direction z derivative for a wire.
+
+Wire x/y g-factor operators are CSR commutators, not `g1` or `g2` modes;
+neither `g1` nor `g2` is part of the public contract.
 
 ### 2.6 Eigensolver: `eigensolver.f90`
 
@@ -294,11 +307,16 @@ Key routines in `src/math/sparse_matrices.f90`:
 
 ### 2.8 Wire g-factor: `gfactorCalculation_wire`
 
-Defined in `src/physics/gfactor_functions.f90`, this routine follows the same Lowdin partitioning formalism as the QW g-factor but uses 2D spatial integration:
+The wire branch consumes the shared certified seam and retains the native CSR
+representation:
 
-- `sigmaElem_2d` computes the spin matrix element $\langle \psi_a | \sigma_d | \psi_b \rangle$ over the 2D grid with weight $\Delta x \cdot \Delta y$
-- `pMatrixEleCalc_2d` builds the perturbation Hamiltonian for a given direction using `ZB8bandGeneralized` with the appropriate `g` flag, then evaluates $\langle \text{state}_a | H_{\text{pert}} | \text{state}_b \rangle$
-- `compute_optical_matrix_wire` computes inter-subband optical transitions (energies, momentum matrix elements, oscillator strengths) for all CB-VB pairs
+- the physical target selector ranks CB-leading or VB-leading Kramers pairs;
+- x/y commutators and the z `g3` derivative are validated as raw eV Angstrom
+  operators;
+- the Löwdin core includes every certified intermediate state and writes either
+  a certified result or an expected rejection.
+
+Optical transitions are a separate consumer and are documented in Chapter 06.
 
 ### 2.9 Input parsing for wire mode
 
@@ -392,7 +410,11 @@ The program initializes the wire grid, builds `profile_2d` and `kpterms_2d`, the
 
 ### 3.4 Numerical results at $k_z = 0$
 
-Running the config above produces eigenvalues at $k_z = 0$ within the energy window $[-1.5, 2.0]$ eV. The eigenvalues come in spin-degenerate Kramers pairs (a consequence of time-reversal symmetry at $k_z = 0$). The valence-band edge and conduction-band edge are identified by the largest gap between consecutive eigenvalues.
+Running the config above produces eigenvalues at $k_z = 0$ within the energy
+window $[-1.5, 2.0]$ eV. The eigenvalues come in two-state Kramers clusters.
+For g-factor evidence, a windowed band plot is only benchmark output: the
+certified route requires a complete complement and selects the physical edge by
+CB/VB character, never by the largest spectral gap.
 
 **Band gap:** approximately 2.035 eV in the current clean figure run, between the highest valence-like state ($E_V \approx -0.885$ eV) and the lowest conduction-like state ($E_C \approx 1.150$ eV) selected from the `parts.dat` band-character weights.
 
@@ -440,7 +462,7 @@ The energy references differ because the QW uses the heterostructure band offset
 
 ### 3.7 Band structure and density plots
 
-The wire figures below are computed from the current solver path. For the GaAs hard-wall wire, the gap scale and Kramers degeneracy are already on reasonably firm ground; for the core-shell example, the figures are best read as qualitative until the external wire benchmark suite is completed.
+The wire figures below are computed from the current solver path. For the GaAs hard-wall wire, the gap scale and Kramers degeneracy are already on reasonably firm ground. The finite strained InAs/GaAs core-shell example remains `expected-rejection`: the separately published De Caro–Tapfer periodic-strip certificate is a distinct fixture and does not validate this route.
 
 ![Wire subband dispersion](../figures/wire_subbands.png)
 
@@ -498,25 +520,30 @@ This study calculates the electronic subband structure, g-factors, and spin-orbi
 Both are treated within the 8-band k.p framework, but with different Hamiltonian matrices reflecting the respective crystal symmetries. The key results include:
 
 - **Subband dispersions** $E_n(k_z)$ showing the characteristic avoided crossings due to spin-orbit coupling. The zinc-blende [001] axis and wurtzite [0001] axis both align with the wire growth direction, producing quantized transverse modes with distinct spin textures.
-- **Lande g-factors** for the lowest conduction subband as a function of wire radius. The paper demonstrates that narrow InSb wires exhibit g-factor values $|g| \gg 2$ (far from the free-electron value), with strong radius dependence. This enhancement arises from the band mixing between conduction and valence bands that is captured by the 8-band model but missed by simpler effective-mass approximations.
+- **Landé g-factors** for the lowest conduction subband as a function of wire radius. The paper demonstrates that narrow InSb wires exhibit g-factor values $|g| \gg 2$ (far from the free-electron value), with strong radius dependence. This enhancement arises from the band mixing between conduction and valence bands that is captured by the 8-band model but missed by simpler effective-mass approximations.
 - **Rashba and Dresselhaus spin-orbit fields** extracted from the subband structure. In zinc-blende nanowires, the bulk inversion asymmetry (Dresselhaus effect) and structural inversion asymmetry from electric fields (Rashba effect) combine to produce a total spin-orbit field that depends on both the wire radius and the applied field.
 - **Comparison between ZB and WZ crystal phases**, showing qualitatively different spin-orbit behavior: the wurtzite phase has an intrinsic Rashba-like spin splitting even without an external field, due to the built-in polar asymmetry along the c-axis.
 
 ### 5.3 g-factor vs. radius: qualitative physics
 
-One of the central results of Faria Junior et al. is the radius dependence of the Lande g-factor in ZB InSb nanowires. The qualitative trend can be understood from the Lowdin partitioning formula:
+One of the central results of Faria Junior et al. is the radius dependence of the Landé g-factor in ZB InSb nanowires. The qualitative discussion uses the same Löwdin partitioning as the certified route. Literature often writes its schematic matrix elements as momentum, but this implementation uses the canonical raw operators $M_\alpha = dH/dk_\alpha$ in eV Å and applies the physical normalization in the g-factor consumer:
 
-$$g = g_{\text{free}} - \frac{2}{m_0} \sum_{l} \frac{|\langle \text{CB1} | p | l \rangle|^2}{E_l - E_{\text{CB1}}}$$
+$$g = g_{\text{free}} - \frac{2}{\hbar^2/(2m_0)} \sum_{l} \frac{|\langle \text{CB1} | M | l \rangle|^2}{E_l - E_{\text{CB1}}}$$
 
-where the sum runs over remote (valence) subbands. As the wire radius decreases:
+where the certified implementation replaces this schematic expression with the
+complete-complement, target-subspace response. As the wire radius decreases:
 
-1. **The subband spacing increases** (confinement energy scales as $\sim 1/R^2$), pushing the denominator $E_l - E_{\text{CB1}}$ to larger values. This tends to *reduce* the g-factor enhancement, bringing $g$ closer to $g_{\text{free}} = 2$.
+1. **The subband spacing changes** (often scaling roughly as $\sim 1/R^2$),
+   but the target identity and matrix elements change with it. The direction of
+   the g-factor change is not universal.
 
-2. **The momentum matrix elements** $\langle \text{CB1} | p | l \rangle$ are modified by the stronger confinement. In narrow wires, the wavefunctions are more localized and the overlap integrals can either increase or decrease depending on the symmetry of the subbands involved.
+2. **The raw operator matrix elements** $\langle \text{CB1} | M | l \rangle$ are modified by the stronger confinement. In narrow wires, the wavefunctions are more localized and the overlap integrals can either increase or decrease depending on the symmetry of the subbands involved.
 
 3. **Band mixing is enhanced** in narrow wires because the confinement mixes CB and VB character more strongly. The 8-band k.p model captures this self-consistently: the CB1 state acquires significant valence-band admixture, which amplifies the remote-band contribution to the g-factor.
 
-The net result for InSb is a dramatic g-factor enhancement ($|g| > 50$ for large radii) that decreases monotonically as the radius shrinks, eventually approaching the free-electron value for very thin wires. This radius dependence is a direct fingerprint of the 8-band physics that cannot be captured by single-band effective-mass models.
+The cited InSb radius dependence is a literature trend, not a certified claim
+about every wire fixture. In this repository it remains benchmark-only until a
+complete-spectrum, target-stable, independently validated radius ladder exists.
 
 The anisotropy $g_{\perp} \neq g_{\parallel}$ (transverse vs. axial components) also depends on radius: in a cylindrical wire, $g_{xx} = g_{yy}$ by rotational symmetry, but $g_{zz}$ (along the wire axis) differs because the confinement geometry breaks the cubic symmetry of the bulk crystal. An applied transverse electric field further breaks the rotational symmetry, introducing a Rashba contribution that mixes the g-tensor components.
 
@@ -525,7 +552,11 @@ The anisotropy $g_{\perp} \neq g_{\parallel}$ (transverse vs. axial components) 
 The zinc-blende InSb nanowire portion is supported by the current wire mode (`confinement = "wire"`) with the corrected Hamiltonian:
 
 - **Subband structure:** Rectangular and circular wire geometries, sparse wire assembly, and confined 1D subbands are implemented and regression-tested. The corrected off-diagonal terms (S, SC, R, RC, PZ) produce qualitatively reasonable subband dispersions. The GaAs rectangular-wire gap scale and Kramers degeneracy are already supported by the current validation suite, while the InAs/GaAs core-shell example remains qualitative until the external wire benchmark suite is completed.
-- **g-factor machinery:** The `gfactorCalculation_wire` routine computes a wire g-tensor from band-edge states using band-character-aware state selection. For the InSb rectangular wire (55x55 A, 11x11 grid), the corrected regression gives $g_x \approx -49.94$, $g_y \approx -50.05$, $g_z \approx -49.97$. This is close to the bulk InSb scale and remains provisional because the grid is very coarse and no radius sweep has been reproduced against Faria Junior et al.'s Figure 2.
+- **g-factor machinery:** The certified wire route uses physical CB/VB target
+  selection, a complete spectrum, x/y CSR commutators, and the z `g3`
+  derivative. The accepted GaAs 7x7 fixture is the numerical certification
+  anchor. The InSb rectangular-wire result below remains benchmark-only because
+  its windowed/coarse route is not a complete-spectrum certification.
 - **Electric field effects:** External fields can be applied through the `[external_field]` section, so symmetry-breaking studies are possible in principle. At present these runs should be treated as exploratory until the field-dependent wire trends are benchmarked against the literature.
 
 Example configuration for a circular InSb wire:
@@ -564,7 +595,7 @@ num_vb = 4
 |---------|--------|-------|
 | Circular wire geometry | Implemented in `geometry.f90` | `grid_init_circle` with analytical chord intersection |
 | InSb material parameters | Available in `parameters.f90` | Zinc-blende parameters from Vurgaftman 2001 |
-| Wire g-factor calculation | Implemented | `gfactorCalculation_wire` in `gfactor_functions.f90` |
+| Wire g-factor calculation | Implemented | certified route in `gfactor_certification.f90` |
 | Wurtzite 8-band Hamiltonian | **Not implemented** | Requires entirely new $8 \times 8$ Hamiltonian with wurtzite symmetry, different basis functions |
 | Wurtzite material parameters | **Not in `parameters.f90`** | Need InAs WZ parameters from DFT/experiment (Winkler 2003) |
 | Rashba parameter extraction | Not automated | Can be extracted manually from subband spin splittings at finite $k_z$ |
@@ -586,14 +617,18 @@ The wire solver was corrected in two stages: first the off-diagonal 8-band terms
 |--------|----------|-------|-------|
 | GaAs wire (63x63 A, 21x21) | Effective near-gap split | 2.035 eV | Current clean figure run; character-selected edges |
 | GaAs wire (63x63 A, 21x21) | Kramers degeneracy at $k_z=0$ | Confirmed | Most robust near-gap validation point |
-| InAs/GaAs core-shell (80 A core, 30x30) | Effective near-edge split | ~0.775 eV | Character-selected VB top and CB bottom |
-| InAs/GaAs core-shell (80 A core, 30x30) | Lowest CB-like state | 0.292 eV, ~94% CB | Core-confined electron ground state |
-| InAs/GaAs core-shell (80 A core, 30x30) | Wavefunction localization | Core-confined | Qualitative nextnano-style sanity check; still needs convergence |
-| InSb wire (55x55 A, 11x11) | $g_x$ | $\approx -49.94$ | Band-character-selected CB edge |
-| InSb wire (55x55 A, 11x11) | $g_y$ | $\approx -50.05$ | Coarse-grid provisional |
-| InSb wire (55x55 A, 11x11) | $g_z$ | $\approx -49.97$ | Close to bulk InSb scale |
+| InAs/GaAs core-shell (80 A core, 30x30) | Effective near-edge split | ~0.775 eV | Benchmark-only; current free-boundary strain route |
+| InAs/GaAs core-shell (80 A core, 30x30) | Lowest CB-like state | 0.292 eV, ~94% CB | Benchmark-only; core-confined operational output |
+| InAs/GaAs core-shell (80 A core, 30x30) | Wavefunction localization | Core-confined | Benchmark-only qualitative sanity check; no physical wire-strain claim |
+| GaAs wire (30x30 A, 7x7) | $g_x=g_y$ | $1.615$ | Certified numerical route; square cross-section |
+| GaAs wire (30x30 A, 7x7) | $g_z$ | $5.462$ | Certified numerical route; finite-field check |
+| InSb wire (55x55 A, 11x11) | $g_x,g_y,g_z$ | $\approx -49.94,-50.05,-49.97$ | Benchmark-only; coarse/windowed route |
 
-The InSb wire g-factors are regression-tested in `tests/regression/configs/wire_insb_gfactor.toml` and verified against the expected strong enhancement relative to the free-electron value ($g_{\rm free} = 2$). The rectangular cross-section breaks rotational symmetry, producing distinct $g_x$, $g_y$, and $g_z$ components. The GaAs wire band structure is regression-tested in `tests/regression/configs/wire_gaas_rectangle.toml`.
+The InSb row is regression/benchmark evidence, not a complete-complement
+certificate. The GaAs certified row is defined by
+`tests/regression/configs/wire_gaas_k0_complete.toml`; its independent
+finite-field oracle covers only $g_z$, while DENSE/FEAST parity covers the
+complete route.
 
 ---
 
@@ -636,21 +671,41 @@ For core-shell wires (e.g., InAs core with GaAs shell), multiple regions with di
 - The free propagation direction is fixed to $z$ (the wire is 2D-confined in the $x$-$y$ plane; `conf_direction()` returns a `'w'` sentinel for wire mode, not an axis)
 - The grid is uniform (no adaptive mesh refinement)
 - Self-consistent Schrodinger-Poisson for wires uses the 2D Poisson solver `solve_poisson_2d` with box integration and cut-cell support
-- Strain is handled by the strain solver module (`src/physics/strain_solver.f90`) but is not yet fully integrated into the wire pipeline
-- FEAST convergence warnings (`info=3`, subspace too small) can appear when the energy window contains many more eigenvalues than the estimated subspace dimension. Narrowing the energy window or increasing `m0` in the `[solver]` section resolves this
+- Strain is integrated into the wire band-structure pipeline through the 2D
+  strain solver and is written to `output/strain.dat`; the finite
+  InAs/GaAs core-shell route remains `expected-rejection` because it lacks an
+  external, boundary-matched physical reference
+- FEAST convergence warnings (`info=3`, subspace too small) are failures for a
+  g-factor certification because they can omit the Löwdin complement. Narrowing
+  the window or increasing `m0` may repair a benchmark solve; certification
+  still requires an explicit complete-spectrum attestation.
 - Boundary treatment uses hard-wall (Dirichlet) conditions at the grid edges. For wires where the wavefunction decays slowly (e.g., shallow confinement), the domain must be large enough to prevent artifacts
 
 **Tips for production calculations:**
 - Start with a coarse grid ($N_x = N_y = 20$) to verify the geometry and subband ordering, then refine
 - Use `FDorder = 2` for initial exploration; switch to `FDorder = 4` for final results
 - For `method = "FEAST"`, set `emin`/`emax` in the `[solver]` section tightly around the expected subband energies. When `emin = 0` and `emax = 0` (auto), the solver uses Gershgorin bounds internally
-- For g-factor calculations, use at least `FDorder = 4` and $N_x, N_y \geq 40$ for converged results, since g-factors are sensitive to the wavefunction shape near interfaces
+- For g-factor calculations, use the accepted complete-spectrum fixture first,
+  then run a target-stable resolution ladder. There is no universal
+  `FDorder`/grid-size prescription: the current certified wire evidence is
+  deliberately labelled a finite-resolution $k_z=0$ result.
 - The COO cache is automatically enabled for $k_z$ sweeps; no user configuration is needed
 - When using non-rectangular shapes, verify that `cell_volume` and `face_fraction` arrays are correct by checking that the total active area matches the analytical cross-section area
 
 ---
 
-## 7. Computed Example: Strained InAs/GaAs Core-Shell Wire
+## 7. Computed Example: Strained InAs/GaAs Core-Shell Wire (expected-rejection)
+
+> **WIRE_STRAIN_EVIDENCE_STATUS: expected_rejection_not_a_physical_certificate**
+>
+> This entire strained-wire section is operational benchmark material under an
+> `expected_rejection` physical status. The current free-sidewall wire route
+> has no boundary-matched physical reference: homogeneous [001] biaxial strain
+> is not an oracle for this route. Therefore the HH/LH labels, edge energies,
+> strain shifts, and any optical discussion below are not a physical
+> certificate. The separate De Caro–Tapfer periodic-strip certificate does not
+> promote this finite core-shell route; there is no physical HH/LH edge
+> certificate and no optical certificate here.
 
 ### 7.1 Motivation
 
@@ -754,7 +809,7 @@ The wavefunction plots now show the expected Type-I confinement pattern:
 
 - **Near-edge VB-like states**: The plotted VB-like states are confined in and around the InAs core, with shapes affected by HH-LH-SO mixing and the approximate square grid symmetry. Individual states in near-degenerate manifolds can choose arbitrary orientations, so these panels should be interpreted as representative basis vectors, not unique angular-momentum eigenstates.
 
-- **CB-like state**: The selected CB-like edge state has about 94% CB character and is centered in the core. This is the same qualitative behavior expected in nextnano-style 2D core-shell nanowire examples: a bound electron state follows the lower conduction-band region rather than accumulating at a numerical interface artifact.
+- **CB-like state**: The selected CB-like edge state has about 94% CB character and is centered in the core. This is an operational observation from the coarse run only; it is not a boundary-matched physical edge identity or an external-tool comparison.
 
 This figure is now a qualitative sanity check for the strained heterostructure path. It is still not a quantitative nanowire benchmark: the grid is coarse, the $k_z$ sweep has only two points, and a full comparison requires convergence against grid spacing, energy window, and sparse subspace size.
 
@@ -766,7 +821,7 @@ $$P_\varepsilon = -a_v \,\text{Tr}(\varepsilon), \qquad Q_\varepsilon = \tfrac{b
 
 $$\Delta E_{\text{HH}} = -P_\varepsilon + Q_\varepsilon, \qquad \Delta E_{\text{LH}} = -P_\varepsilon - Q_\varepsilon$$
 
-where $a_v$ is the hydrostatic valence deformation potential and $b$ is the shear deformation potential. The code's convention (from `compute_bp_scalar` in `strain_solver.f90`) defines $P_\varepsilon = -a_v \,\text{Tr}(\varepsilon)$ with an explicit sign flip, so every consumer negates it. $Q_\varepsilon$ uses $b/2$ (not the full $b$) and the form $\varepsilon_{zz} - (\varepsilon_{xx}+\varepsilon_{yy})/2$ rather than $\varepsilon_{xx}+\varepsilon_{yy}-2\varepsilon_{zz}$. For compressive strain ($\varepsilon_{xx}, \varepsilon_{yy} < 0$, $\varepsilon_{zz} > 0$), $Q_\varepsilon > 0$ so the HH band moves up relative to LH, pushing the HH-LH splitting to positive values. This means the top of the valence band in the strained InAs core is predominantly heavy-hole in character, which affects the optical selection rules and polarization dependence of interband transitions in the wire.
+where $a_v$ is the hydrostatic valence deformation potential and $b$ is the shear deformation potential. The code's convention (from `compute_bp_scalar` in `strain_solver.f90`) defines $P_\varepsilon = -a_v \,\text{Tr}(\varepsilon)$ with an explicit sign flip, so every consumer negates it. $Q_\varepsilon$ uses $b/2$ (not the full $b$) and the form $\varepsilon_{zz} - (\varepsilon_{xx}+\varepsilon_{yy})/2$ rather than $\varepsilon_{xx}+\varepsilon_{yy}-2\varepsilon_{zz}$. This formula is included to explain the implementation, not to certify the current wire tensor or assign a physical HH/LH edge. No optical selection-rule or polarization claim follows from this benchmark-only output.
 
 ### 7.7 Comparison with unstrained GaAs wire
 
@@ -782,7 +837,7 @@ where $a_v$ is the hydrostatic valence deformation potential and $b$ is the shea
 | Strain | None | Compressive in core |
 | Matrix size | $3528 \times 3528$ | $7200 \times 7200$ |
 
-The InAs/GaAs wire has a smaller selected near-edge split (~0.775 eV vs.\ ~2.035 eV for the hard-wall GaAs wire in Section 3), consistent with its narrow-gap InAs core and finite GaAs barriers. The next step is a dedicated nextnano-style circular or core-shell benchmark with grid convergence and branch tracking that remains reliable at every $k_z$ point.
+The InAs/GaAs wire has a smaller selected near-edge split (~0.775 eV vs.\ ~2.035 eV for the hard-wall GaAs wire in Section 3). This is a run-derived benchmark comparison only; it is not a physical strain-edge certificate. The next step is a dedicated boundary-matched reference with grid convergence and character tracking that remains reliable at every $k_z$ point.
 
 ---
 
@@ -804,6 +859,26 @@ python3 scripts/lecture_08_wire.py
 
 Running `wire_gaas_rectangle.toml` produces:
 - **Wire subbands**: computed for 21x21 grid; dense-sparse eigenvalue agreement
-- **Fundamental gap**: CB1 - VB1 = 1.522 eV (within 3 meV of bulk Eg)
+- **Near-edge spectrum**: a discrete wire ladder with backend-parity evidence;
+  the effective wire gap is run-derived and is not a bulk-gap certification.
 
 ![Overlay plot](figures/lecture_08_wire_subbands.png)
+
+### Evidence status
+
+`A08-GAAS` and `A08-PARITY` are numerically certified by the wire verification
+ladder and the dense/FEAST consistency gate. `A08-CORE-SHELL` remains
+`expected-rejection`: its reproducible profile and output are operational
+evidence, not a physical strain certificate. The separate De Caro–Tapfer
+periodic-strip certificate is recorded in the strain/SP matrix, but it is not a
+certificate for the finite core-shell route. The HH/LH discussion, edge
+energies, and optical discussion in Section 7 are benchmark-only and do not
+constitute a physical certificate or optical certificate. The wire g-factor discussion is `A08-GFACTOR`
+benchmark-only and owned by the Chapter 05 certification route; this chapter
+does not duplicate that evidence. The effective gap is an internal
+confinement observable, not a bulk-referenced material gap.
+
+See the [applied evidence ledger](evidence/applied-bandstructure.md) for
+configuration, backend, representation, and artifact provenance. See the
+[strain/SP evidence matrix](evidence/strain-validation.json) for the physical
+boundary and explicit wire rejection policy.

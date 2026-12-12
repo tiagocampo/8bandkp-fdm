@@ -1,22 +1,31 @@
 cmake_minimum_required(VERSION 3.15)
 project(8bandkp-fdm Fortran)
 
-# --- Require Fortran 2008 standard ---
-set(CMAKE_Fortran_STANDARD 2008)
+# --- Require Fortran 2018 standard ---
+set(CMAKE_Fortran_STANDARD 2018)
 set(CMAKE_Fortran_STANDARD_REQUIRED ON)
 set(CMAKE_Fortran_EXTENSIONS OFF)
 
 # --- Find dependencies ---
 # Intel MKL (oneAPI provides MKLConfig.cmake)
-# Defaults: LP64 interface + intel_thread for internal MKL parallelism
-# Note: CMPLR_ROOT must point to Intel compiler for libiomp5 (e.g. /opt/intel/oneapi/compiler/2025.0)
+# Defaults: LP64 interface + sequential MKL to avoid oversubscription in
+# OpenMP sweeps and parallel test runs. Standalone gfortran solves can opt into
+# gnu_thread with -DMKL_THREADING=gnu_thread so MKL shares libgomp with the
+# application's OpenMP regions. Keep intel_thread for Intel-compiler builds.
 set(MKL_INTERFACE "lp64" CACHE STRING "MKL interface: lp64 or ilp64")
-set(MKL_THREADING "sequential" CACHE STRING "MKL threading: sequential, intel_thread")
+set(MKL_THREADING "sequential" CACHE STRING "MKL threading: sequential, gnu_thread, intel_thread")
 find_package(MKL CONFIG REQUIRED)
 
 # FFTW3
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 find_package(FFTW3 REQUIRED)
+if(NOT TARGET FFTW3::FFTW3)
+    add_library(FFTW3::FFTW3 INTERFACE IMPORTED)
+    set_target_properties(FFTW3::FFTW3 PROPERTIES
+        INTERFACE_LINK_LIBRARIES "${FFTW3_LIBRARIES}"
+        INTERFACE_INCLUDE_DIRECTORIES "${FFTW3_INCLUDE_DIRS}"
+        INTERFACE_LINK_DIRECTORIES "${FFTW3_LIBRARY_DIRS}")
+endif()
 
 # OpenMP for parallel regions
 find_package(OpenMP REQUIRED)
@@ -31,9 +40,6 @@ endif()
 
 # toml-f (TOML parser for Fortran — vendored as submodule in subprojects/toml-f)
 add_subdirectory(subprojects/toml-f)
-
-# BLAS/LAPACK backend selector (future portability)
-set(LINALG_BACKEND "MKL" CACHE STRING "BLAS/LAPACK backend: MKL, OPENBLAS, AOCL")
 
 # --- Fortran compiler flags (gfortran) ---
 if(CMAKE_Fortran_COMPILER_ID MATCHES "GNU")

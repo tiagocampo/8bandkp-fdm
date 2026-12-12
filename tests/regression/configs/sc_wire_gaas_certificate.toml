@@ -1,0 +1,54 @@
+# Production FEAST certificate fixture for the SC-local wire candidate seam.
+# The test driver changes nx/ny and dx/dy per process while preserving this
+# 55 Angstrom rectangular GaAs domain.  The preflight generator uses bootstrap
+# m0=256, while the canonical SC launch stages this certified m0=188 fixture.
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+which_band = 0
+band_idx = 1
+
+[wave_vector]
+mode = "kz"
+max = 0.1
+nsteps = 21
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 11
+ny = 11
+dx = 5.0
+dy = 5.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 55.0
+height = 55.0
+
+[[region]]
+material = "GaAs"
+inner = 0.0
+outer = 100.0
+
+[solver]
+method = "FEAST"
+mode = "FULL"
+emin = -2.25
+emax = 6.0
+m0 = 188
+
+[sc]
+max_iterations = 100
+tolerance = 1.0e-8
+mixing_alpha = 0.3
+diis_history = 7
+temperature = 300.0
+fermi_mode = "charge_neutrality"
+num_kpar = 41
+kpar_max = 0.2
+bc_type = "DD"
+bc_left = 0.0
+bc_right = 0.0

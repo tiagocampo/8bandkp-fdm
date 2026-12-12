@@ -147,9 +147,10 @@ The file has 12 rows: a header line (`#k, values`) plus 11 k-points (the
 
 ## 4. Second Run: Bulk GaAs g-Factor
 
-The second executable, `gfactorCalculation`, computes Landau g-factors at the
-Gamma point ($\mathbf{k} = 0$) using second-order Lowdin partitioning. It reads
-the same `input.toml` format with two extra parameters.
+The second executable, `gfactorCalculation`, computes signed g-components at
+the Gamma point ($\mathbf{k} = 0$) using certified second-order Löwdin
+partitioning. It selects a physical Kramers doublet and requires a complete
+complement before writing a certified result.
 
 Replace the contents of `input.toml` with:
 
@@ -163,7 +164,7 @@ band_idx = 1
 [wave_vector]
 mode = "k0"
 max = 0.0
-nsteps = 1
+nsteps = 0
 
 [bands]
 num_cb = 2
@@ -178,7 +179,7 @@ name = "GaAs"
 | Parameter | Value | Meaning |
 |---|---|---|
 | `[wave_vector] mode` | `"k0"` | Fixed at the Gamma point |
-| `[wave_vector] nsteps` | `1` | No sweep -- single-point calculation |
+| `[wave_vector] nsteps` | `0` | No sweep -- single-point calculation |
 | `which_band` | `0` | Conduction band (1 = valence) |
 | `band_idx` | `1` | First conduction subband |
 
@@ -190,8 +191,9 @@ Run:
 
 ### 4.1 Output
 
-The program prints the spin matrices, a $2 \times 2$ g-tensor for each
-Cartesian direction, and the resulting g-factor eigenvalues:
+The program prints diagnostics and writes the signed Cartesian components. The
+individual vectors inside the zero-field pair are basis-dependent; the target
+is the two-dimensional Kramers subspace.
 
 ```
  tensor
@@ -214,16 +216,20 @@ Cartesian direction, and the resulting g-factor eigenvalues:
   -0.31500390136822709
 ```
 
-The file `output/gfactor.dat` contains three values — the g-factor along $x$,
-$y$, and $z$:
+The file `output/gfactor.dat` contains three values — the signed g-factor along
+$x$, $y$, and $z$. The authoritative companion file is
+`output/gfactor_certificate.dat`; it must contain
+`status=certified`, `solver_complete=true`, `complete_complement=true`, and
+raw-operator provenance in `eV Angstrom` units.
 
 ```
  -0.31500390136823286      -0.31500390136823286      -0.31500390136822709
 ```
 
 All three components are equal ($g^* \approx -0.315$) because bulk GaAs has
-cubic symmetry. This is the 8-band k.p result; the experimental value of
-$g^* = -0.44$ includes remote-band contributions beyond the 8-band model.
+cubic symmetry. This is the certified 8-band result compared with the Roth
+bulk reference; the experimental value of $g^* = -0.44$ includes remote-band
+physics beyond this model.
 
 ---
 
@@ -264,13 +270,9 @@ Three features to notice:
 
 The following figure shows all eight bands across the full k-range:
 
-![Bulk GaAs 8-band E(k) dispersion](../figures/bulk_gaas_bands.png)
-
-*Figure 1: Bulk GaAs 8-band E(k) dispersion along [100], computed with the
-input above. The conduction band (upper curve) has a small effective mass
-($m^* \approx 0.067\,m_0$), so it curves gently. The heavy-hole band is
-nearly flat (large effective mass). The light-hole band has a much smaller
-effective mass and bends away more quickly.*
+The full dispersion plot is retained as `F00-DISPERSION` in the evidence
+ledger; it is an illustrative derived artifact rather than a certification
+result.
 
 ---
 
@@ -387,6 +389,18 @@ or directly:
 ```bash
 python3 scripts/lecture_00_quickstart.py
 ```
+
+### Evidence status
+
+The Gamma-point anchors are `F00-GAMMA`: numerically certified by the
+repository bulk k=0 verifier and physically referenced to the named material
+parameter source. The quickstart dispersion is `F00-DISPERSION` (illustrative);
+the lecture plot is a derived artifact, not proof. A failed cardinality,
+normalization, or finite-output gate is a hard stop for the corresponding
+claim.
+
+See the [foundational evidence ledger](evidence/foundational-bandstructure.md)
+for the runner, configuration, backend, representation, and artifact.
 
 ### Code-Output Anchors
 

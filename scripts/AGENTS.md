@@ -1,97 +1,104 @@
-# Lecture Scripts
+# Lecture and Figure Scripts
 
-Owns 15 pedagogical lecture-companion scripts (L00–L14) that serve dual roles as integration tests and educational demonstrations. Also owns figure generation (`plotting/`) and the legacy config converter. Does NOT own: integration test shell scripts (`tests/integration/`), regression configs (`tests/regression/configs/`), unit tests (`tests/unit/`).
+This directory contains the lecture companions `lecture_00_*.py` through
+`lecture_14_*.py`, the plotting tools under `plotting/`, the top-level figure
+orchestrator, and `convert_cfg_to_toml.py`. A lecture script is both teaching
+material and an executable physics check; it must return a nonzero exit code
+when a required check fails.
 
-## Entry Points
+Apply the root instructions first. This file governs scripts only. Full
+integration-test ownership is defined in `tests/integration/AGENTS.md`; unit
+tests, regression fixtures, and the Fortran executables remain outside this
+directory.
 
-- **Individual**: `python3 scripts/lecture_01_bulk.py`
-- **All figures**: `python3 scripts/plotting/generate_all_figures.py` (90+ publication figures)
-- **Config conversion**: `python3 scripts/convert_cfg_to_toml.py <file.cfg>`
+## Entry points and shared helpers
 
-## Lecture Scripts (L00–L14)
+- Run one lecture with `python3 scripts/lecture_NN_name.py` from the
+  repository root after building the required executable.
+- Generate lecture figures with
+  `python3 scripts/plotting/generate_all_figures.py`; use its documented
+  `--skip-build` and `--only` options for focused work.
+- Run the legacy topology figure orchestrator with
+  `python3 scripts/generate_all_figures.py`.
+- Convert legacy input with
+  `python3 scripts/convert_cfg_to_toml.py <file.cfg>` or its documented batch
+  mode.
 
-| Script | Executable | What it validates |
-|--------|-----------|-------------------|
-| `lecture_00_quickstart.py` | bandStructure | Demo only — k=0 spectrum, E(k) dispersion |
-| `lecture_01_bulk.py` | bandStructure | GaAs eigenvalues, CB m* (Kane), InAs Eg |
-| `lecture_02_qw.py` | bandStructure | Subband count, anticrossing splitting |
-| `lecture_03_wavefunctions.py` | bandStructure | Band character >90%, normalization |
-| `lecture_04_strain.py` | bandStructure | Bir-Pikus HH-LH splitting, CB hydrostatic shift |
-| `lecture_05_gfactor.py` | gfactorCalculation | Roth g-factor, Landau levels, wire anisotropy |
-| `lecture_06_optical.py` | opticalProperties | Absorption onset, TE/TM, ISBT, gain, spin-resolved |
-| `lecture_07_scsp.py` | bandStructure | SC convergence, DIIS vs linear mixing |
-| `lecture_08_wire.py` | bandStructure | CSR assembly, dense-sparse consistency |
-| `lecture_09_numerical.py` | bandStructure | FD-order independence (2–8), Richardson extrapolation |
-| `lecture_10_qcse.py` | bandStructure | QCSE Stark red-shift at E=-700 kV/cm |
-| `lecture_11_convergence.py` | bandStructure | Grid convergence sweep, Richardson, log-log plot |
-| `lecture_12_extending.py` | bandStructure | Architecture walkthrough — no assertions |
-| `lecture_13_topological.py` | bandStructure, gfactorCalculation | Chern, Z2, BdG Majorana, Landau, spectral, Hall |
-| `lecture_14_excitons_scattering.py` | bandStructure | Exciton binding energy, LO-phonon scattering rates |
+Most lecture scripts import parsers, runners, physical constants, and
+tolerances from `tests/integration/star_helpers.py`. `lecture_13_topological.py`
+is an intentional exception: it owns its topology-specific orchestration and
+parsing. Reuse `star_helpers` when its contracts fit; do not force topology
+logic into a generic helper.
 
-## Shared Infrastructure
+## Execution and artifact contracts
 
-All lecture scripts import from `tests/integration/star_helpers.py`:
-```python
-REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / "tests" / "integration"))
-from star_helpers import run_exe, parse_eigenvalues, compare_value, ...
-```
+- Resolve the repository, build, regression-config, and figure directories
+  from `Path(__file__)`; do not depend on the caller's current directory or a
+  machine-specific executable path.
+- Scripts that invoke Fortran executables directly run them in a
+  `tempfile.TemporaryDirectory()`. Stage the selected configuration as that
+  work directory's `input.toml` and create the expected `output/` directory.
+  A delegating orchestrator such as `lecture_13_topological.py` may rely on
+  the verifier's isolation instead; its declared reconciliation artifact is
+  separate from scratch-run output.
+- Source a stable configuration from `tests/regression/configs/` when the
+  lesson uses an existing case. Generated configurations are allowed when a
+  lesson varies a parameter or exercises an optional section; write those
+  templates only in the temporary work directory (or to a temporary staged
+  file passed to `run_exe`), never to the repository root. Declared figure or
+  report artifacts may be written to their documented output directory.
+- Use `matplotlib.use("Agg")` before importing `pyplot`. Save figures rather
+  than calling `plt.show()`. Lecture figures normally go under
+  `docs/lecture/figures/`; the plotting tools and legacy orchestrator may
+  write under `docs/figures/` according to their own CLI/output contract.
+  Preserve the existing per-script format, dpi, and filename unless the
+  requested change explicitly updates the artifact contract.
+- Use `compare_value` and the shared tolerance constants for numerical checks;
+  do not create a second tolerance vocabulary in a lecture script.
+- Collect failures, print a useful summary, and exit with status 1 if any
+  required assertion fails. A demonstration-only lesson may report that it
+  has no assertions, but it must still fail on an execution error.
+- Make the physics gate visible in the lesson output: report the observable
+  checked, the solver path, and the relevant artifact. SC lessons report
+  convergence status and final `|dPhi|`; ENERGY-window lessons report the
+  returned-state count and window; dense/sparse lessons report the comparison
+  result when both paths are available.
 
-**Provided by star_helpers**: `run_exe()`, `parse_eigenvalues()`, `parse_gfactor()`, `parse_absorption()`, `compare_value()`, `roth_gfactor()`, `bir_pikus_biaxial_001()`, `extract_effective_mass()`, tolerance constants.
+## Adding or changing a lecture
 
-## Patterns
+1. Keep the example focused on one physics concept and use the existing
+   executable/configuration interfaces.
+2. Reuse shared runners, parsers, constants, and tolerance definitions where
+   applicable. Add a helper only when the behavior is shared by more than one
+   caller and its ownership is clear.
+3. Isolate every run in a temporary directory, including generated TOML and
+   output files. Do not commit personal `input.toml` files or generated
+   figures unless the repository artifact is explicitly part of the change.
+4. Add or update the corresponding integration coverage in
+   `tests/integration/` when the lesson asserts a new observable. Put the
+   `# COVERAGE:` annotation beside the test source that owns the observable.
+5. The change is complete when the script exits 0, its expected figure/output
+   artifacts exist, the relevant integration check passes, and a failing
+   assertion produces a nonzero exit status.
 
-### Standard boilerplate (every lecture script)
-```python
-REPO = Path(__file__).resolve().parent.parent
-BUILD_DIR = REPO / "build"
-CONFIGS_DIR = REPO / "tests" / "regression" / "configs"
-FIGURES_DIR = REPO / "docs" / "lecture" / "figures"
-FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-```
+## Positive replacement rules
 
-### Tempdir isolation
-Each script uses `tempfile.TemporaryDirectory()`. Config copied to `<tmpdir>/input.toml`, executable runs there, results read from `<tmpdir>/output/`.
+- Build executable paths from `BUILD_DIR / "src" / name` and pass them through
+  the established runner.
+- Use temporary staging for every generated configuration, including strain,
+  optics, SC, numerical-order, and exciton/scattering sweeps.
+- Keep plotting headless and deterministic; save a named artifact and close
+  figures when producing many plots.
+- Keep converter behavior isolated from lecture execution and preserve its
+  documented CLI.
 
-### Validation pattern
-```python
-passed, delta, _ = compare_value(actual, expected, TOL_*, "name", "eV")
-if not passed: failures.append(...)
-sys.exit(1 if failures else 0)
-```
+## Context triggers
 
-### Figure output
-- All figures: `matplotlib.use("Agg")` (headless)
-- Saved to `docs/lecture/figures/lecture_XX_*.png` at 300 dpi
-- `fig.tight_layout()` always called before save
-
-### Config sourcing
-Most scripts reference pre-existing TOML configs from `tests/regression/configs/`. Exceptions: L07 (SC) and L11 (convergence) generate configs inline with template strings.
-
-## Plotting Subdirectory
-
-| File | Lines | Purpose |
-|------|------:|---------|
-| `plotting/generate_all_figures.py` | ~6800 | Master figure generator: 90+ publication figures. Independent parser infrastructure. CLI: `--skip-build`, `--only FIG ...` |
-| `plotting/generate_benchmark_figures.py` | ~180 | 4 benchmark figures from pre-existing data (no Fortran execution) |
-
-## Other Scripts
-
-| File | Lines | Purpose |
-|------|------:|---------|
-| `generate_all_figures.py` | ~140 | Legacy orchestrator: runs 4 topology verification scripts, generates 4 figures |
-| `convert_cfg_to_toml.py` | ~800 | Converts legacy `.cfg` to TOML. Single file or `--batch` directory mode |
-
-## Anti-patterns
-
-- Never hardcode executable paths — use `BUILD_DIR / "src" / "name"` via `run_exe()`
-- Never generate TOML configs inline except for convergence sweeps (L07, L11 pattern)
-- Never skip `sys.exit(1)` on failures — CI depends on exit codes
-- Never use `plt.show()` — always `matplotlib.use("Agg")` and save to file
-
-## Related Context
-
-- Shared infrastructure: `tests/integration/star_helpers.py` and `tests/integration/convergence_helpers.py`
-- Integration tests: `tests/integration/AGENTS.md`
-- Regression configs: `tests/regression/configs/`
-- Output figures: `docs/lecture/figures/` and `docs/figures/`
+- When changing a numerical assertion or parser, read
+  `tests/integration/AGENTS.md` and the relevant helper implementation before
+  adding a local tolerance or parser.
+- When changing a lecture's physics setup, read
+  `src/physics/AGENTS.md` and the corresponding regression configuration.
+- When changing figure destinations or plotting orchestration, inspect the
+  actual script's output paths and the relevant documentation under `docs/`;
+  do not infer a global dpi/path policy from another lecture.

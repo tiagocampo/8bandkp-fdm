@@ -1,7 +1,8 @@
 module eigensolver
 
   use definitions, only: dp
-  use sparse_matrices, only: csr_matrix, csr_free, csr_build_from_coo, csr_to_dense_work
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  use sparse_matrices, only: csr_matrix, csr_free, csr_to_dense_work, csr_spmv, dense_to_csr
   use linalg, only: zheevx, zheev
 #ifdef USE_MKL_FEAST
   use linalg, only: feastinit, zfeast_hcsrev
@@ -18,10 +19,20 @@ module eigensolver
 #ifdef USE_MKL_FEAST
   public :: feast_solver_t
 #endif
-  public :: make_eigensolver
+  public :: make_eigensolver, solve_dense_index_inplace
   public :: eigensolver_config_validate
   public :: reconcile_band_slice
+  public :: select_certified_dense_eigenpairs
+  public :: select_certified_sparse_eigenpairs
+  public :: select_certified_wire_eigenpairs
+  public :: certify_dense_eigenpairs
+  public :: certify_sparse_eigenpairs
   public :: EIGEN_MODE_FULL, EIGEN_MODE_INDEX, EIGEN_MODE_ENERGY
+  public :: EIGEN_PROVENANCE_UNKNOWN, EIGEN_PROVENANCE_FULL, EIGEN_PROVENANCE_INDEX
+  public :: EIGEN_PROVENANCE_ENERGY
+  public :: EIGEN_STATUS_UNSET, EIGEN_STATUS_CONVERGED, EIGEN_STATUS_WARNING
+  public :: EIGEN_STATUS_INVALID, EIGEN_STATUS_NUMERICAL_FAILURE, EIGEN_STATUS_FAILED
+  public :: EIGEN_RESIDUAL_TOL, EIGEN_NUMERICAL_TOL
 
   ! ------------------------------------------------------------------
   ! Mode constants for eigensolver dispatch.
@@ -29,6 +40,25 @@ module eigensolver
   integer, parameter :: EIGEN_MODE_FULL   = 1  ! all eigenvalues
   integer, parameter :: EIGEN_MODE_INDEX  = 2  ! eigenvalues il:iu
   integer, parameter :: EIGEN_MODE_ENERGY = 3  ! eigenvalues in [emin, emax]
+
+  ! ------------------------------------------------------------------
+  ! Result provenance and acceptance status.  Provenance is carried by
+  ! the result itself; consumers must not infer it from nev_found.
+  ! ------------------------------------------------------------------
+  integer, parameter :: EIGEN_PROVENANCE_UNKNOWN = 0
+  integer, parameter :: EIGEN_PROVENANCE_FULL    = 1
+  integer, parameter :: EIGEN_PROVENANCE_INDEX   = 2
+  integer, parameter :: EIGEN_PROVENANCE_ENERGY  = 3
+
+  integer, parameter :: EIGEN_STATUS_UNSET             = 0
+  integer, parameter :: EIGEN_STATUS_CONVERGED         = 1
+  integer, parameter :: EIGEN_STATUS_WARNING           = 2
+  integer, parameter :: EIGEN_STATUS_INVALID           = 3
+  integer, parameter :: EIGEN_STATUS_NUMERICAL_FAILURE = 4
+  integer, parameter :: EIGEN_STATUS_FAILED            = 5
+
+  real(kind=dp), parameter :: EIGEN_RESIDUAL_TOL = 1.0e-10_dp
+  real(kind=dp), parameter :: EIGEN_NUMERICAL_TOL = 1.0e-10_dp
 
   ! ------------------------------------------------------------------
   ! Energy-window authority (ADR 0005, issue #03).
@@ -79,12 +109,33 @@ module eigensolver
   ! Result from sparse eigensolver.
   ! ------------------------------------------------------------------
   type :: eigensolver_result
+    integer                       :: matrix_dimension = 0
     integer                       :: nev_found = 0
+    integer                       :: returned_count = 0
     integer                       :: m0_used = 0
     real(kind=dp), allocatable    :: eigenvalues(:)
     complex(kind=dp), allocatable :: eigenvectors(:,:)
+    integer, allocatable           :: global_indices(:)
     integer                       :: iterations = 0
     logical                       :: converged = .false.
+    integer                       :: provenance = EIGEN_PROVENANCE_UNKNOWN
+    integer                       :: requested_mode = 0
+    integer                       :: requested_il = 0
+    integer                       :: requested_iu = 0
+    integer                       :: requested_count = 0
+    real(kind=dp)                 :: requested_emin = 0.0_dp
+    real(kind=dp)                 :: requested_emax = 0.0_dp
+    integer                       :: returned_il = 0
+    integer                       :: returned_iu = 0
+    integer                       :: status_quality = EIGEN_STATUS_UNSET
+    integer                       :: backend_info = 0
+    logical                       :: selection_complete = .false.
+    logical                       :: numerically_certified = .false.
+    real(kind=dp)                 :: max_scaled_residual = huge(1.0_dp)
+    real(kind=dp)                 :: max_normalization_error = huge(1.0_dp)
+    real(kind=dp)                 :: max_orthogonality_error = huge(1.0_dp)
+    character(len=32)             :: backend_name = ''
+    character(len=512)            :: diagnostic = ''
     logical                       :: was_freed = .false.
   contains
     final :: eigensolver_result_finalize
@@ -219,6 +270,18 @@ contains
     feast_workspace_matches_pattern = .true.
   end function feast_workspace_matches_pattern
 
+  logical function csr_values_finite(matrix) result(ok)
+    type(csr_matrix), intent(in) :: matrix
+    integer :: k
+    ok = .false.
+    if (.not. allocated(matrix%values)) return
+    do k = 1, size(matrix%values)
+      if (.not. ieee_is_finite(real(matrix%values(k), dp)) .or. &
+          .not. ieee_is_finite(aimag(matrix%values(k)))) return
+    end do
+    ok = .true.
+  end function csr_values_finite
+
 #ifdef USE_MKL_FEAST
   ! ==================================================================
   ! MKL FEAST wrapper for complex Hermitian CSR matrix.
@@ -247,12 +310,26 @@ contains
     ! Retry loop for info=3 (subspace too small)
     integer, parameter :: MAX_RETRY = 3
     integer :: retry, M0_initial
+    character(len=512) :: message
     logical :: cache_is_fresh
 
     N = H_csr%nrows
+    call initialize_result_metadata(result, config, N, 'FEAST')
     if (N <= 0) then
-      result%converged = .false.
-      result%nev_found = 0
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+        'FEAST received an empty CSR matrix')
+      return
+    end if
+    if (.not. csr_values_finite(H_csr)) then
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, 'FEAST matrix values must be finite')
+      return
+    end if
+    if (.not. ieee_is_finite(config%emin) .or. .not. ieee_is_finite(config%emax)) then
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, 'invalid FEAST ENERGY window: bounds must be finite')
+      return
+    end if
+    if (config%emin >= config%emax) then
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, 'invalid FEAST ENERGY window: emin must be less than emax')
       return
     end if
 
@@ -397,17 +474,21 @@ contains
 
     result%iterations = loop
     result%m0_used = M0
-    result%converged = (info == 0) .or. (info == 2)
+    result%backend_info = info
+    result%converged = info == 0
+    if (info == 0) then
+      result%status_quality = EIGEN_STATUS_CONVERGED
+    else if (info == 2) then
+      result%status_quality = EIGEN_STATUS_WARNING
+    else
+      result%status_quality = EIGEN_STATUS_FAILED
+    end if
 
     ! Persist the subspace size that actually produced a converged solve, so
     ! the next call can seed from it and avoid re-paying the retry tax. The
     ! energy window is fixed across a k-sweep, so the needed subspace is
     ! ~constant; seeding avoids repeated info=3 retries without changing which
     ! eigenpairs FEAST returns.
-    if (present(fw)) then
-      if (result%converged) fw%last_successful_m0 = M0
-    end if
-
     if (info < 0) then
       print *, 'FEAST error: info =', info
     else if (info == 2) then
@@ -422,24 +503,77 @@ contains
       end if
     end if
 
-    ! info=3 (subspace too small even after retries) still returns the
-    ! converged-so-far spectrum: M eigenvalues with converged=.false. The wide
-    ! auto/Gershgorin window holds the full spectrum, so these are the correct
-    ! LOWEST M bands — what band-structure sweeps and g-factor need. Callers
-    ! requiring genuine full convergence gate on result%converged (g-factor,
-    ! SC loop). Do NOT zero nev_found on info=3: it discards correct low bands
-    ! and breaks the sweeps (review #3 was a non-bug — reverted).
-    if (M > 0 .and. M <= M0 .and. info >= 0) then
-      result%nev_found = M
-      allocate(result%eigenvalues(M))
-      allocate(result%eigenvectors(N, M))
-      do i = 1, M
-        result%eigenvalues(i) = E(i)
-        result%eigenvectors(:, i) = X(:, i)
-      end do
-      call sort_eigenpairs_ascending(result%eigenvalues, result%eigenvectors)
-    else
-      result%nev_found = 0
+    ! FEAST's warning and failure statuses are never strict results.  Keep
+    ! the backend info and retry context in the result diagnostic, but discard
+    ! the converged-so-far arrays so no consumer can continue positionally.
+    if (info /= 0) then
+      if (info == 2) then
+        result%diagnostic = 'FEAST warning status: info=2 (maximum iterations reached)'
+        call mark_result_failure(result, EIGEN_STATUS_WARNING, trim(result%diagnostic))
+      else if (info == 3) then
+        result%diagnostic = 'FEAST incomplete after retries: info=3 (subspace too small)'
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(result%diagnostic))
+      else
+        write(result%diagnostic, '(A,I0)') 'FEAST backend failure: info=', info
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(result%diagnostic))
+      end if
+      deallocate(E, X, res)
+      return
+    end if
+
+    if (M <= 0 .or. M > M0) then
+      call mark_result_failure(result, EIGEN_STATUS_FAILED, &
+        'FEAST returned an invalid eigenpair count after convergence')
+      deallocate(E, X, res)
+      return
+    end if
+
+    ! info=0 certifies FEAST convergence for the eigenpairs it found.  A
+    ! FULL result must cover the complete matrix, while an ENERGY result
+    ! may intentionally be a partial spectrum only when its exact requested
+    ! count is returned.  Wire consumers apply the stronger energy-window
+    ! identity check before branch tracking; no consumer may infer a count
+    ! from a partial result.
+    if (M < N) then
+      if (config%mode /= EIGEN_MODE_ENERGY .or. (config%nev > 0 .and. M /= config%nev)) then
+        write(message, '(A,I0,A,I0,A)') &
+          'FEAST incomplete: info=0 returned ', M, ' of ', N, &
+          ' eigenpairs and not the exact ENERGY count'
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(message))
+        deallocate(E, X, res)
+        return
+      end if
+    end if
+
+    result%nev_found = M
+    result%returned_count = M
+    allocate(result%eigenvalues(M))
+    allocate(result%eigenvectors(N, M))
+    do i = 1, M
+      result%eigenvalues(i) = E(i)
+      result%eigenvectors(:, i) = X(:, i)
+    end do
+    call sort_eigenpairs_ascending(result%eigenvalues, result%eigenvectors)
+
+    ! For a complete result, cardinality proves global identity.  For an
+    ! exact ENERGY subset, the result carries only the ordered states in the
+    ! configured window; their local order is intentionally not treated as a
+    ! global-index band slice by the wire selector.
+    allocate(result%global_indices(M))
+    do i = 1, M
+      result%global_indices(i) = i
+    end do
+    result%returned_il = 1
+    result%returned_iu = M
+    result%selection_complete = .true.
+    call certify_sparse_result_numerics(H_csr, result)
+    if (result%selection_complete .and. result%numerically_certified) then
+      if (present(fw)) fw%last_successful_m0 = M0
+      if (M == N) then
+        result%diagnostic = 'FEAST result converged with complete global provenance'
+      else
+        result%diagnostic = 'FEAST ENERGY result converged with exact requested count'
+      end if
     end if
 
     deallocate(E, X, res)
@@ -475,6 +609,10 @@ contains
       diag_val = 0.0_dp
       row_sum = 0.0_dp
       do k = H_csr%rowptr(row), H_csr%rowptr(row + 1) - 1
+        if (.not. ieee_is_finite(real(H_csr%values(k), dp)) .or. &
+            .not. ieee_is_finite(aimag(H_csr%values(k)))) then
+          error stop 'auto_compute_energy_window: matrix values must be finite'
+        end if
         if (H_csr%colind(k) == row) then
           diag_val = real(H_csr%values(k), kind=dp)
         else
@@ -597,8 +735,1157 @@ contains
       emax_out =  1.0_dp
       return
     end if
+    if (.not. all(ieee_is_finite(evals))) then
+      error stop 'apply_solver_window: eigenvalues must be finite'
+    end if
     call asw_apply_margin(minval(evals), maxval(evals), emin_out, emax_out)
   end subroutine asw_evals
+
+  ! ==================================================================
+  ! Initialize the public result contract before a backend call.
+  ! ==================================================================
+  subroutine initialize_result_metadata(result, config, n, backend)
+    type(eigensolver_result), intent(out) :: result
+    type(eigensolver_config), intent(in) :: config
+    integer, intent(in) :: n
+    character(len=*), intent(in) :: backend
+
+    result%was_freed = .false.
+    result%matrix_dimension = n
+    result%backend_name = ''
+    result%backend_name(1:min(len(result%backend_name), len_trim(backend))) = &
+      backend(1:min(len(result%backend_name), len_trim(backend)))
+    result%requested_mode = config%mode
+    result%requested_emin = config%emin
+    result%requested_emax = config%emax
+    result%requested_il = 0
+    result%requested_iu = 0
+    result%requested_count = 0
+    result%provenance = EIGEN_PROVENANCE_UNKNOWN
+    select case (config%mode)
+    case (EIGEN_MODE_FULL)
+      result%provenance = EIGEN_PROVENANCE_FULL
+      result%requested_il = 1
+      result%requested_iu = n
+      result%requested_count = n
+    case (EIGEN_MODE_INDEX)
+      result%provenance = EIGEN_PROVENANCE_INDEX
+      result%requested_il = config%il
+      result%requested_iu = config%iu
+      if (config%iu >= config%il) then
+        result%requested_count = config%iu - config%il + 1
+      end if
+    case (EIGEN_MODE_ENERGY)
+      result%provenance = EIGEN_PROVENANCE_ENERGY
+      result%requested_count = max(0, config%nev)
+    end select
+
+    result%nev_found = 0
+    result%returned_count = 0
+    result%returned_il = 0
+    result%returned_iu = 0
+    result%m0_used = 0
+    result%iterations = 0
+    result%converged = .false.
+    result%selection_complete = .false.
+    result%numerically_certified = .false.
+    result%max_scaled_residual = huge(1.0_dp)
+    result%max_normalization_error = huge(1.0_dp)
+    result%max_orthogonality_error = huge(1.0_dp)
+    result%status_quality = EIGEN_STATUS_UNSET
+    result%backend_info = 0
+    result%diagnostic = ''
+    if (allocated(result%eigenvalues)) deallocate(result%eigenvalues)
+    if (allocated(result%eigenvectors)) deallocate(result%eigenvectors)
+    if (allocated(result%global_indices)) deallocate(result%global_indices)
+  end subroutine initialize_result_metadata
+
+  ! ==================================================================
+  ! Mark a backend result as a hard failure and discard partial arrays.
+  ! ==================================================================
+  subroutine mark_result_failure(result, status, message)
+    type(eigensolver_result), intent(inout) :: result
+    integer, intent(in) :: status
+    character(len=*), intent(in) :: message
+
+    result%status_quality = status
+    result%converged = .false.
+    result%selection_complete = .false.
+    result%numerically_certified = .false.
+    result%provenance = EIGEN_PROVENANCE_UNKNOWN
+    result%nev_found = 0
+    result%returned_count = 0
+    result%returned_il = 0
+    result%returned_iu = 0
+    result%diagnostic = trim(message)
+    if (allocated(result%eigenvalues)) deallocate(result%eigenvalues)
+    if (allocated(result%eigenvectors)) deallocate(result%eigenvectors)
+    if (allocated(result%global_indices)) deallocate(result%global_indices)
+  end subroutine mark_result_failure
+
+  logical function complex_is_finite(value)
+    complex(kind=dp), intent(in) :: value
+
+    complex_is_finite = ieee_is_finite(real(value, kind=dp)) .and. &
+      ieee_is_finite(aimag(value))
+  end function complex_is_finite
+
+  ! ==================================================================
+  ! Check dense eigenpairs against the matrix held by the caller.
+  ! ==================================================================
+  subroutine certify_dense_result_numerics(H, result)
+    complex(kind=dp), contiguous, intent(in) :: H(:,:)
+    type(eigensolver_result), intent(inout) :: result
+
+    integer :: i, j, n, m
+    real(kind=dp) :: matrix_scale, vector_norm, residual_norm, denominator
+    real(kind=dp) :: residual_error, normalization_error, orthogonality_error
+    complex(kind=dp), allocatable :: residual(:)
+    logical :: status_failed, residual_failed, normalization_failed, orthogonality_failed
+    character(len=256) :: failed_gates
+
+    result%max_scaled_residual = 0.0_dp
+    result%max_normalization_error = 0.0_dp
+    result%max_orthogonality_error = 0.0_dp
+    result%numerically_certified = .false.
+
+    n = size(H, 1)
+    m = result%nev_found
+    if (size(H, 2) /= n .or. m < 0 .or. .not. allocated(result%eigenvalues) .or. &
+        .not. allocated(result%eigenvectors) .or. .not. allocated(result%global_indices)) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'dense eigenpair storage is incomplete for certification')
+      return
+    end if
+    if (size(result%eigenvalues) /= m .or. size(result%eigenvectors, 1) /= n .or. &
+        size(result%eigenvectors, 2) /= m .or. size(result%global_indices) /= m) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'dense eigenpair dimensions are inconsistent for certification')
+      return
+    end if
+
+    do j = 1, n
+      do i = 1, n
+        if (.not. complex_is_finite(H(i, j))) then
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'dense eigenpair numerical certification failed: non-finite matrix value')
+          return
+        end if
+      end do
+    end do
+    do i = 1, m
+      if (.not. ieee_is_finite(result%eigenvalues(i))) then
+        call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+          'dense eigenpair numerical certification failed: non-finite eigenvalue')
+        return
+      end if
+      do j = 1, n
+        if (.not. complex_is_finite(result%eigenvectors(j, i))) then
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'dense eigenpair numerical certification failed: non-finite eigenvector')
+          return
+        end if
+      end do
+    end do
+
+    if (m == 0) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'dense eigenpair result is empty for certification')
+      return
+    end if
+
+    matrix_scale = max(1.0_dp, maxval(sum(abs(H), dim=1)))
+    if (.not. ieee_is_finite(matrix_scale)) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'dense eigenpair numerical certification failed: non-finite matrix scale')
+      return
+    end if
+    allocate(residual(n))
+    do i = 1, m
+      vector_norm = sqrt(sum(abs(result%eigenvectors(:, i))**2))
+      residual = matmul(H, result%eigenvectors(:, i)) - &
+        result%eigenvalues(i) * result%eigenvectors(:, i)
+      residual_norm = sqrt(sum(abs(residual)**2))
+      denominator = max(1.0_dp, matrix_scale * vector_norm + &
+        abs(result%eigenvalues(i)) * vector_norm)
+      residual_error = residual_norm / denominator
+      normalization_error = abs(vector_norm - 1.0_dp)
+      if (.not. ieee_is_finite(vector_norm) .or. .not. ieee_is_finite(residual_norm) .or. &
+          .not. ieee_is_finite(denominator) .or. .not. ieee_is_finite(residual_error) .or. &
+          .not. ieee_is_finite(normalization_error)) then
+        deallocate(residual)
+        call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+          'dense eigenpair numerical certification failed: non-finite residual metric')
+        return
+      end if
+      result%max_scaled_residual = max(result%max_scaled_residual, residual_error)
+      result%max_normalization_error = max(result%max_normalization_error, normalization_error)
+    end do
+
+    do i = 1, m - 1
+      do j = i + 1, m
+        orthogonality_error = abs(dot_product(result%eigenvectors(:, i), &
+          result%eigenvectors(:, j)))
+        if (.not. ieee_is_finite(orthogonality_error)) then
+          deallocate(residual)
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'dense eigenpair numerical certification failed: non-finite orthogonality metric')
+          return
+        end if
+        result%max_orthogonality_error = max(result%max_orthogonality_error, &
+          orthogonality_error)
+      end do
+    end do
+    deallocate(residual)
+
+    status_failed = result%status_quality /= EIGEN_STATUS_CONVERGED
+    residual_failed = result%max_scaled_residual > EIGEN_RESIDUAL_TOL
+    normalization_failed = result%max_normalization_error > EIGEN_NUMERICAL_TOL
+    orthogonality_failed = result%max_orthogonality_error > EIGEN_NUMERICAL_TOL
+    result%numerically_certified = result%status_quality == EIGEN_STATUS_CONVERGED .and. &
+      .not. residual_failed .and. .not. normalization_failed .and. &
+      .not. orthogonality_failed
+    if (.not. result%numerically_certified) then
+      failed_gates = ''
+      if (status_failed) then
+        failed_gates = 'solver status gate failed'
+      end if
+      if (residual_failed) then
+        if (len_trim(failed_gates) > 0) failed_gates = trim(failed_gates) // '; '
+        failed_gates = trim(failed_gates) // 'residual gate failed'
+      end if
+      if (normalization_failed) then
+        if (len_trim(failed_gates) > 0) failed_gates = trim(failed_gates) // '; '
+        failed_gates = trim(failed_gates) // 'normalization gate failed'
+      end if
+      if (orthogonality_failed) then
+        if (len_trim(failed_gates) > 0) failed_gates = trim(failed_gates) // '; '
+        failed_gates = trim(failed_gates) // 'orthogonality gate failed'
+      end if
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'dense eigenpair numerical certification failed: ' // trim(failed_gates))
+    end if
+  end subroutine certify_dense_result_numerics
+
+  ! ==================================================================
+  ! Check sparse eigenpairs against the CSR matrix held by the caller.
+  ! The gate deliberately uses the repository CSR SpMV primitive so the
+  ! accepted result is tested against the exact operator FEAST consumed.
+  ! ==================================================================
+  subroutine certify_sparse_result_numerics(H, result)
+    type(csr_matrix), intent(in) :: H
+    type(eigensolver_result), intent(inout) :: result
+
+    integer :: i, j, k, row, n, m
+    real(kind=dp) :: matrix_scale, row_sum, vector_norm, residual_norm
+    real(kind=dp) :: denominator, residual_error, normalization_error
+    real(kind=dp) :: orthogonality_error
+    complex(kind=dp), allocatable :: action(:), residual(:)
+    logical :: status_failed, residual_failed, normalization_failed
+    logical :: orthogonality_failed
+    character(len=256) :: failed_gates
+
+    result%max_scaled_residual = 0.0_dp
+    result%max_normalization_error = 0.0_dp
+    result%max_orthogonality_error = 0.0_dp
+    result%numerically_certified = .false.
+
+    n = H%nrows
+    m = result%nev_found
+    if (n <= 0 .or. H%ncols /= n .or. .not. allocated(H%rowptr) .or. &
+        .not. allocated(H%colind) .or. .not. allocated(H%values)) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'sparse operator storage is incomplete for certification')
+      return
+    end if
+    if (size(H%rowptr) /= n + 1 .or. size(H%colind) /= H%nnz .or. &
+        size(H%values) /= H%nnz) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'sparse operator dimensions are inconsistent for certification')
+      return
+    end if
+    do i = 1, n + 1
+      if (H%rowptr(i) < 1 .or. H%rowptr(i) > H%nnz + 1) then
+        call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+          'sparse operator CSR row pointers are out of bounds')
+        return
+      end if
+    end do
+    do i = 1, n
+      if (H%rowptr(i) > H%rowptr(i + 1)) then
+        call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+          'sparse operator CSR row pointers are not monotone')
+        return
+      end if
+    end do
+    if (H%rowptr(1) /= 1 .or. H%rowptr(n + 1) /= H%nnz + 1) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'sparse operator CSR row pointers have invalid endpoints')
+      return
+    end if
+    do k = 1, H%nnz
+      if (H%colind(k) < 1 .or. H%colind(k) > n) then
+        call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+          'sparse operator CSR column index is out of bounds')
+        return
+      end if
+    end do
+    if (m <= 0 .or. .not. allocated(result%eigenvalues) .or. &
+        .not. allocated(result%eigenvectors)) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'sparse eigenpair storage is incomplete for certification')
+      return
+    end if
+    if (size(result%eigenvalues) /= m .or. size(result%eigenvectors, 1) /= n .or. &
+        size(result%eigenvectors, 2) /= m) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'sparse eigenpair dimensions are inconsistent for certification')
+      return
+    end if
+
+    matrix_scale = 1.0_dp
+    do row = 1, n
+      row_sum = 0.0_dp
+      do k = H%rowptr(row), H%rowptr(row + 1) - 1
+        if (.not. complex_is_finite(H%values(k))) then
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'sparse eigenpair numerical certification failed: non-finite CSR value')
+          return
+        end if
+        row_sum = row_sum + abs(H%values(k))
+        if (.not. ieee_is_finite(row_sum)) then
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'sparse eigenpair numerical certification failed: non-finite CSR row scale')
+          return
+        end if
+      end do
+      matrix_scale = max(matrix_scale, row_sum)
+    end do
+    if (.not. ieee_is_finite(matrix_scale)) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'sparse eigenpair numerical certification failed: non-finite CSR matrix scale')
+      return
+    end if
+
+    allocate(action(n), residual(n))
+    do i = 1, m
+      if (.not. ieee_is_finite(result%eigenvalues(i))) then
+        deallocate(action, residual)
+        call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+          'sparse eigenpair numerical certification failed: non-finite eigenvalue')
+        return
+      end if
+      do row = 1, n
+        if (.not. complex_is_finite(result%eigenvectors(row, i))) then
+          deallocate(action, residual)
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'sparse eigenpair numerical certification failed: non-finite eigenvector')
+          return
+        end if
+      end do
+      action = cmplx(0.0_dp, 0.0_dp, kind=dp)
+      call csr_spmv(H, result%eigenvectors(:, i), action, &
+        cmplx(1.0_dp, 0.0_dp, kind=dp), cmplx(0.0_dp, 0.0_dp, kind=dp))
+      do row = 1, n
+        if (.not. complex_is_finite(action(row))) then
+          deallocate(action, residual)
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'sparse eigenpair numerical certification failed: non-finite operator action')
+          return
+        end if
+      end do
+      residual = action - result%eigenvalues(i) * result%eigenvectors(:, i)
+      do row = 1, n
+        if (.not. complex_is_finite(residual(row))) then
+          deallocate(action, residual)
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'sparse eigenpair numerical certification failed: non-finite residual')
+          return
+        end if
+      end do
+      vector_norm = sqrt(sum(abs(result%eigenvectors(:, i))**2))
+      residual_norm = sqrt(sum(abs(residual)**2))
+      denominator = max(1.0_dp, matrix_scale * vector_norm + &
+        abs(result%eigenvalues(i)) * vector_norm)
+      residual_error = residual_norm / denominator
+      normalization_error = abs(vector_norm - 1.0_dp)
+      if (.not. ieee_is_finite(vector_norm) .or. .not. ieee_is_finite(residual_norm) .or. &
+          .not. ieee_is_finite(denominator) .or. .not. ieee_is_finite(residual_error) .or. &
+          .not. ieee_is_finite(normalization_error)) then
+        deallocate(action, residual)
+        call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+          'sparse eigenpair numerical certification failed: non-finite residual metric')
+        return
+      end if
+      result%max_scaled_residual = max(result%max_scaled_residual, residual_error)
+      result%max_normalization_error = max(result%max_normalization_error, normalization_error)
+    end do
+
+    do i = 1, m - 1
+      do j = i + 1, m
+        orthogonality_error = abs(dot_product(result%eigenvectors(:, i), &
+          result%eigenvectors(:, j)))
+        if (.not. ieee_is_finite(orthogonality_error)) then
+          deallocate(action, residual)
+          call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+            'sparse eigenpair numerical certification failed: non-finite orthogonality metric')
+          return
+        end if
+        result%max_orthogonality_error = max(result%max_orthogonality_error, &
+          orthogonality_error)
+      end do
+    end do
+    deallocate(action, residual)
+
+    status_failed = result%status_quality /= EIGEN_STATUS_CONVERGED
+    residual_failed = result%max_scaled_residual > EIGEN_RESIDUAL_TOL
+    normalization_failed = result%max_normalization_error > EIGEN_NUMERICAL_TOL
+    orthogonality_failed = result%max_orthogonality_error > EIGEN_NUMERICAL_TOL
+    result%numerically_certified = result%status_quality == EIGEN_STATUS_CONVERGED .and. &
+      .not. residual_failed .and. .not. normalization_failed .and. &
+      .not. orthogonality_failed
+    if (.not. result%numerically_certified) then
+      failed_gates = ''
+      if (status_failed) failed_gates = 'solver status gate failed'
+      if (residual_failed) then
+        if (len_trim(failed_gates) > 0) failed_gates = trim(failed_gates) // '; '
+        failed_gates = trim(failed_gates) // 'residual gate failed'
+      end if
+      if (normalization_failed) then
+        if (len_trim(failed_gates) > 0) failed_gates = trim(failed_gates) // '; '
+        failed_gates = trim(failed_gates) // 'normalization gate failed'
+      end if
+      if (orthogonality_failed) then
+        if (len_trim(failed_gates) > 0) failed_gates = trim(failed_gates) // '; '
+        failed_gates = trim(failed_gates) // 'orthogonality gate failed'
+      end if
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'sparse eigenpair numerical certification failed: ' // trim(failed_gates))
+    end if
+  end subroutine certify_sparse_result_numerics
+
+  ! ------------------------------------------------------------------
+  ! Re-certification adapters for callers that already own selected arrays.
+  ! Keep the numerical gate in one place: these wrappers populate the same
+  ! result contract consumed by the solver selectors, then return its metrics.
+  ! ------------------------------------------------------------------
+  subroutine certify_dense_eigenpairs(H, eigenvalues, eigenvectors, ok, diagnostic, &
+      max_residual, max_normalization, max_orthogonality)
+    complex(kind=dp), contiguous, intent(in) :: H(:,:)
+    real(kind=dp), contiguous, intent(in) :: eigenvalues(:)
+    complex(kind=dp), contiguous, intent(in) :: eigenvectors(:,:)
+    logical, intent(out) :: ok
+    character(len=*), intent(out) :: diagnostic
+    real(kind=dp), intent(out), optional :: max_residual, max_normalization, max_orthogonality
+
+    type(eigensolver_result) :: result
+    integer :: n, m, i
+
+    n = size(H, 1)
+    m = size(eigenvalues)
+    result%matrix_dimension = n
+    result%nev_found = m
+    result%returned_count = m
+    result%converged = .true.
+    result%selection_complete = .true.
+    result%status_quality = EIGEN_STATUS_CONVERGED
+    allocate(result%eigenvalues(m), result%eigenvectors(n, m), result%global_indices(m))
+    result%eigenvalues = eigenvalues
+    result%eigenvectors = eigenvectors
+    result%global_indices = [(i, i=1,m)]
+    call certify_dense_result_numerics(H, result)
+    ok = result%numerically_certified
+    diagnostic = result%diagnostic
+    if (present(max_residual)) max_residual = result%max_scaled_residual
+    if (present(max_normalization)) max_normalization = result%max_normalization_error
+    if (present(max_orthogonality)) max_orthogonality = result%max_orthogonality_error
+    call eigensolver_result_free(result)
+  end subroutine certify_dense_eigenpairs
+
+
+  subroutine certify_sparse_eigenpairs(H, eigenvalues, eigenvectors, ok, diagnostic, &
+      max_residual, max_normalization, max_orthogonality)
+    type(csr_matrix), intent(in) :: H
+    real(kind=dp), contiguous, intent(in) :: eigenvalues(:)
+    complex(kind=dp), contiguous, intent(in) :: eigenvectors(:,:)
+    logical, intent(out) :: ok
+    character(len=*), intent(out) :: diagnostic
+    real(kind=dp), intent(out), optional :: max_residual, max_normalization, max_orthogonality
+
+    type(eigensolver_result) :: result
+    integer :: n, m
+
+    n = H%nrows
+    m = size(eigenvalues)
+    result%matrix_dimension = n
+    result%nev_found = m
+    result%returned_count = m
+    result%converged = .true.
+    result%selection_complete = .true.
+    result%status_quality = EIGEN_STATUS_CONVERGED
+    allocate(result%eigenvalues(m), result%eigenvectors(n, m))
+    result%eigenvalues = eigenvalues
+    result%eigenvectors = eigenvectors
+    call certify_sparse_result_numerics(H, result)
+    ok = result%numerically_certified
+    diagnostic = result%diagnostic
+    if (present(max_residual)) max_residual = result%max_scaled_residual
+    if (present(max_normalization)) max_normalization = result%max_normalization_error
+    if (present(max_orthogonality)) max_orthogonality = result%max_orthogonality_error
+    call eigensolver_result_free(result)
+  end subroutine certify_sparse_eigenpairs
+
+  ! ==================================================================
+  ! Enforce the exact provenance shape promised by each selection mode.
+  ! ==================================================================
+  subroutine validate_result_provenance(result, n, valid, reason)
+    type(eigensolver_result), intent(in) :: result
+    integer, intent(in) :: n
+    logical, intent(out) :: valid
+    character(len=*), intent(out) :: reason
+
+    integer :: i, m, expected_count
+
+    valid = .false.
+    reason = ''
+    m = result%nev_found
+    if (result%provenance < EIGEN_PROVENANCE_FULL .or. &
+        result%provenance > EIGEN_PROVENANCE_ENERGY) then
+      reason = 'result provenance is unknown or invalid'
+      return
+    end if
+    if (result%requested_mode < EIGEN_MODE_FULL .or. &
+        result%requested_mode > EIGEN_MODE_ENERGY) then
+      reason = 'requested selection mode is unknown or invalid'
+      return
+    end if
+    if (result%returned_count /= m) then
+      reason = 'returned count does not match nev_found'
+      return
+    end if
+    if (.not. allocated(result%global_indices)) then
+      reason = 'global-index metadata does not match returned count'
+      return
+    end if
+    if (size(result%global_indices) /= m) then
+      reason = 'global-index metadata does not match returned count'
+      return
+    end if
+
+    select case (result%provenance)
+    case (EIGEN_PROVENANCE_FULL)
+      if (result%requested_mode /= EIGEN_MODE_FULL) then
+        reason = 'FULL provenance has a non-FULL requested mode'
+        return
+      end if
+      if (result%requested_il /= 1 .or. result%requested_iu /= n .or. &
+          result%requested_count /= n) then
+        reason = 'FULL provenance has an inconsistent requested range/count'
+        return
+      end if
+      if (m /= n .or. result%returned_il /= 1 .or. result%returned_iu /= n) then
+        reason = 'FULL provenance is not the complete global [1,N] result'
+        return
+      end if
+      do i = 1, n
+        if (result%global_indices(i) /= i) then
+          reason = 'FULL provenance global indices are not exactly [1,N]'
+          return
+        end if
+      end do
+
+    case (EIGEN_PROVENANCE_INDEX)
+      if (result%requested_mode /= EIGEN_MODE_INDEX) then
+        reason = 'INDEX provenance has a non-INDEX requested mode'
+        return
+      end if
+      if (result%requested_il < 1 .or. result%requested_iu < result%requested_il .or. &
+          result%requested_iu > n) then
+        reason = 'INDEX provenance has an invalid requested range'
+        return
+      end if
+      expected_count = result%requested_iu - result%requested_il + 1
+      if (result%requested_count /= expected_count .or. m /= expected_count .or. &
+          result%returned_il /= result%requested_il .or. &
+          result%returned_iu /= result%requested_iu) then
+        reason = 'INDEX provenance does not have the exact requested range/count'
+        return
+      end if
+      do i = 1, expected_count
+        if (result%global_indices(i) /= result%requested_il + i - 1) then
+          reason = 'INDEX provenance global indices are not exactly the requested range'
+          return
+        end if
+      end do
+
+    case (EIGEN_PROVENANCE_ENERGY)
+      if (result%requested_mode /= EIGEN_MODE_ENERGY) then
+        reason = 'ENERGY provenance has a non-ENERGY requested mode'
+        return
+      end if
+      if (.not. (result%requested_emin < result%requested_emax)) then
+        reason = 'ENERGY provenance has an invalid requested energy window'
+        return
+      end if
+      if (result%requested_count < 0) then
+        reason = 'ENERGY provenance has a negative requested count'
+        return
+      end if
+      if (m == 0) then
+        if (result%returned_il /= 0 .or. result%returned_iu /= 0) then
+          reason = 'empty ENERGY provenance has a nonempty returned range'
+          return
+        end if
+      else
+        if (result%returned_il < 1 .or. result%returned_iu > n .or. &
+            result%returned_iu - result%returned_il + 1 /= m) then
+          reason = 'ENERGY provenance has an inconsistent returned range/count'
+          return
+        end if
+        do i = 1, m
+          if (result%global_indices(i) /= result%returned_il + i - 1) then
+            reason = 'ENERGY provenance global indices are not contiguous'
+            return
+          end if
+          if (.not. (result%eigenvalues(i) >= result%requested_emin .and. &
+                     result%eigenvalues(i) <= result%requested_emax)) then
+            reason = 'ENERGY provenance contains a state outside its requested window'
+            return
+          end if
+        end do
+      end if
+    end select
+
+    valid = .true.
+  end subroutine validate_result_provenance
+
+  ! ==================================================================
+  ! Reject a selector input with one disposal policy.  Caller-invalid
+  ! windows/shapes may arrive before a solver has populated RESULT; in
+  ! that case retain the untouched result and only return a diagnostic.
+  ! A populated or failed solver result is made unconsumable, while the
+  ! certification metrics already recorded on it remain intact.
+  ! ==================================================================
+  subroutine reject_selector_result(result, requested_il, requested_iu, reason, &
+                                    diagnostic, context)
+    type(eigensolver_result), intent(inout) :: result
+    integer, intent(in) :: requested_il, requested_iu
+    character(len=*), intent(in) :: reason
+    character(len=*), intent(out) :: diagnostic
+    character(len=*), intent(in), optional :: context
+
+    integer :: failure_status
+
+    call compose_result_diagnostic(result, requested_il, requested_iu, reason, &
+      diagnostic, context)
+    if (.not. selector_result_is_populated(result)) return
+
+    failure_status = result%status_quality
+    if (failure_status == EIGEN_STATUS_UNSET .or. &
+        failure_status == EIGEN_STATUS_CONVERGED) then
+      failure_status = EIGEN_STATUS_INVALID
+    end if
+    call mark_result_failure(result, failure_status, trim(reason))
+  end subroutine reject_selector_result
+
+  logical function selector_result_is_populated(result)
+    type(eigensolver_result), intent(in) :: result
+
+    selector_result_is_populated = result%converged .or. result%selection_complete .or. &
+      result%numerically_certified .or. result%nev_found /= 0 .or. &
+      result%returned_count /= 0 .or. result%status_quality /= EIGEN_STATUS_UNSET .or. &
+      result%provenance /= EIGEN_PROVENANCE_UNKNOWN .or. &
+      allocated(result%eigenvalues) .or. allocated(result%eigenvectors) .or. &
+      allocated(result%global_indices) .or. len_trim(result%backend_name) > 0
+  end function selector_result_is_populated
+
+  ! ==================================================================
+  ! Dense-only consumer seam: certify a result and select an exact global
+  ! index window.  The result's global_indices are authoritative; the
+  ! returned count is never used to infer an offset.  CSR consumers have
+  ! separate contracts and do not call this routine.
+  ! ==================================================================
+  subroutine select_certified_dense_eigenpairs(H, result, requested_il, requested_iu, &
+                                         selected_values, selected_vectors, ok, diagnostic, context)
+    complex(kind=dp), contiguous, intent(in) :: H(:,:)
+    type(eigensolver_result), intent(inout) :: result
+    integer, intent(in) :: requested_il, requested_iu
+    real(kind=dp), allocatable, intent(out) :: selected_values(:)
+    complex(kind=dp), allocatable, intent(out) :: selected_vectors(:,:)
+    logical, intent(out) :: ok
+    character(len=*), intent(out) :: diagnostic
+    character(len=*), intent(in), optional :: context
+
+    integer :: i, j, n, m, target_count, found
+    logical :: present_target, provenance_valid
+    character(len=512) :: reason
+
+    ok = .false.
+    diagnostic = ''
+    n = size(H, 1)
+    if (size(H, 2) /= n) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'dense matrix is not square', diagnostic, context)
+      return
+    end if
+    if (requested_il < 1 .or. requested_iu < requested_il .or. requested_iu > n) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'invalid requested global index window', diagnostic, context)
+      return
+    end if
+    target_count = requested_iu - requested_il + 1
+    if (.not. result%converged .or. result%status_quality /= EIGEN_STATUS_CONVERGED) then
+      reason = 'solver status is not accepted: ' // trim(result%diagnostic)
+      call reject_selector_result(result, requested_il, requested_iu, reason, diagnostic, context)
+      return
+    end if
+    if (.not. result%selection_complete) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'selection provenance is incomplete', diagnostic, context)
+      return
+    end if
+
+    call certify_dense_result_numerics(H, result)
+    if (.not. result%numerically_certified) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        trim(result%diagnostic), diagnostic, context)
+      return
+    end if
+
+    m = result%nev_found
+    if (result%returned_count /= m .or. .not. allocated(result%global_indices) .or. &
+        .not. allocated(result%eigenvalues) .or. .not. allocated(result%eigenvectors)) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'returned spectrum metadata is incomplete', diagnostic, context)
+      return
+    end if
+    if (size(result%global_indices) /= m .or. size(result%eigenvalues) /= m .or. &
+        size(result%eigenvectors, 1) /= n .or. size(result%eigenvectors, 2) /= m) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'returned spectrum dimensions are inconsistent', diagnostic, context)
+      return
+    end if
+    call validate_result_provenance(result, n, provenance_valid, reason)
+    if (.not. provenance_valid) then
+      call reject_selector_result(result, requested_il, requested_iu, trim(reason), &
+        diagnostic, context)
+      return
+    end if
+    if (trim(result%backend_name) == 'FEAST' .and. &
+        result%provenance == EIGEN_PROVENANCE_ENERGY .and. &
+        (result%nev_found /= n .or. result%returned_il /= 1 .or. &
+         result%returned_iu /= n)) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'FEAST ENERGY result lacks full global coverage', diagnostic, context)
+      return
+    end if
+    if (result%provenance == EIGEN_PROVENANCE_INDEX) then
+      if (result%requested_il /= requested_il .or. result%requested_iu /= requested_iu) then
+        call reject_selector_result(result, requested_il, requested_iu, &
+          'INDEX provenance does not exactly match the consumer requested range', &
+          diagnostic, context)
+        return
+      end if
+    end if
+
+    if (m < target_count) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'under-delivery: returned fewer states than requested', diagnostic, context)
+      return
+    end if
+    do i = requested_il, requested_iu
+      present_target = .false.
+      do j = 1, m
+        if (result%global_indices(j) == i) then
+          present_target = .true.
+          exit
+        end if
+      end do
+      if (.not. present_target) then
+        write(reason, '(A,I0,A)') 'global index ', i, ' is missing from returned provenance'
+        call reject_selector_result(result, requested_il, requested_iu, &
+          trim(reason), diagnostic, context)
+        return
+      end if
+    end do
+
+    allocate(selected_values(target_count), selected_vectors(n, target_count))
+    do i = 1, target_count
+      found = 0
+      do j = 1, m
+        if (result%global_indices(j) == requested_il + i - 1) then
+          found = j
+          exit
+        end if
+      end do
+      selected_values(i) = result%eigenvalues(found)
+      selected_vectors(:, i) = result%eigenvectors(:, found)
+    end do
+    ok = .true.
+    diagnostic = 'certified eigenpairs selected for requested global window'
+  end subroutine select_certified_dense_eigenpairs
+
+  ! ==================================================================
+  ! Sparse consumer seam: certify a CSR result and select an exact global
+  ! index window.  FEAST ENERGY results are accepted only when their
+  ! provenance proves complete global coverage (normally the full
+  ! envelope spectrum); returned count alone is never an offset signal.
+  ! ==================================================================
+  subroutine select_certified_sparse_eigenpairs(H, result, requested_il, requested_iu, &
+                                         selected_values, selected_vectors, ok, diagnostic, context)
+    type(csr_matrix), intent(in) :: H
+    type(eigensolver_result), intent(inout) :: result
+    integer, intent(in) :: requested_il, requested_iu
+    real(kind=dp), allocatable, intent(out) :: selected_values(:)
+    complex(kind=dp), allocatable, intent(out) :: selected_vectors(:,:)
+    logical, intent(out) :: ok
+    character(len=*), intent(out) :: diagnostic
+    character(len=*), intent(in), optional :: context
+
+    integer :: i, j, n, m, target_count, found
+    logical :: present_target, provenance_valid
+    character(len=512) :: reason
+
+    ok = .false.
+    diagnostic = ''
+    n = H%nrows
+    if (H%ncols /= n) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'sparse matrix is not square', diagnostic, context)
+      return
+    end if
+    if (requested_il < 1 .or. requested_iu < requested_il .or. requested_iu > n) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'invalid requested global index window', diagnostic, context)
+      return
+    end if
+    target_count = requested_iu - requested_il + 1
+
+    if (.not. result%converged .or. result%status_quality /= EIGEN_STATUS_CONVERGED) then
+      reason = 'solver status is not accepted: ' // trim(result%diagnostic)
+      call reject_selector_result(result, requested_il, requested_iu, reason, diagnostic, context)
+      return
+    end if
+    if (.not. result%selection_complete) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'selection provenance is incomplete', diagnostic, context)
+      return
+    end if
+
+    call certify_sparse_result_numerics(H, result)
+    if (.not. result%numerically_certified) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        trim(result%diagnostic), diagnostic, context)
+      return
+    end if
+
+    m = result%nev_found
+    if (result%returned_count /= m .or. .not. allocated(result%global_indices) .or. &
+        .not. allocated(result%eigenvalues) .or. .not. allocated(result%eigenvectors)) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'returned spectrum metadata is incomplete', diagnostic, context)
+      return
+    end if
+    if (size(result%global_indices) /= m .or. size(result%eigenvalues) /= m .or. &
+        size(result%eigenvectors, 1) /= n .or. size(result%eigenvectors, 2) /= m) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'returned spectrum dimensions are inconsistent', diagnostic, context)
+      return
+    end if
+    call validate_result_provenance(result, n, provenance_valid, reason)
+    if (.not. provenance_valid) then
+      call reject_selector_result(result, requested_il, requested_iu, trim(reason), &
+        diagnostic, context)
+      return
+    end if
+    if (trim(result%backend_name) == 'FEAST' .and. &
+        result%provenance == EIGEN_PROVENANCE_ENERGY .and. &
+        (result%nev_found /= n .or. result%returned_il /= 1 .or. &
+         result%returned_iu /= n)) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'FEAST ENERGY result lacks full global coverage', diagnostic, context)
+      return
+    end if
+    if (result%provenance == EIGEN_PROVENANCE_INDEX) then
+      if (result%requested_il /= requested_il .or. result%requested_iu /= requested_iu) then
+        call reject_selector_result(result, requested_il, requested_iu, &
+          'INDEX provenance does not exactly match the consumer requested range', &
+          diagnostic, context)
+        return
+      end if
+    end if
+
+    if (m < target_count) then
+      call reject_selector_result(result, requested_il, requested_iu, &
+        'under-delivery: returned fewer states than requested', diagnostic, context)
+      return
+    end if
+    do i = requested_il, requested_iu
+      present_target = .false.
+      do j = 1, m
+        if (result%global_indices(j) == i) then
+          present_target = .true.
+          exit
+        end if
+      end do
+      if (.not. present_target) then
+        write(reason, '(A,I0,A)') 'global index ', i, ' is missing from returned provenance'
+        call reject_selector_result(result, requested_il, requested_iu, &
+          trim(reason), diagnostic, context)
+        return
+      end if
+    end do
+
+    allocate(selected_values(target_count), selected_vectors(n, target_count))
+    do i = 1, target_count
+      found = 0
+      do j = 1, m
+        if (result%global_indices(j) == requested_il + i - 1) then
+          found = j
+          exit
+        end if
+      end do
+      selected_values(i) = result%eigenvalues(found)
+      selected_vectors(:, i) = result%eigenvectors(:, found)
+    end do
+    ok = .true.
+    diagnostic = 'certified eigenpairs selected for requested global window'
+  end subroutine select_certified_sparse_eigenpairs
+
+  ! ==================================================================
+  ! Wire consumer seam: certify the exact public wire state set.
+  !
+  ! Wire owns a CSR Hamiltonian regardless of backend.  DENSE-LAPACK's
+  ! solve_sparse adapter and FEAST therefore meet here with the same CSR
+  ! numerical certification.  FULL selects explicit global indices
+  ! [1:expected_count], INDEX requires that exact DENSE range, and ENERGY
+  ! accepts the complete returned window only when its count and window
+  ! identity match the configured contract.  No positional prefix or
+  ! minimum-common-count fallback is allowed.
+  ! ==================================================================
+  subroutine select_certified_wire_eigenpairs(H, result, expected_count, expected_emin, &
+                                              expected_emax, selected_values, selected_vectors, &
+                                              ok, diagnostic, context)
+    type(csr_matrix), intent(in) :: H
+    type(eigensolver_result), intent(inout) :: result
+    integer, intent(in) :: expected_count
+    real(kind=dp), intent(in) :: expected_emin, expected_emax
+    real(kind=dp), allocatable, intent(out) :: selected_values(:)
+    complex(kind=dp), allocatable, intent(out) :: selected_vectors(:,:)
+    logical, intent(out) :: ok
+    character(len=*), intent(out) :: diagnostic
+    character(len=*), intent(in), optional :: context
+
+    integer :: i, j, n, m, found
+    logical :: provenance_valid
+    character(len=512) :: reason
+
+    ok = .false.
+    diagnostic = ''
+    n = H%nrows
+    if (H%ncols /= n) then
+      call reject_selector_result(result, 1, expected_count, &
+        'wire CSR operator is not square', diagnostic, context)
+      return
+    end if
+    if (expected_count < 1 .or. expected_count > n) then
+      call reject_selector_result(result, 1, expected_count, &
+        'wire requested count is outside the CSR matrix dimension', diagnostic, context)
+      return
+    end if
+    if (.not. result%converged .or. result%status_quality /= EIGEN_STATUS_CONVERGED) then
+      reason = 'solver status is not accepted: ' // trim(result%diagnostic)
+      call reject_selector_result(result, 1, expected_count, reason, diagnostic, context)
+      return
+    end if
+    if (.not. result%selection_complete) then
+      call reject_selector_result(result, 1, expected_count, &
+        'wire solver selection provenance is incomplete', diagnostic, context)
+      return
+    end if
+
+    call certify_sparse_result_numerics(H, result)
+    if (.not. result%numerically_certified) then
+      call reject_selector_result(result, 1, expected_count, trim(result%diagnostic), &
+        diagnostic, context)
+      return
+    end if
+
+    m = result%nev_found
+    if (result%returned_count /= m .or. .not. allocated(result%eigenvalues) .or. &
+        .not. allocated(result%eigenvectors) .or. .not. allocated(result%global_indices)) then
+      call reject_selector_result(result, 1, expected_count, &
+        'wire solver returned incomplete spectrum storage', diagnostic, context)
+      return
+    end if
+    if (size(result%eigenvalues) /= m .or. size(result%eigenvectors, 1) /= n .or. &
+        size(result%eigenvectors, 2) /= m .or. size(result%global_indices) /= m) then
+      call reject_selector_result(result, 1, expected_count, &
+        'wire solver returned inconsistent spectrum dimensions', diagnostic, context)
+      return
+    end if
+    call validate_result_provenance(result, n, provenance_valid, reason)
+    if (.not. provenance_valid) then
+      call reject_selector_result(result, 1, expected_count, trim(reason), diagnostic, context)
+      return
+    end if
+
+    select case (result%requested_mode)
+    case (EIGEN_MODE_FULL)
+      if (result%provenance /= EIGEN_PROVENANCE_FULL .or. m /= n) then
+        call reject_selector_result(result, 1, expected_count, &
+          'wire FULL result is not a complete global spectrum', diagnostic, context)
+        return
+      end if
+      allocate(selected_values(expected_count), selected_vectors(n, expected_count))
+      do i = 1, expected_count
+        found = 0
+        do j = 1, m
+          if (result%global_indices(j) == i) then
+            found = j
+            exit
+          end if
+        end do
+        if (found == 0) then
+          deallocate(selected_values, selected_vectors)
+          call reject_selector_result(result, 1, expected_count, &
+            'wire FULL result is missing an explicit requested global index', diagnostic, context)
+          return
+        end if
+        selected_values(i) = result%eigenvalues(found)
+        selected_vectors(:, i) = result%eigenvectors(:, found)
+      end do
+
+    case (EIGEN_MODE_INDEX)
+      if (trim(result%backend_name) /= 'dense LAPACK' .or. &
+          result%provenance /= EIGEN_PROVENANCE_INDEX .or. m /= expected_count .or. &
+          result%requested_il /= 1 .or. result%requested_iu /= expected_count) then
+        call reject_selector_result(result, 1, expected_count, &
+          'wire INDEX result does not exactly match the requested DENSE range', diagnostic, context)
+        return
+      end if
+      allocate(selected_values(expected_count), selected_vectors(n, expected_count))
+      do i = 1, expected_count
+        if (result%global_indices(i) /= i) then
+          deallocate(selected_values, selected_vectors)
+          call reject_selector_result(result, 1, expected_count, &
+            'wire INDEX result has non-exact global-index provenance', diagnostic, context)
+          return
+        end if
+        selected_values(i) = result%eigenvalues(i)
+        selected_vectors(:, i) = result%eigenvectors(:, i)
+      end do
+
+    case (EIGEN_MODE_ENERGY)
+      if (result%provenance /= EIGEN_PROVENANCE_ENERGY .or. &
+          result%requested_count /= expected_count .or. &
+          (m /= expected_count .and. m /= n)) then
+        call reject_selector_result(result, 1, expected_count, &
+          'wire ENERGY result did not return the exact requested count or a complete spectrum', &
+          diagnostic, context)
+        return
+      end if
+      if (abs(result%requested_emin - expected_emin) > EIGEN_NUMERICAL_TOL .or. &
+          abs(result%requested_emax - expected_emax) > EIGEN_NUMERICAL_TOL) then
+        call reject_selector_result(result, 1, expected_count, &
+          'wire ENERGY result window identity does not match the configured window', &
+          diagnostic, context)
+        return
+      end if
+      do i = 1, m
+        if (result%eigenvalues(i) < result%requested_emin .or. &
+            result%eigenvalues(i) > result%requested_emax) then
+          call reject_selector_result(result, 1, expected_count, &
+            'wire ENERGY result contains a state outside the configured window', &
+            diagnostic, context)
+          return
+        end if
+      end do
+      allocate(selected_values(expected_count), selected_vectors(n, expected_count))
+      if (m == n) then
+        ! An auto full-spectrum window may return every state even though
+        ! the consumer requested only its exact public band count.  Global
+        ! provenance makes selecting [1:expected_count] unambiguous; a
+        ! positional prefix from a partial ENERGY result is never accepted.
+        do i = 1, expected_count
+          found = 0
+          do j = 1, m
+            if (result%global_indices(j) == i) then
+              found = j
+              exit
+            end if
+          end do
+          if (found == 0) then
+            deallocate(selected_values, selected_vectors)
+            call reject_selector_result(result, 1, expected_count, &
+              'complete wire ENERGY result is missing a requested global index', &
+              diagnostic, context)
+            return
+          end if
+          selected_values(i) = result%eigenvalues(found)
+          selected_vectors(:, i) = result%eigenvectors(:, found)
+        end do
+      else
+        selected_values = result%eigenvalues
+        selected_vectors = result%eigenvectors
+      end if
+
+    case default
+      call reject_selector_result(result, 1, expected_count, &
+        'wire solver returned an unknown selection mode', diagnostic, context)
+      return
+    end select
+
+    ok = .true.
+    diagnostic = 'certified wire eigenpairs selected with exact count and provenance'
+  end subroutine select_certified_wire_eigenpairs
+
+  ! ==================================================================
+  ! Format context-rich diagnostics at the solver/consumer seam.
+  ! ==================================================================
+  subroutine compose_result_diagnostic(result, requested_il, requested_iu, reason, &
+                                       diagnostic, context)
+    type(eigensolver_result), intent(in) :: result
+    integer, intent(in) :: requested_il, requested_iu
+    character(len=*), intent(in) :: reason
+    character(len=*), intent(out) :: diagnostic
+    character(len=*), intent(in), optional :: context
+
+    character(len=1024) :: message
+    character(len=64) :: prefix
+    character(len=8) :: mode
+    character(len=128) :: energy_window
+
+    prefix = ''
+    if (present(context)) prefix = trim(context) // ':'
+    mode = result_mode_label(result%requested_mode)
+    write(message, '(A,A,A,A,A,A,I0,A,I0,A,I0,A,I0,A,I0)') trim(prefix), &
+      ' backend=', trim(result%backend_name), ' mode=', trim(mode), &
+      ' requested global window=[', requested_il, ',', requested_iu, &
+      '] returned=', result%returned_count, ' status=', result%status_quality, &
+      ' info=', result%backend_info
+    if (result%requested_mode == EIGEN_MODE_ENERGY) then
+      write(energy_window, '(A,ES12.4,A,ES12.4,A)') ' requested energy window=[', &
+        result%requested_emin, ',', result%requested_emax, ']'
+      message = trim(message) // trim(energy_window)
+    end if
+    diagnostic = trim(message) // ' reason: ' // trim(reason)
+  end subroutine compose_result_diagnostic
+
+  character(len=8) function result_mode_label(mode)
+    integer, intent(in) :: mode
+
+    select case (mode)
+    case (EIGEN_MODE_FULL)
+      result_mode_label = 'FULL'
+    case (EIGEN_MODE_INDEX)
+      result_mode_label = 'INDEX'
+    case (EIGEN_MODE_ENERGY)
+      result_mode_label = 'ENERGY'
+    case default
+      result_mode_label = 'UNKNOWN'
+    end select
+  end function result_mode_label
 
   ! ==================================================================
   ! Finalizer: automatically called when an eigensolver_result goes out of scope.
@@ -619,9 +1906,19 @@ contains
     result%was_freed = .true.
     if (allocated(result%eigenvalues))  deallocate(result%eigenvalues)
     if (allocated(result%eigenvectors)) deallocate(result%eigenvectors)
+    if (allocated(result%global_indices)) deallocate(result%global_indices)
     result%nev_found = 0
+    result%returned_count = 0
+    result%matrix_dimension = 0
+    result%returned_il = 0
+    result%returned_iu = 0
     result%converged = .false.
     result%iterations = 0
+    result%selection_complete = .false.
+    result%numerically_certified = .false.
+    result%status_quality = EIGEN_STATUS_UNSET
+    result%backend_info = 0
+    result%diagnostic = ''
   end subroutine eigensolver_result_free
 
   ! ==================================================================
@@ -697,6 +1994,9 @@ contains
       error stop 'eigensolver_config_validate: FEAST solver does not support INDEX mode.'
     end if
     if (config%mode == EIGEN_MODE_ENERGY) then
+      if (.not. ieee_is_finite(config%emin) .or. .not. ieee_is_finite(config%emax)) then
+        error stop 'eigensolver_config_validate: ENERGY bounds must be finite'
+      end if
       if (config%emin >= config%emax) then
         write(msg, '(A,ES12.4,A,ES12.4)') &
           'emin (', config%emin, ') must be < emax (', config%emax, ')'
@@ -776,6 +2076,11 @@ contains
       call solve_feast(H_csr, config, result, fw=self%ws)
     case (EIGEN_MODE_FULL)
       ! Gershgorin-bounded window -> FEAST energy search
+      if (.not. csr_values_finite(H_csr)) then
+        call initialize_result_metadata(result, config, H_csr%nrows, 'FEAST')
+        call mark_result_failure(result, EIGEN_STATUS_INVALID, 'FEAST matrix values must be finite')
+        return
+      end if
       cfg_local = config
       call auto_compute_energy_window(H_csr, cfg_local%emin, cfg_local%emax)
       call solve_feast(H_csr, cfg_local, result, fw=self%ws)
@@ -796,7 +2101,7 @@ contains
     type(eigensolver_result), intent(out) :: result
     type(csr_matrix) :: H_csr
 
-    call dense_to_csr_work(H, H_csr)
+    call dense_to_csr(H_csr, H)
     call self%solve_sparse(H_csr, config, result)
     call csr_free(H_csr)
   end subroutine feast_solve_dense
@@ -831,9 +2136,14 @@ contains
     complex(kind=dp), allocatable :: H_dense(:,:)
 
     N = H_csr%nrows
+    call initialize_result_metadata(result, config, N, 'dense LAPACK')
     if (N <= 0) then
-      result%converged = .false.
-      result%nev_found = 0
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+        'dense LAPACK received an empty CSR matrix')
+      return
+    end if
+    if (.not. csr_values_finite(H_csr)) then
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, 'dense LAPACK matrix values must be finite')
       return
     end if
 
@@ -846,20 +2156,151 @@ contains
   ! ------------------------------------------------------------------
   ! Dense LAPACK solver: solve_dense with mode dispatch.
   ! ------------------------------------------------------------------
+  logical function valid_dense_matrix(H, result)
+    complex(dp), contiguous, intent(in) :: H(:,:)
+    type(eigensolver_result), intent(inout) :: result
+    integer :: N, i, j
+
+    valid_dense_matrix = .false.
+    N = size(H, 1)
+    if (size(H, 2) /= N) then
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+        'dense LAPACK requires a square matrix')
+      return
+    end if
+    if (N <= 0) then
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+        'dense LAPACK received an empty matrix')
+      return
+    end if
+    do j = 1, N
+      do i = 1, N
+        if (.not. complex_is_finite(H(i,j))) then
+          call mark_result_failure(result, EIGEN_STATUS_INVALID, 'dense LAPACK matrix values must be finite')
+          return
+        end if
+      end do
+    end do
+    valid_dense_matrix = .true.
+  end function valid_dense_matrix
+
+  ! Diagonalize an INDEX window by overwriting the LAPACK matrix workspace.
+  logical function lapack_index(H, config, values, vectors, work, rwork, iwork, ifail, count, result)
+    complex(dp), contiguous, intent(inout) :: H(:,:)
+    type(eigensolver_config), intent(in) :: config
+    real(dp), intent(out) :: values(:), rwork(:)
+    complex(dp), intent(out) :: vectors(:,:)
+    complex(dp), allocatable, intent(inout) :: work(:)
+    integer, intent(out) :: iwork(:), ifail(:), count
+    type(eigensolver_result), intent(inout) :: result
+
+    integer :: n, info, lwork
+    complex(dp) :: query(1)
+    character(len=256) :: message
+
+    lapack_index = .false.
+    n = size(H, 1)
+    call zheevx('V', 'I', 'U', n, H, n, 0.0_dp, 0.0_dp, config%il, config%iu, &
+                0.0_dp, count, values, vectors, n, query, -1, rwork, iwork, ifail, info)
+    if (info /= 0) then
+      result%backend_info = info
+      write(message, '(A,I0)') 'DENSE zheevx(INDEX) workspace query failed, info=', info
+      call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(message))
+      return
+    end if
+    lwork = max(1, nint(real(query(1))))
+    if (allocated(work)) then
+      if (size(work) < lwork) deallocate(work)
+    end if
+    if (.not. allocated(work)) allocate(work(lwork))
+    call zheevx('V', 'I', 'U', n, H, n, 0.0_dp, 0.0_dp, config%il, config%iu, &
+                0.0_dp, count, values, vectors, n, work, lwork, rwork, iwork, ifail, info)
+    result%backend_info = info
+    if (info /= 0) then
+      write(message, '(A,I0)') 'DENSE eigensolver failed, info=', info
+      call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(message))
+      return
+    end if
+    lapack_index = .true.
+  end function lapack_index
+
+  ! The caller owns this workspace and must restore the original matrix
+  ! before certifying or using the returned eigenpairs.
+  subroutine solve_dense_index_inplace(H, config, result)
+    complex(dp), contiguous, intent(inout) :: H(:,:)
+    type(eigensolver_config), intent(in) :: config
+    type(eigensolver_result), intent(out) :: result
+
+    integer :: n, count, width, i
+    real(dp), allocatable :: values(:), rwork(:)
+    complex(dp), allocatable :: vectors(:,:), work(:)
+    integer, allocatable :: iwork(:), ifail(:)
+
+    n = size(H, 1)
+    call initialize_result_metadata(result, config, n, 'dense LAPACK')
+    if (.not. valid_dense_matrix(H, result)) return
+    if (config%mode /= EIGEN_MODE_INDEX .or. config%il < 1 .or. config%iu < config%il .or. config%iu > n) then
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+        'invalid DENSE INDEX range: il/iu must satisfy 1 <= il <= iu <= N')
+      return
+    end if
+
+    width = config%iu - config%il + 1
+    allocate(values(n), vectors(n, width), rwork(7*n), iwork(5*n), ifail(n))
+    if (.not. lapack_index(H, config, values, vectors, work, rwork, iwork, ifail, count, result)) return
+    if (count /= width) then
+      call mark_result_failure(result, EIGEN_STATUS_FAILED, 'DENSE INDEX returned an incomplete range')
+      return
+    end if
+
+    result%eigenvalues = values(:count)
+    call move_alloc(vectors, result%eigenvectors)
+    result%global_indices = [(i, i=config%il, config%iu)]
+    result%returned_il = config%il
+    result%returned_iu = config%iu
+    result%nev_found = count
+    result%returned_count = count
+    result%m0_used = n
+    result%iterations = 1
+    result%converged = .true.
+    result%selection_complete = .true.
+    result%status_quality = EIGEN_STATUS_CONVERGED
+  end subroutine solve_dense_index_inplace
+
   subroutine dense_solve_dense_dispatch(self, H, config, result)
     class(dense_lapack_solver_t), intent(inout) :: self
     complex(kind=dp), contiguous, intent(in) :: H(:,:)
     type(eigensolver_config), intent(in) :: config
     type(eigensolver_result), intent(out) :: result
 
-    integer :: N, lda, ldz, lwork, info, nb, il_local, iu_local
+    integer :: N, lda, ldz, lwork, info, nb, full_count, vector_columns
+    integer :: il_local, iu_local, energy_il, energy_iu, energy_count, i
     complex(kind=dp), allocatable :: wq(:)   ! 1-element workspace-query scratch
     real(kind=dp) :: vl, vu, abstol
+    character(len=256) :: message
 
     N = size(H, 1)
-    if (N <= 0) then
-      result%converged = .false.
-      result%nev_found = 0
+    call initialize_result_metadata(result, config, N, 'dense LAPACK')
+    if (.not. valid_dense_matrix(H, result)) return
+    if (config%mode == EIGEN_MODE_INDEX) then
+      if (config%il < 1 .or. config%iu < config%il .or. config%iu > N) then
+        call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+          'invalid DENSE INDEX range: il/iu must satisfy 1 <= il <= iu <= N')
+        return
+      end if
+    else if (config%mode == EIGEN_MODE_ENERGY) then
+      if (.not. ieee_is_finite(config%emin) .or. .not. ieee_is_finite(config%emax)) then
+        call mark_result_failure(result, EIGEN_STATUS_INVALID, 'invalid DENSE ENERGY window: bounds must be finite')
+        return
+      end if
+      if (config%emin >= config%emax) then
+        call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+          'invalid DENSE ENERGY window: emin must be less than emax')
+        return
+      end if
+    else if (config%mode /= EIGEN_MODE_FULL) then
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+        'invalid DENSE selection mode')
       return
     end if
 
@@ -874,88 +2315,186 @@ contains
     ! smaller N. Same-N (the hot sweep path) still reuses the buffers.
     if (N /= self%cached_n) then
       if (allocated(self%A_buf)) then
-        deallocate(self%A_buf, self%Z_buf, self%W_buf, self%rwork, self%iwork, self%ifail)
+        deallocate(self%A_buf, self%W_buf, self%rwork, self%iwork, self%ifail)
       end if
-      allocate(self%A_buf(N,N), self%Z_buf(N,N), self%W_buf(N))
+      if (allocated(self%Z_buf)) deallocate(self%Z_buf)
+      allocate(self%A_buf(N,N), self%W_buf(N))
       allocate(self%rwork(7*N), self%iwork(5*N), self%ifail(N))
       self%cached_n = N
     end if
+
+    ! ZHEEVX with RANGE='I' needs exactly IU-IL+1 output columns.
+    ! The same solver can change selection or mode at fixed matrix size.
+    vector_columns = N
+    if (config%mode == EIGEN_MODE_INDEX) vector_columns = config%iu - config%il + 1
+    if (allocated(self%Z_buf)) then
+      if (size(self%Z_buf, 2) /= vector_columns) deallocate(self%Z_buf)
+    end if
+    if (.not. allocated(self%Z_buf)) allocate(self%Z_buf(N, vector_columns))
 
     ! Copy H (zheev/zheevx destroys input)
     self%A_buf = H
 
     select case (config%mode)
     case (EIGEN_MODE_FULL)
-      ! zheev: all eigenvalues. Workspace query -> reuse/grow work.
       allocate(wq(1))
       call zheev('V', 'U', N, self%A_buf, lda, self%W_buf, wq, -1, self%rwork, info)
-      if (info /= 0) error stop 'dense_solve_dense_dispatch: zheev workspace query failed.'
+      if (info /= 0) then
+        result%backend_info = info
+        write(message, '(A,I0)') 'DENSE zheev workspace query failed, info=', info
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(message))
+        deallocate(wq)
+        return
+      end if
       lwork = max(1, nint(real(wq(1))))
       deallocate(wq)
-      if (.not. allocated(self%work) .or. size(self%work) < lwork) then
-        if (allocated(self%work)) deallocate(self%work)
+      if (.not. allocated(self%work)) then
+        allocate(self%work(lwork))
+      else if (size(self%work) < lwork) then
+        deallocate(self%work)
         allocate(self%work(lwork))
       end if
       call zheev('V', 'U', N, self%A_buf, lda, self%W_buf, self%work, lwork, self%rwork, info)
       if (info == 0) then
-        nb = N
         self%Z_buf = self%A_buf   ! zheev returns eigenvectors in A
+        nb = N
+      end if
+
+    case (EIGEN_MODE_ENERGY)
+      ! Establish exact global indices with an eigenvalues-only full-spectrum
+      ! pass.  Only the selected index range receives eigenvectors below.
+      allocate(wq(1))
+      il_local = 1
+      iu_local = N
+      call zheevx('N', 'A', 'U', N, self%A_buf, lda, vl, vu, &
+                   il_local, iu_local, abstol, full_count, self%W_buf, self%Z_buf, ldz, &
+                   wq, -1, self%rwork, self%iwork, self%ifail, info)
+      if (info /= 0) then
+        result%backend_info = info
+        write(message, '(A,I0)') 'DENSE zheevx(ENERGY) eigenvalue workspace query failed, info=', info
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(message))
+        deallocate(wq)
+        return
+      end if
+      lwork = max(1, nint(real(wq(1))))
+      deallocate(wq)
+      if (.not. allocated(self%work)) then
+        allocate(self%work(lwork))
+      else if (size(self%work) < lwork) then
+        deallocate(self%work)
+        allocate(self%work(lwork))
+      end if
+      call zheevx('N', 'A', 'U', N, self%A_buf, lda, vl, vu, &
+                   il_local, iu_local, abstol, full_count, self%W_buf, self%Z_buf, ldz, &
+                   self%work, lwork, self%rwork, self%iwork, self%ifail, info)
+      if (info /= 0) then
+        result%backend_info = info
+        write(message, '(A,I0)') 'DENSE zheevx(ENERGY) eigenvalue pass failed, info=', info
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(message))
+        return
+      end if
+      if (full_count /= N) then
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, &
+          'DENSE ENERGY eigenvalue pass did not return the complete spectrum')
+        return
+      end if
+
+      energy_il = 0
+      energy_iu = 0
+      do i = 1, N
+        if (self%W_buf(i) >= config%emin .and. self%W_buf(i) <= config%emax) then
+          if (energy_il == 0) energy_il = i
+          energy_iu = i
+        end if
+      end do
+      if (energy_il == 0) then
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, &
+          'DENSE ENERGY window contains no eigenpairs')
+        return
+      end if
+      energy_count = energy_iu - energy_il + 1
+
+      ! Restore the original matrix because the eigenvalue pass overwrote it.
+      self%A_buf = H
+      allocate(wq(1))
+      call zheevx('V', 'I', 'U', N, self%A_buf, lda, vl, vu, &
+                   energy_il, energy_iu, abstol, nb, self%W_buf, self%Z_buf, ldz, &
+                   wq, -1, self%rwork, self%iwork, self%ifail, info)
+      if (info /= 0) then
+        result%backend_info = info
+        write(message, '(A,I0)') 'DENSE zheevx(ENERGY) vector workspace query failed, info=', info
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(message))
+        deallocate(wq)
+        return
+      end if
+      lwork = max(1, nint(real(wq(1))))
+      deallocate(wq)
+      if (.not. allocated(self%work)) then
+        allocate(self%work(lwork))
+      else if (size(self%work) < lwork) then
+        deallocate(self%work)
+        allocate(self%work(lwork))
+      end if
+      call zheevx('V', 'I', 'U', N, self%A_buf, lda, vl, vu, &
+                   energy_il, energy_iu, abstol, nb, self%W_buf, self%Z_buf, ldz, &
+                   self%work, lwork, self%rwork, self%iwork, self%ifail, info)
+      if (info == 0 .and. nb /= energy_count) then
+        call mark_result_failure(result, EIGEN_STATUS_FAILED, &
+          'DENSE ENERGY vector pass returned an inconsistent selected count')
+        return
       end if
 
     case (EIGEN_MODE_INDEX)
-      il_local = max(1, config%il)
-      iu_local = min(N, config%iu)
-      allocate(wq(1))
-      call zheevx('V', 'I', 'U', N, self%A_buf, lda, vl, vu, &
-                   il_local, iu_local, abstol, nb, self%W_buf, self%Z_buf, ldz, &
-                   wq, -1, self%rwork, self%iwork, self%ifail, info)
-      if (info /= 0) error stop 'dense_solve_dense_dispatch: zheevx(INDEX) workspace query failed.'
-      lwork = max(1, nint(real(wq(1))))
-      deallocate(wq)
-      if (.not. allocated(self%work) .or. size(self%work) < lwork) then
-        if (allocated(self%work)) deallocate(self%work)
-        allocate(self%work(lwork))
-      end if
-      call zheevx('V', 'I', 'U', N, self%A_buf, lda, vl, vu, &
-                   il_local, iu_local, abstol, nb, self%W_buf, self%Z_buf, ldz, &
-                   self%work, lwork, self%rwork, self%iwork, self%ifail, info)
-
-    case (EIGEN_MODE_ENERGY)
-      vl = config%emin
-      vu = config%emax
-      allocate(wq(1))
-      call zheevx('V', 'V', 'U', N, self%A_buf, lda, vl, vu, &
-                   1, N, abstol, nb, self%W_buf, self%Z_buf, ldz, &
-                   wq, -1, self%rwork, self%iwork, self%ifail, info)
-      if (info /= 0) error stop 'dense_solve_dense_dispatch: zheevx(ENERGY) workspace query failed.'
-      lwork = max(1, nint(real(wq(1))))
-      deallocate(wq)
-      if (.not. allocated(self%work) .or. size(self%work) < lwork) then
-        if (allocated(self%work)) deallocate(self%work)
-        allocate(self%work(lwork))
-      end if
-      call zheevx('V', 'V', 'U', N, self%A_buf, lda, vl, vu, &
-                   1, N, abstol, nb, self%W_buf, self%Z_buf, ldz, &
-                   self%work, lwork, self%rwork, self%iwork, self%ifail, info)
+      if (.not. lapack_index(H=self%A_buf, config=config, values=self%W_buf, vectors=self%Z_buf, &
+                             work=self%work, rwork=self%rwork, iwork=self%iwork, ifail=self%ifail, &
+                             count=nb, result=result)) return
+      info = 0
 
     case default
-      error stop 'dense_solve_dense_dispatch: unknown mode.'
+      call mark_result_failure(result, EIGEN_STATUS_INVALID, &
+        'invalid DENSE selection mode')
+      return
     end select
 
-    if (info == 0 .and. nb > 0) then
-      result%converged = .true.
-      result%nev_found = nb
-      result%m0_used = size(H, 1)
-      result%iterations = 1
-      allocate(result%eigenvalues(nb))
-      allocate(result%eigenvectors(N, nb))
-      result%eigenvalues(1:nb) = self%W_buf(1:nb)
-      result%eigenvectors(:, 1:nb) = self%Z_buf(:, 1:nb)
-    else
-      result%converged = .false.
-      result%nev_found = 0
-      if (info /= 0) print *, 'Dense eigensolver error: info =', info
+    result%backend_info = info
+    if (info /= 0) then
+      write(message, '(A,I0)') 'DENSE eigensolver failed, info=', info
+      call mark_result_failure(result, EIGEN_STATUS_FAILED, trim(message))
+      return
     end if
+
+    result%converged = .true.
+    result%status_quality = EIGEN_STATUS_CONVERGED
+    result%selection_complete = .true.
+    result%nev_found = nb
+    result%returned_count = nb
+    result%m0_used = size(H, 1)
+    result%iterations = 1
+    allocate(result%eigenvalues(nb), result%eigenvectors(N, nb), result%global_indices(nb))
+    if (config%mode == EIGEN_MODE_FULL) then
+      do i = 1, N
+        result%eigenvalues(i) = self%W_buf(i)
+        result%eigenvectors(:, i) = self%Z_buf(:, i)
+        result%global_indices(i) = i
+      end do
+    else if (config%mode == EIGEN_MODE_INDEX) then
+      do i = 1, nb
+        result%eigenvalues(i) = self%W_buf(i)
+        result%eigenvectors(:, i) = self%Z_buf(:, i)
+        result%global_indices(i) = config%il + i - 1
+      end do
+    else
+      do i = 1, nb
+        result%eigenvalues(i) = self%W_buf(i)
+        result%eigenvectors(:, i) = self%Z_buf(:, i)
+        result%global_indices(i) = energy_il + i - 1
+      end do
+    end if
+    if (nb > 0) then
+      result%returned_il = result%global_indices(1)
+      result%returned_iu = result%global_indices(nb)
+    end if
+    call certify_dense_result_numerics(H, result)
   end subroutine dense_solve_dense_dispatch
 
   ! ==================================================================
@@ -974,42 +2513,6 @@ contains
     if (allocated(self%ifail))  deallocate(self%ifail)
     self%cached_n = 0
   end subroutine dense_lapack_solver_finalize
-
-  ! ==================================================================
-  ! Internal: convert dense matrix to CSR.
-  ! ==================================================================
-  subroutine dense_to_csr_work(H, H_csr)
-    complex(kind=dp), contiguous, intent(in) :: H(:,:)
-    type(csr_matrix), intent(out) :: H_csr
-
-    integer :: N, nnz, i, j
-    integer, allocatable :: rows(:), cols(:)
-    complex(kind=dp), allocatable :: vals(:)
-
-    N = size(H, 1)
-    nnz = 0
-    do j = 1, N
-      do i = 1, N
-        if (abs(H(i, j)) > 0.0_dp) nnz = nnz + 1
-      end do
-    end do
-
-    allocate(rows(nnz), cols(nnz), vals(nnz))
-    nnz = 0
-    do j = 1, N
-      do i = 1, N
-        if (abs(H(i, j)) > 0.0_dp) then
-          nnz = nnz + 1
-          rows(nnz) = i
-          cols(nnz) = j
-          vals(nnz) = H(i, j)
-        end if
-      end do
-    end do
-
-    call csr_build_from_coo(H_csr, N, N, nnz, rows, cols, vals)
-    deallocate(rows, cols, vals)
-  end subroutine dense_to_csr_work
 
   function make_eigensolver(config) result(solver)
     class(eigensolver_base), allocatable :: solver

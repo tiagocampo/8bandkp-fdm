@@ -1,0 +1,209 @@
+module test_pfaffian_bounds
+  use funit
+  use iso_fortran_env, only: real64
+  use ieee_arithmetic
+  use outward_intervals, only: real_interval_t, interval_ok, interval_invalid, interval_domain, &
+      interval_range, interval_unsupported
+  use pfaffian_bounds, only: enclose_skew_pfaffian, enclose_lattice_reference_endpoints
+  implicit none
+  integer, parameter :: dp=real64, qp=selected_real_kind(33,4931)
+contains
+  @test
+  subroutine test_skew_identities_and_dimension_rejections()
+    type(real_interval_t) :: empty(0,0), odd(3,3), a(2,2), rect(2,3), large(14,14), result
+    integer :: status
+    call enclose_skew_pfaffian(empty,result,status)
+    @assertEqual(0,status)
+    @assertEqual(1.0_dp,result%lo)
+    @assertEqual(1.0_dp,result%hi)
+    odd=real_interval_t(0.0_dp,0.0_dp)
+    call enclose_skew_pfaffian(odd,result,status)
+    @assertEqual(0,status)
+    @assertEqual(0.0_dp,result%hi)
+    a=real_interval_t(0.0_dp,0.0_dp); a(1,2)=real_interval_t(-2.0_dp,-1.0_dp)
+    a(2,1)=real_interval_t(1.0_dp,2.0_dp)
+    call enclose_skew_pfaffian(a,result,status)
+    @assertEqual(0,status)
+    @assertEqual(-2.0_dp,result%lo)
+    @assertEqual(-1.0_dp,result%hi)
+    call enclose_skew_pfaffian(rect,result,status)
+    @assertEqual(interval_invalid,status)
+    @assertFalse(interval_ok(result))
+    call enclose_skew_pfaffian(large,result,status)
+    @assertEqual(interval_domain,status)
+    @assertFalse(interval_ok(result))
+  end subroutine
+
+  @test
+  subroutine test_four_by_four_box_contains_all_exact_polynomial_vertices()
+    type(real_interval_t) :: a(4,4), result
+    real(dp) :: lo(6),hi(6)
+    real(qp) :: corner(6),exact
+    integer :: i,j,k,mask,status
+    lo=[-2.0_dp,1.0_dp,-0.5_dp,0.0_dp,-4.0_dp,2.0_dp]
+    hi=[1.0_dp,2.0_dp,0.5_dp,1.0_dp,-2.0_dp,3.0_dp]
+    a=real_interval_t(0.0_dp,0.0_dp); k=0
+    do i=1,3
+      do j=i+1,4
+        k=k+1; a(i,j)=real_interval_t(lo(k),hi(k)); a(j,i)=real_interval_t(-hi(k),-lo(k))
+      end do
+    end do
+    call enclose_skew_pfaffian(a,result,status)
+    @assertEqual(0,status)
+    do mask=0,63
+      do k=1,6
+        corner(k)=real(merge(hi(k),lo(k),btest(mask,k-1)),qp)
+      end do
+      exact=corner(1)*corner(6)-corner(2)*corner(5)+corner(3)*corner(4)
+      @assertTrue(real(result%lo,qp)<=exact .and. real(result%hi,qp)>=exact)
+    end do
+    a(1,1)=real_interval_t(-1.0_dp,1.0_dp)
+    call enclose_skew_pfaffian(a,result,status)
+    @assertEqual(interval_invalid,status)
+    @assertFalse(interval_ok(result))
+  end subroutine
+
+  @test
+  subroutine test_reference_orientation_sign_change_and_zero_touch()
+    complex(dp) :: a(2,2),t(2,2)
+    type(real_interval_t) :: p0,ppi,defect
+    integer :: status
+    a=0; t=0; a(1,1)=1; a(2,2)=-1
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(0,status)
+    @assertTrue(p0%lo<=2.0_dp .and. p0%hi>=2.0_dp)
+    @assertEqual(0.0_dp,defect%hi)
+    t(1,1)=-1; t(2,2)=1
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(0,status)
+    @assertTrue(p0%hi<0.0_dp .and. ppi%lo>0.0_dp)
+    t=t*0.5_dp
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(0,status)
+    @assertTrue(p0%lo<=0.0_dp .and. p0%hi>=0.0_dp)
+  end subroutine
+
+  @test
+  subroutine test_noncanonical_input_keeps_explicit_reference_defect()
+    complex(dp) :: a(2,2),t(2,2)
+    type(real_interval_t) :: p0,ppi,defect
+    integer :: status
+    a=0; t=0; a(1,1)=3; a(2,2)=-1
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(0,status)
+    @assertTrue(p0%lo<=4.0_dp .and. p0%hi>=4.0_dp)
+    @assertTrue(defect%hi>=2.0_dp)
+    @assertEqual(0.0_dp,defect%lo)
+    @assertEqual(3.0_dp,real(a(1,1),dp))
+    @assertEqual(-1.0_dp,real(a(2,2),dp))
+  end subroutine
+
+  @test
+  subroutine test_complex_endpoint_matches_exact_wide_matrix_oracle()
+    complex(dp) :: a(4,4),t(4,4)
+    complex(qp) :: w(4,4),h(4,4),km(4,4)
+    real(qp) :: exact
+    type(real_interval_t) :: p0,ppi,defect
+    integer :: i,j,status,sign
+    a=0; t=0; w=0
+    do j=1,4
+      a(j,j)=real(j,dp)/8.0_dp
+      do i=1,j-1
+        a(i,j)=cmplx(real(i-j,dp)/16.0_dp,real(i+j,dp)/32.0_dp,dp)
+        a(j,i)=conjg(a(i,j))
+      end do
+      do i=1,4
+        t(i,j)=cmplx(real(i+j,dp)/32.0_dp,real(i-j,dp)/16.0_dp,dp)
+      end do
+    end do
+    do i=1,2
+      w(i,i)=1; w(i+2,i)=1; w(i,i+2)=cmplx(0.0_qp,1.0_qp,qp)
+      w(i+2,i+2)=cmplx(0.0_qp,-1.0_qp,qp)
+    end do
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(0,status)
+    ! These short dyadic sums/products are exact in the independent wider oracle.
+    do sign=-1,1,2
+      h=cmplx(a,kind=qp)+real(sign,qp)*(cmplx(t,kind=qp)+conjg(transpose(cmplx(t,kind=qp))))
+      km=matmul(conjg(transpose(w)),matmul(h,w))
+      exact=aimag(km(1,2))*aimag(km(3,4))-aimag(km(1,3))*aimag(km(2,4))+ &
+          aimag(km(1,4))*aimag(km(2,3))
+      if(sign==1)then
+        @assertTrue(real(p0%lo,qp)<=exact .and. real(p0%hi,qp)>=exact)
+      else
+        @assertTrue(real(ppi%lo,qp)<=exact .and. real(ppi%hi,qp)>=exact)
+      end if
+    end do
+  end subroutine
+
+  @test
+  subroutine test_twelve_dimensional_grouped_nambu_orientation()
+    complex(dp) :: a(12,12),t(12,12)
+    type(real_interval_t) :: p0,ppi,defect
+    integer :: i,status
+    a=0; t=0
+    do i=1,6
+      a(i,i)=real(i,dp); a(i+6,i+6)=-real(i,dp)
+    end do
+    ! Six grouped (a,b) pairs need 15 swaps: Pf=-2**6 * factorial(6).
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(0,status)
+    @assertTrue(p0%lo<=-46080.0_dp .and. p0%hi>=-46080.0_dp)
+    @assertEqual(0.0_dp,defect%hi)
+  end subroutine
+
+  @test
+  subroutine test_subnormal_and_partial_range_failure()
+    complex(dp) :: a(2,2),t(2,2)
+    type(real_interval_t) :: p0,ppi,defect
+    real(dp) :: least,h
+    integer :: status
+    least=ieee_next_after(0.0_dp,1.0_dp)
+    a=0; t=0; a(1,1)=least; a(2,2)=-least
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(0,status)
+    @assertTrue(p0%lo<=2*least .and. p0%hi>=2*least)
+    h=huge(1.0_dp); a=0; t=0
+    a(1,1)=h/4; a(2,2)=-h/4; t(1,1)=-h/8; t(2,2)=h/8
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(interval_range,status)
+    @assertTrue(p0%lo==1 .and. p0%hi==0 .and. ppi%lo==1 .and. ppi%hi==0)
+    @assertTrue(defect%lo==1 .and. defect%hi==0)
+  end subroutine
+
+  @test
+  subroutine test_invalid_inputs_and_ieee_modes_fail_closed()
+    complex(dp) :: a(2,2),t(2,2),odd(3,3),large(14,14)
+    type(real_interval_t) :: p0,ppi,defect
+    integer :: status
+    logical :: gradual
+    a=0; t=0; odd=0; large=0
+    a(1,2)=1
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(interval_invalid,status)
+    @assertFalse(interval_ok(p0) .or. interval_ok(ppi) .or. interval_ok(defect))
+    a=0; t(1,1)=ieee_value(0.0_dp,ieee_positive_inf)
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    @assertEqual(interval_invalid,status)
+    t=0
+    call enclose_lattice_reference_endpoints(a(:,1:1),t,p0,ppi,defect,status)
+    @assertEqual(interval_invalid,status)
+    call enclose_lattice_reference_endpoints(odd,odd,p0,ppi,defect,status)
+    @assertEqual(interval_invalid,status)
+    call enclose_lattice_reference_endpoints(large,large,p0,ppi,defect,status)
+    @assertEqual(interval_domain,status)
+    call ieee_set_rounding_mode(ieee_down)
+    call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+    call ieee_set_rounding_mode(ieee_nearest)
+    @assertEqual(interval_unsupported,status)
+    @assertFalse(interval_ok(p0) .or. interval_ok(ppi) .or. interval_ok(defect))
+    if(ieee_support_underflow_control(1.0_dp))then
+      call ieee_get_underflow_mode(gradual)
+      call ieee_set_underflow_mode(.false.)
+      call enclose_lattice_reference_endpoints(a,t,p0,ppi,defect,status)
+      call ieee_set_underflow_mode(gradual)
+      @assertEqual(interval_unsupported,status)
+      @assertFalse(interval_ok(p0) .or. interval_ok(ppi) .or. interval_ok(defect))
+    end if
+  end subroutine
+end module

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """QW FD order convergence tests (U5) for S4-S6.
 
-Runs QW systems at fixed grid spacing with varying FD orders {2, 4, 6, 8, 10},
-extracts CB1 energy, and verifies monotonic convergence toward the continuum limit.
+Runs all declared QW systems at fixed grid spacing with FD orders {2,4,6,8,10}
+and checks their finite CB1 energy spread. The QW coefficient-interpolation
+parameter retains the same endpoint kinetic penalty in all modes, while the
+derivative remains order 2. This is a fixed-grid spread check, not formal
+high-order accuracy or continuum certification.
 
 COVERAGE: observable=CB1_energy geometry=QW material=GaAs/AlGaAs tier=convergence_order
 
@@ -11,6 +14,7 @@ Usage:
 """
 
 import os
+import math
 import sys
 import tempfile
 
@@ -167,36 +171,44 @@ def main():
                     print(f"    FDorder={order}: FAILED (rc={rc})")
                     continue
                 cb1 = extract_cb1_energy(output_dir)
-                if cb1 is not None:
+                if cb1 is not None and math.isfinite(cb1):
                     order_vals.append(order)
                     cb1_vals.append(cb1)
                     print(f"    FDorder={order}: CB1={cb1:.8f} eV")
 
-        if len(order_vals) < 2:
-            print(f"    SKIP: insufficient data for {sys_key}")
-            continue
-
         # Check spread is physically reasonable
-        spread = max(cb1_vals) - min(cb1_vals)
-        print(f"    Spread: {spread*1000:.4f} meV")
-
-        spread_pass = spread < 0.1  # 100 meV
+        complete = order_vals == FD_ORDERS
+        spread = max(cb1_vals) - min(cb1_vals) if cb1_vals else None
+        spread_pass = complete and spread is not None and spread < 0.1  # 100 meV
 
         report = {
             'system': f'{sys_key}_{name}',
             'observable': 'CB1_energy',
+            'scope': 'fixed_grid_order_spread',
+            'continuum_certified': False,
+            'common_boundary_certified': False,
+            'formal_fd_order_certified': False,
+            'kinetic_interior_derivative_order': 2,
+            'endpoint_closures': {
+                str(order): 'edge_penalty_half_coefficient_over_h_squared'
+                for order in FD_ORDERS
+            },
+            'complete_order_sweep': complete,
+            'expected_orders': FD_ORDERS,
             'fd_step': fdstep,
             'order_sweep': [
                 {'fdorder': order_vals[i], 'CB1_eV': cb1_vals[i]}
                 for i in range(len(order_vals))
             ],
-            'spread_meV': spread * 1000,
+            'spread_meV': spread * 1000 if spread is not None else None,
+            'failures': ([] if complete else ['missing finite results for declared FD orders'])
+                        + ([] if spread is None or spread < 0.1 else ['spread exceeds 100 meV']),
             'passed': spread_pass,
         }
 
         all_reports[sys_key] = report
         status = 'PASS' if spread_pass else 'FAIL'
-        print(f"    {status}: spread={spread*1000:.4f} meV")
+        print(f"    {status}: orders={order_vals}, spread={report['spread_meV']} meV")
 
         if not spread_pass:
             all_passed = False

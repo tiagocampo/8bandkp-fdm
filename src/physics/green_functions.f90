@@ -13,6 +13,7 @@ module green_functions
   use definitions, only: dp, pi_dp, simulation_config, wavevector, grid_ngrid
   use sparse_matrices
   use, intrinsic :: iso_c_binding, only: c_int, c_intptr_t
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 
   use linalg, only: pardiso_c
   use hamiltonianConstructor, only: ZB8bandBulk, ZB8bandQW
@@ -30,7 +31,7 @@ module green_functions
   public :: compute_spectral_function_qw
   public :: compute_spectral_function_wire
   public :: compute_landauer_transmission_1d
-  public :: compute_ldos_csr
+  public :: compute_ldos_csr, compute_ldos_sweep_csr
 
 contains
 
@@ -130,7 +131,8 @@ contains
     nk = size(k_arr)
     nE = size(E_arr)
 
-    if (eta <= 0.0_dp) then
+    if (.not. ieee_is_finite(eta) .or. eta <= 0.0_dp .or. nk == 0 .or. nE == 0 .or. &
+        .not. all(ieee_is_finite(k_arr)) .or. .not. all(ieee_is_finite(E_arr))) then
       allocate(A_kE(0, 0))
       return
     end if
@@ -151,6 +153,13 @@ contains
       wv%kx = k_arr(ik)
       wv%ky = 0.0_dp
       wv%kz = 0.0_dp
+      select case (trim(cfg%wave_vector%mode))
+      case ('ky')
+        wv%kx = 0.0_dp
+        wv%ky = k_arr(ik)
+      case ('kxky')
+        wv%ky = k_arr(ik)
+      end select
 
       H = cmplx(0.0_dp, 0.0_dp, kind=dp)
       call ZB8bandQW(H, wv, profile, kpterms, cfg=cfg)
@@ -158,8 +167,9 @@ contains
       ! Diagonalize
       call spec_solver%solve_dense(H, spec_cfg, spec_result)
       if (.not. spec_result%converged) then
-        A_kE = 0.0_dp
         call eigensolver_result_free(spec_result)
+        deallocate(A_kE)
+        allocate(A_kE(0, 0))
         return
       end if
       evals = spec_result%eigenvalues
@@ -195,7 +205,8 @@ contains
     nk = size(k_arr)
     nE = size(E_arr)
 
-    if (eta <= 0.0_dp) then
+    if (.not. ieee_is_finite(eta) .or. eta <= 0.0_dp .or. nk == 0 .or. nE == 0 .or. &
+        .not. all(ieee_is_finite(k_arr)) .or. .not. all(ieee_is_finite(E_arr))) then
       allocate(A_kE(0, 0))
       return
     end if
@@ -215,8 +226,9 @@ contains
       call ZB8bandBulk(H, wv, cfg%params(1:1), cfg=cfg)
       call bulk_spec_solver%solve_dense(H, bulk_spec_cfg, bulk_spec_result)
       if (.not. bulk_spec_result%converged) then
-        A_kE = 0.0_dp
         call eigensolver_result_free(bulk_spec_result)
+        deallocate(A_kE)
+        allocate(A_kE(0, 0))
         return
       end if
       evals = bulk_spec_result%eigenvalues
@@ -252,7 +264,8 @@ contains
     nk = size(k_arr)
     nE = size(E_arr)
 
-    if (eta <= 0.0_dp) then
+    if (.not. ieee_is_finite(eta) .or. eta <= 0.0_dp .or. nk == 0 .or. nE == 0 .or. &
+        .not. all(ieee_is_finite(k_arr)) .or. .not. all(ieee_is_finite(E_arr))) then
       allocate(A_kE(0, 0))
       return
     end if
@@ -271,7 +284,10 @@ contains
     matrix_dim = 8 * ngrid
     eigen_cfg%method = 'FEAST'
     eigen_cfg%mode = EIGEN_MODE_ENERGY
-    eigen_cfg%nev = max(1, min(matrix_dim, cfg_local%bands%num_cb + cfg_local%bands%num_vb))
+    ! Spectral density is defined by every state in the requested energy
+    ! interval; its in-window cardinality may vary with k.  Zero means
+    ! no exact-count contract to the FEAST ENERGY solver.
+    eigen_cfg%nev = 0
     eigen_cfg%max_iter = 200
     eigen_cfg%tol = 1.0e-10_dp
     eigen_cfg%m0 = min(matrix_dim, max(cfg_local%solver%m0, &
@@ -300,6 +316,8 @@ contains
       if (.not. eigen_res%converged) then
         print *, 'ERROR: compute_spectral_function_wire: ', solver%backend_name(), &
           ' failed at k index ', ik
+        print *, '  eigensolver: ', trim(eigen_res%diagnostic), ' (info=', eigen_res%backend_info, ')'
+        if (eigen_res%backend_info == 1) print *, '  FEAST reported no eigenvalues; interval remains uncertified.'
         call fail_wire_spectral()
         return
       end if
@@ -324,11 +342,11 @@ contains
         end do
       end do
       call eigensolver_result_free(eigen_res)
-      call csr_free(H_csr)
+      ! Keep the CSR structure so the wire workspace can reuse its COO map
+      ! at the next k point; solve_sparse reads H_csr without modifying it.
     end do
 
-    if (allocated(solver)) deallocate(solver)
-    call wire_setup_free(wsetup)
+    call cleanup_wire_spectral()
 
   contains
 
@@ -364,41 +382,84 @@ contains
   ! then G(r,r) = x(r).  We extract diagonal by solving with unit vectors
   ! at each diagonal position.
   ! ==============================================================================
-  subroutine compute_ldos_csr(H, E, eta, ldos)
+  subroutine compute_ldos_csr(H, E, eta, ldos, rhs_batch)
     type(csr_matrix), intent(in) :: H
-    real(kind=dp), intent(in) :: E
-    real(kind=dp), intent(in) :: eta
+    real(kind=dp), intent(in) :: E, eta
     real(kind=dp), intent(out) :: ldos(:)
+    integer, optional, intent(in) :: rhs_batch
+    real(kind=dp) :: result(size(ldos),1)
 
-    integer :: N, nnz, i, r
+    call compute_ldos_sweep_csr(H, [E], eta, result, rhs_batch)
+    ldos = result(:,1)
+  end subroutine compute_ldos_csr
+
+  subroutine compute_ldos_sweep_csr(H, energies, eta, ldos, rhs_batch, totals, zero_ldos, zero_found)
+    type(csr_matrix), intent(in) :: H
+    real(kind=dp), intent(in) :: energies(:)
+    real(kind=dp), intent(in) :: eta
+    real(kind=dp), optional, intent(out) :: ldos(:,:), totals(:), zero_ldos(:)
+    logical, optional, intent(out) :: zero_found
+    integer, optional, intent(in) :: rhs_batch
+
+    integer :: N, nnz, i, r, column, batch_size, first_row, iE
     integer :: maxfct, mnum, mtype, phase, nrhs, msglvl, error_loc
     integer(kind=c_intptr_t) :: pt(64)
     integer :: iparm(64)
     complex(kind=dp), allocatable :: a_val(:), rhs(:), sol(:)
-    integer, allocatable :: ia(:), ja(:), perm(:)
+    real(kind=dp), allocatable :: current_ldos(:)
+    integer, allocatable :: ia(:), ja(:), perm(:), diagonal_index(:)
     complex(kind=dp) :: shift
-    logical :: found_diag
+    logical :: found_diag, stored_zero, duplicate_diagonal
 
     N = H%nrows
 
-    if (N /= size(ldos)) then
-      print *, 'ERROR: compute_ldos_csr: ldos size mismatch (N=', N, ', ldos=', size(ldos), ')'
-      error stop 'compute_ldos_csr: LDOS array size does not match Hamiltonian row count'
-    end if
+    if (N <= 0) error stop 'compute_ldos_csr: Hamiltonian must be nonempty'
+    if ((.not. all(ieee_is_finite(energies))) .or. .not. ieee_is_finite(eta) .or. eta <= 0.0_dp) &
+      error stop 'LDOS energy and broadening must be finite and broadening positive'
+    if (H%ncols /= N .or. .not. allocated(H%values)) error stop 'LDOS matrix must be finite and square'
+    if (.not. all(ieee_is_finite(real(H%values,dp))) .or. &
+        .not. all(ieee_is_finite(aimag(H%values)))) error stop 'LDOS matrix must be finite and square'
+    if (.not. allocated(H%rowptr) .or. .not. allocated(H%colind)) error stop 'LDOS CSR structure invalid'
+    if (H%nnz < 0 .or. H%nnz == huge(H%nnz) .or. N == huge(N)) error stop 'LDOS CSR structure invalid'
+    if (size(H%rowptr) /= N+1 .or. size(H%colind) /= H%nnz .or. &
+        size(H%values) /= H%nnz) error stop 'LDOS CSR structure invalid'
+    if (H%rowptr(1) /= 1 .or. H%rowptr(N+1) /= H%nnz+1) error stop 'LDOS CSR structure invalid'
+    if (any(H%rowptr < 1) .or. any(H%rowptr > H%nnz+1) .or. &
+        any(H%rowptr(1:N) > H%rowptr(2:N+1))) error stop 'LDOS CSR structure invalid'
+    if (any(H%colind < 1) .or. any(H%colind > N)) error stop 'LDOS CSR structure invalid'
 
-    shift = cmplx(E, eta, kind=dp)
+    if (size(energies) == 0) error stop 'compute_ldos_sweep_csr: empty energy grid'
+    if (.not. present(ldos) .and. .not. present(totals)) error stop 'LDOS sweep requires output'
+    if (present(ldos)) then
+      if (size(ldos,1) /= N .or. size(ldos,2) /= size(energies)) error stop 'LDOS sweep shape mismatch'
+    end if
+    if (present(totals)) then
+      if (size(totals) /= size(energies)) error stop 'LDOS sweep totals shape mismatch'
+    end if
+    if (present(zero_ldos)) then
+      if (size(zero_ldos) /= N) error stop 'LDOS zero output shape mismatch'
+      zero_ldos = 0.0_dp
+    end if
+    stored_zero = .false.
+    if (present(zero_found)) zero_found = .false.
+    allocate(current_ldos(N))
+
+    shift = cmplx(energies(1), eta, kind=dp)
 
     ! Copy CSR structure
     nnz = H%nnz
-    allocate(a_val(nnz), ia(N+1), ja(nnz))
+    allocate(a_val(nnz), ia(N+1), ja(nnz), diagonal_index(N))
     a_val = -H%values
     ia = H%rowptr
     ja = H%colind
+    duplicate_diagonal = .false.
     do r = 1, N
       found_diag = .false.
       do i = ia(r), ia(r + 1) - 1
         if (ja(i) == r) then
           a_val(i) = a_val(i) + shift
+          if (found_diag) duplicate_diagonal = .true.
+          diagonal_index(r) = i
           found_diag = .true.
         end if
       end do
@@ -414,7 +475,13 @@ contains
     maxfct = 1
     mnum = 1
     mtype = 3  ! complex structurally symmetric
-    nrhs = 1
+    batch_size = min(N, 16)
+    if (present(rhs_batch)) then
+      if (rhs_batch < 1 .or. rhs_batch > 16) error stop 'compute_ldos_csr: rhs_batch must be in [1,16]'
+      batch_size = min(N, rhs_batch)
+    end if
+    if (N > huge(N) / batch_size) error stop 'compute_ldos_csr: RHS workspace size overflow'
+    nrhs = batch_size
     msglvl = 0
     error_loc = 0
 
@@ -427,7 +494,7 @@ contains
     iparm(18) = -1 ! report number of nonzeros
     iparm(40) = 1  ! distributed matrix input (CSR)
 
-    allocate(perm(N), rhs(N), sol(N))
+    allocate(perm(N), rhs(N*batch_size), sol(N*batch_size))
 
     ! Phase 11: Symbolic factorization
     phase = 11
@@ -443,6 +510,22 @@ contains
       error stop 'compute_ldos_csr: PARDISO symbolic factorization failed'
     end if
 
+    do iE = 1, size(energies)
+      shift = cmplx(energies(iE), eta, kind=dp)
+      if (duplicate_diagonal) then
+        ! Preserve the existing behavior for noncanonical CSR with repeated diagonals.
+        do r = 1, N
+          do i = ia(r), ia(r+1)-1
+            if (ja(i) == r) a_val(i) = -H%values(i) + shift
+          end do
+        end do
+      else
+        do r = 1, N
+          i = diagonal_index(r)
+          a_val(i) = -H%values(i) + shift
+        end do
+      end if
+
     ! Phase 22: Numeric factorization
     phase = 22
     call pardiso_c(pt, maxfct, mnum, mtype, phase, N, &
@@ -457,10 +540,15 @@ contains
       error stop 'compute_ldos_csr: PARDISO numeric factorization failed'
     end if
 
-    ! Extract diagonal of G by solving A * x = e_r for each r
-    do r = 1, N
-      rhs = cmplx(0.0_dp, 0.0_dp, kind=dp)
-      rhs(r) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    ! Solve bounded batches of unit vectors; columns are stored contiguously
+    ! in Fortran order, and only the corresponding diagonal is retained.
+    do first_row = 1, N, batch_size
+      nrhs = min(batch_size, N - first_row + 1)
+      rhs(1:N*nrhs) = cmplx(0.0_dp, 0.0_dp, kind=dp)
+      do column = 1, nrhs
+        r = first_row + column - 1
+        rhs((column-1)*N + r) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+      end do
 
       ! Phase 33: Solve
       phase = 33
@@ -468,7 +556,7 @@ contains
                      a_val, ia, ja, perm, nrhs, iparm, msglvl, &
                      rhs, sol, error_loc)
       if (error_loc /= 0) then
-        print *, 'ERROR: compute_ldos_csr: solve failed at r=', r, ' (error=', error_loc, ')'
+        print *, 'ERROR: compute_ldos_csr: solve failed at r=', first_row, ' (error=', error_loc, ')'
         phase = -1
         call pardiso_c(pt, maxfct, mnum, mtype, phase, N, &
                        a_val, ia, ja, perm, nrhs, iparm, msglvl, &
@@ -476,9 +564,30 @@ contains
         error stop 'compute_ldos_csr: PARDISO solve failed for LDOS column'
       end if
 
-      ! LDOS = -(1/pi) * Im[G(r,r)] = -(1/pi) * Im[sol(r)]
-      ldos(r) = -aimag(sol(r)) / pi_dp
+      if (.not. all(ieee_is_finite(real(sol(1:N*nrhs),dp))) .or. &
+          .not. all(ieee_is_finite(aimag(sol(1:N*nrhs))))) then
+        print *, 'ERROR: compute_ldos_csr: nonfinite solution in batch starting at r=', first_row
+        phase = -1
+        call pardiso_c(pt, maxfct, mnum, mtype, phase, N, &
+                       a_val, ia, ja, perm, nrhs, iparm, msglvl, &
+                       rhs, sol, error_loc)
+        error stop 'compute_ldos_csr: PARDISO solution is nonfinite'
+      end if
+
+      do column = 1, nrhs
+        r = first_row + column - 1
+        current_ldos(r) = -aimag(sol((column-1)*N + r)) / pi_dp
+      end do
     end do
+
+    if (present(ldos)) ldos(:,iE) = current_ldos
+    if (present(totals)) totals(iE) = sum(current_ldos)
+    if (energies(iE) == 0.0_dp .and. .not. stored_zero) then
+      if (present(zero_ldos)) zero_ldos = current_ldos
+      if (present(zero_found)) zero_found = .true.
+      stored_zero = .true.
+    end if
+    end do ! energies
 
     ! Phase -1: Release memory
     phase = -1
@@ -486,7 +595,12 @@ contains
                    a_val, ia, ja, perm, nrhs, iparm, msglvl, &
                    rhs, sol, error_loc)
 
+    if (error_loc /= 0) then
+      print *, 'ERROR: compute_ldos_csr: PARDISO release failed (error=', error_loc, ')'
+      error stop 'compute_ldos_csr: PARDISO release failed'
+    end if
+
     deallocate(a_val, ia, ja, perm, rhs, sol)
-  end subroutine compute_ldos_csr
+  end subroutine compute_ldos_sweep_csr
 
 end module green_functions

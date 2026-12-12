@@ -3,6 +3,7 @@ module test_csr_spmv
   use definitions
   use sparse_matrices
   use csr_test_helpers
+  use, intrinsic :: ieee_arithmetic, only: ieee_quiet_nan, ieee_value
   implicit none
 
 contains
@@ -36,6 +37,36 @@ contains
 
     call A%free()
   end subroutine test_spmv_identity
+
+  ! ==================================================================
+  ! Zero beta must not read an uninitialized/NaN destination vector.
+  ! ==================================================================
+
+  @test
+  subroutine test_spmv_zero_beta_ignores_nan_y()
+    integer, parameter :: n = 2
+    type(csr_matrix) :: A
+    integer :: rows(2), cols(2)
+    complex(kind=dp) :: vals(2), x(n), y(n)
+    real(kind=dp) :: nan_value
+
+    rows = [1, 2]
+    cols = [1, 2]
+    vals = [cmplx(2.0_dp, 0.0_dp, kind=dp), cmplx(-3.0_dp, 0.0_dp, kind=dp)]
+    call csr_build_from_coo(A, n, n, 2, rows, cols, vals)
+
+    x = [cmplx(4.0_dp, 0.0_dp, kind=dp), cmplx(5.0_dp, 0.0_dp, kind=dp)]
+    nan_value = ieee_value(0.0_dp, ieee_quiet_nan)
+    y = cmplx(nan_value, nan_value, kind=dp)
+
+    call csr_spmv(A, x, y, cmplx(1.0_dp, 0.0_dp, kind=dp), &
+      cmplx(0.0_dp, 0.0_dp, kind=dp))
+
+    @assertEqual(cmplx(8.0_dp, 0.0_dp, kind=dp), y(1), tolerance=1.0e-14_dp)
+    @assertEqual(cmplx(-15.0_dp, 0.0_dp, kind=dp), y(2), tolerance=1.0e-14_dp)
+
+    call csr_free(A)
+  end subroutine test_spmv_zero_beta_ignores_nan_y
 
   ! ==================================================================
   ! Dense comparison: random 5x5 matrix

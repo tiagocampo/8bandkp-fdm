@@ -29,10 +29,12 @@ module strain_types
   ! For wire: arrays have length grid%nx * grid%ny.
   ! ------------------------------------------------------------------
   type :: strain_result
-    real(kind=dp), allocatable :: eps_xx(:)   ! (Ngrid) strain along wire axis / growth
-    real(kind=dp), allocatable :: eps_yy(:)   ! (Ngrid) in-plane strain
-    real(kind=dp), allocatable :: eps_zz(:)   ! (Ngrid) in-plane / growth strain
-    real(kind=dp), allocatable :: eps_yz(:)   ! (Ngrid) shear strain
+    real(kind=dp), allocatable :: eps_xx(:)   ! (Ngrid) normal strain x
+    real(kind=dp), allocatable :: eps_yy(:)   ! (Ngrid) normal strain y
+    real(kind=dp), allocatable :: eps_zz(:)   ! (Ngrid) normal strain z (wire axial / QW growth)
+    real(kind=dp), allocatable :: eps_xy(:)   ! (Ngrid) shear strain xy
+    real(kind=dp), allocatable :: eps_xz(:)   ! (Ngrid) shear strain xz
+    real(kind=dp), allocatable :: eps_yz(:)   ! (Ngrid) shear strain yz
   contains
     final :: strain_result_finalize
   end type strain_result
@@ -58,6 +60,8 @@ contains
     if (allocated(s%eps_xx)) deallocate(s%eps_xx)
     if (allocated(s%eps_yy)) deallocate(s%eps_yy)
     if (allocated(s%eps_zz)) deallocate(s%eps_zz)
+    if (allocated(s%eps_xy)) deallocate(s%eps_xy)
+    if (allocated(s%eps_xz)) deallocate(s%eps_xz)
     if (allocated(s%eps_yz)) deallocate(s%eps_yz)
   end subroutine strain_result_free
 

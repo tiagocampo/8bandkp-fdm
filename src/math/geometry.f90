@@ -728,7 +728,7 @@ contains
   !   4. Builds the flattened coords(:,:) array
   ! ------------------------------------------------------------------
   subroutine init_wire_from_config(cfg)
-    use definitions, only: simulation_config, region_spec, dp
+    use definitions, only: simulation_config, dp
     type(simulation_config), intent(inout) :: cfg
 
     integer :: nx, ny, ix, iy, i, ngrid
@@ -739,6 +739,16 @@ contains
     ny = cfg%grid%ny
     dx = cfg%grid%dx
     dy = cfg%grid%dy
+
+    ! read_config() validates raw wire geometry before this routine.  Retain
+    ! this direct-call guard so malformed programmatic configs cannot reach
+    ! the user-sized material-id allocation below.
+    if (nx <= 0 .or. ny <= 0) then
+      error stop 'init_wire_from_config: grid nx and ny must be > 0'
+    end if
+    if (dx <= 0.0_dp .or. dy <= 0.0_dp) then
+      error stop 'init_wire_from_config: grid dx and dy must be > 0'
+    end if
     ngrid = nx * ny
 
     ! Grid center (center of the domain [0, nx*dx] x [0, ny*dy])

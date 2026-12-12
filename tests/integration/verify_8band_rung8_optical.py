@@ -18,7 +18,7 @@ Usage: verify_8band_rung8_optical.py <build_dir> <repo_dir>
 """
 
 # COVERAGE: observable=m*_e geometry=bulk material=GaAs ref=Kane
-# COVERAGE: observable=g_factor geometry=bulk material=GaAs ref=Roth
+# COVERAGE: observable=g*_cb geometry=bulk material=GaAs ref=Roth
 # COVERAGE: observable=absorption_edge geometry=QW material=GaAs/AlGaAs
 # COVERAGE: observable=absorption_polarization geometry=QW material=GaAs/AlGaAs
 import sys

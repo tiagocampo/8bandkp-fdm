@@ -27,7 +27,7 @@ This script runs the opticalProperties executable on the SAME QW config
 twice - once method=DENSE, once method=FEAST - and asserts:
 
   1. PHYSICS GATE: the output spectra (absorption_TE, absorption_TM, and
-     whichever of gain/spontaneous/ISBT the config enables) match
+     gain/spontaneous/ISBT (all enabled by this fixture)) match
      between the two backends within 1e-6 relative. Divergent optics
      would mean the FEAST window truncated the spectrum or the band
      indexing shifted between INDEX and ENERGY mode.
@@ -48,7 +48,7 @@ endpoints is exercised. The FEAST run uses the AUTO window
 
 Usage: verify_qw_optics_dense_feast.py <build_dir> <source_dir>
 
-# COVERAGE: observable=absorption spectra geometry=qw material=GaAs/AlGaAs backend=FEAST-vs-DENSE
+# COVERAGE: observable=absorption_spectra geometry=QW material=GaAs/AlGaAs backend=FEAST-vs-DENSE
 """
 
 import os
@@ -56,8 +56,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 import numpy as np
+
+from verify_qw_gain_populations import verify_population_sweep
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
@@ -67,7 +70,7 @@ TOL = 1.0e-6  # spectra relative tolerance for FEAST-vs-DENSE agreement
 FD_STEP = 41
 N_TOTAL = 8 * FD_STEP  # full matrix dimension
 
-# Spectra files to compare (only those the config enables will be checked).
+# All seven spectra are required: this fixed fixture enables every channel.
 SPECTRA_FILES = [
     "absorption_TE.dat",
     "absorption_TM.dat",
@@ -185,9 +188,13 @@ def _load_spectrum(path):
     """Load a spectrum file as (energy, value) arrays, or None if absent."""
     if not os.path.isfile(path):
         return None
-    data = np.loadtxt(path, comments="#")
-    if data.ndim == 1:
-        data = data.reshape(1, -1)
+    data = np.loadtxt(path, comments="#", ndmin=2)
+    if data.shape[0] < 2 or data.shape[1] != 2:
+        raise ValueError(f"{path}: expected at least two rows and exactly two columns")
+    if not np.isfinite(data).all():
+        raise ValueError(f"{path}: non-finite optical spectrum")
+    if not np.all(np.diff(data[:, 0]) > 0.0):
+        raise ValueError(f"{path}: photon energy grid must increase strictly")
     return data[:, 0], data[:, 1]
 
 
@@ -195,6 +202,17 @@ def _compare_spectrum(name, dense, feast):
     """Compare one spectrum between backends; return (ok, worst_rel_err)."""
     ed, vd = dense
     ef, vf = feast
+    if not all(np.isfinite(a).all() for a in (ed, vd, ef, vf)):
+        print(f"  FAIL: {name} contains non-finite values")
+        return False, float("inf")
+    # Parity of two empty signals is not evidence for an enabled observable.
+    # Every channel in this injected-carrier fixture has a nonzero signal.
+    if not np.any(vd != 0.0) or not np.any(vf != 0.0):
+        print(f"  FAIL: {name} has no signal under an enabled fixture channel")
+        return False, float("inf")
+    if name.startswith(("absorption_", "spontaneous_")) and (np.any(vd < 0.0) or np.any(vf < 0.0)):
+        print(f"  FAIL: {name} must be nonnegative")
+        return False, float("inf")
     if len(ed) != len(ef):
         print(f"  FAIL: {name} energy-grid length mismatch "
               f"DENSE={len(ed)} FEAST={len(ef)}")
@@ -253,6 +271,24 @@ def verify_qw_optics_dense_vs_feast(build_dir, source_dir):
 
         ok = True
 
+        # Reconstruct the requested sheet density from the actual retained
+        # states and radial measure, independently of the Fortran root solver.
+        for label, directory in (("DENSE", outdir_dense), ("FEAST", outdir_feast)):
+            try:
+                evidence = verify_population_sweep(os.path.join(directory, "gain_population_sweep.dat"))
+                expected = tomllib.loads(QW_DENSE)
+                if (evidence["target_cm2"] != expected["optics"]["gain_carrier_density"] or
+                    evidence["temperature_K"] != expected["optics"]["temperature"] or
+                    evidence["num_cb"] != expected["bands"]["num_cb"] or
+                    evidence["num_vb"] != expected["bands"]["num_vb"] or
+                    evidence["k_points"] != expected["wave_vector"]["nsteps"] or
+                    evidence["kmax_Angstrom_inv"] != expected["wave_vector"]["max"]):
+                    raise ValueError("population evidence differs from the actual configured sweep")
+                print(f"  PASS: {label} retained-sweep density residuals {evidence['relative_residuals']}")
+            except (OSError, ValueError, KeyError) as exc:
+                print(f"  FAIL: {label} population evidence: {exc}")
+                ok = False
+
         # --- PHYSICS GATE: spectra agreement ------------------------------
         # Compare every spectrum channel the config enables. The two
         # backends must agree within tolerance: divergent optics would mean
@@ -262,15 +298,17 @@ def verify_qw_optics_dense_vs_feast(build_dir, source_dir):
         compared = 0
         worst_overall = 0.0
         for fname in SPECTRA_FILES:
-            d = _load_spectrum(os.path.join(outdir_dense, fname))
-            f = _load_spectrum(os.path.join(outdir_feast, fname))
-            if d is None and f is None:
-                # Config did not enable this channel on either run: skip.
+            try:
+                d = _load_spectrum(os.path.join(outdir_dense, fname))
+                f = _load_spectrum(os.path.join(outdir_feast, fname))
+            except (OSError, ValueError) as exc:
+                print(f"  FAIL: {exc}")
+                ok = False
                 continue
             if d is None or f is None:
-                print(f"  FAIL: {fname} produced under one backend but not "
-                      f"the other (DENSE={'yes' if d else 'no'}, "
-                      f"FEAST={'yes' if f else 'no'})")
+                print(f"  FAIL: required {fname} absent "
+                      f"(DENSE={'yes' if d is not None else 'no'}, "
+                      f"FEAST={'yes' if f is not None else 'no'})")
                 ok = False
                 continue
             spectrum_ok, worst = _compare_spectrum(fname, d, f)
@@ -310,6 +348,16 @@ def verify_qw_optics_dense_vs_feast(build_dir, source_dir):
                   f"DENSE in the optics loop (issue #09 not fixed)")
             ok = False
 
+        certification_diag = (
+            "QW optics certification: certified eigenpairs accepted at every k-point"
+        )
+        if certification_diag in stdout_feast:
+            print("  PASS: QW optics reported certified eigenpairs")
+        else:
+            print("  FAIL: QW optics did not report the shared certified-eigenpair "
+                  "certification gate")
+            ok = False
+
         return ok
 
 
@@ -322,8 +370,8 @@ def main():
 
     exe = os.path.join(build_dir, "src", "opticalProperties")
     if not os.path.isfile(exe):
-        print(f"SKIP: opticalProperties not found at {exe}")
-        sys.exit(0)
+        print(f"ERROR: required executable not found: {exe}")
+        sys.exit(1)
 
     if not verify_qw_optics_dense_vs_feast(build_dir, source_dir):
         print("\nFAIL: QW optics FEAST-vs-DENSE mismatch or FEAST path not "

@@ -1,0 +1,111 @@
+module test_wire_boundary_oracle
+  use funit
+  use definitions, only: dp, const, spatial_grid, paramStruct, region_spec
+  use geometry, only: grid_init_rect, grid_free
+  use parameters, only: paramDatabase
+  use confinement_init, only: confinementInitialization_2d
+  use sparse_matrices, only: csr_matrix, csr_free, csr_spmv
+  implicit none
+contains
+
+  @test
+  subroutine test_rectangular_dirichlet_sine_modes_all_rows()
+    ! Exact discrete eigenmodes include the exterior-face ghost closures.
+    ! This checks the public material/confinement/CSR path, not a copied stencil.
+    integer :: n, nx, ny, ix, iy, row, mode, mx, my, term
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    type(region_spec) :: regions(1)
+    character(len=255) :: names(1)
+    type(csr_matrix), allocatable :: kpterms(:)
+    integer, allocatable :: materials(:,:)
+    real(dp), allocatable :: profile(:,:)
+    complex(dp), allocatable :: v(:), applied(:)
+    real(dp) :: dx, dy, pi, lambda, coefficient, defect
+    names = 'GaAs'
+    regions(1)%material = 'GaAs'
+    call paramDatabase(names, 1, params)
+    coefficient = params(1)%A*const
+    @assertTrue(abs(coefficient)>0.0_dp)
+    pi = acos(-1.0_dp)
+    do n=8,32,8
+      nx=n; ny=n+3; dx=55.0_dp/nx; dy=71.0_dp/ny
+      allocate(materials(nx,ny)); materials=1
+      call grid_init_rect(grid,nx,ny,dx,dy,materials)
+      call confinementInitialization_2d(grid,params,regions,profile,kpterms,FDorder=2)
+      allocate(v(nx*ny),applied(nx*ny))
+      do mode=1,3
+        select case(mode)
+        case(1); mx=1; my=1
+        case(2); mx=2; my=3
+        case(3); mx=nx; my=ny
+        end select
+        do iy=1,ny
+          do ix=1,nx
+            row=(iy-1)*nx+ix
+            v(row)=sin(pi*mx*(real(ix,dp)-0.5_dp)/nx)*sin(pi*my*(real(iy,dp)-0.5_dp)/ny)
+          end do
+        end do
+        lambda=4.0_dp*sin(pi*mx/(2*nx))**2/dx**2 + 4.0_dp*sin(pi*my/(2*ny))**2/dy**2
+        applied=cmplx(0.0_dp,0.0_dp,dp)
+        call csr_spmv(kpterms(5),v,applied,cmplx(1.0_dp,0.0_dp,dp),cmplx(0.0_dp,0.0_dp,dp))
+        defect=maxval(abs(applied/coefficient-lambda*v))/lambda
+        ! Relative tolerance covers binary64 sine cancellation at the finest grid.
+        @assertTrue(defect<1.0e-11_dp)
+      end do
+      do term=1,size(kpterms)
+        call csr_free(kpterms(term))
+      end do
+      call grid_free(grid)
+      deallocate(materials,profile,kpterms,v,applied)
+    end do
+  end subroutine test_rectangular_dirichlet_sine_modes_all_rows
+
+  @test
+  subroutine test_rectangular_low_mode_second_order_refinement()
+    ! Analytic continuum Dirichlet eigenvalue for the same fixed rectangle.
+    ! This scalar kinetic oracle does not certify multiband/interface convergence.
+    integer :: n, level, ix, iy, row, term
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    type(region_spec) :: regions(1)
+    character(len=255) :: names(1)
+    type(csr_matrix), allocatable :: kpterms(:)
+    integer, allocatable :: materials(:,:)
+    real(dp), allocatable :: profile(:,:)
+    complex(dp), allocatable :: v(:), applied(:)
+    real(dp) :: pi, dx, dy, coefficient, lambda, continuum, errors(3), rate
+    names='GaAs'; regions(1)%material='GaAs'
+    call paramDatabase(names,1,params)
+    coefficient=params(1)%A*const
+    pi=acos(-1.0_dp); continuum=(pi/55.0_dp)**2+(pi/71.0_dp)**2
+    do level=1,3
+      n=8*2**(level-1); dx=55.0_dp/n; dy=71.0_dp/n
+      allocate(materials(n,n)); materials=1
+      call grid_init_rect(grid,n,n,dx,dy,materials)
+      call confinementInitialization_2d(grid,params,regions,profile,kpterms,FDorder=2)
+      allocate(v(n*n),applied(n*n))
+      do iy=1,n
+        do ix=1,n
+          row=(iy-1)*n+ix
+          v(row)=sin(pi*(real(ix,dp)-0.5_dp)/n)*sin(pi*(real(iy,dp)-0.5_dp)/n)
+        end do
+      end do
+      applied=cmplx(0.0_dp,0.0_dp,dp)
+      call csr_spmv(kpterms(5),v,applied,cmplx(1.0_dp,0.0_dp,dp),cmplx(0.0_dp,0.0_dp,dp))
+      lambda=real(sum(conjg(v)*applied)/sum(conjg(v)*v),dp)/coefficient
+      errors(level)=abs(lambda-continuum)
+      @assertTrue(lambda>0.0_dp.and.lambda<continuum)
+      do term=1,size(kpterms)
+        call csr_free(kpterms(term))
+      end do
+      call grid_free(grid)
+      deallocate(materials,profile,kpterms,v,applied)
+    end do
+    do level=1,2
+      rate=log(errors(level)/errors(level+1))/log(2.0_dp)
+      ! The exact sine eigenvalue has a leading O(h^2) Taylor error.
+      @assertTrue(abs(rate-2.0_dp)<0.02_dp)
+    end do
+  end subroutine test_rectangular_low_mode_second_order_refinement
+end module test_wire_boundary_oracle

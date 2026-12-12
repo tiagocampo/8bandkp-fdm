@@ -1,0 +1,65 @@
+# Synthetic failure-injection fixture; not a physical Majorana candidate.
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+which_band = 0
+band_idx = 1
+
+[wave_vector]
+mode = "kz"
+max = 0.0
+nsteps = 2
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 3
+ny = 3
+dx = 100.0
+dy = 100.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 300.0
+height = 65.0
+
+[[region]]
+material = "GaAs"
+inner = 25.0
+outer = 65.0
+
+[[region]]
+material = "InAs"
+inner = 0.0
+outer = 25.0
+
+
+[bdg]
+mu = 0.6492
+delta_0 = 0.0002
+kz = 0.0
+nk_par = 2
+k_par_min = 0.0
+k_par_max = 0.01
+B_vec = [0.0, 0.0, 0.0]
+g_factor = 15.0
+
+[topology]
+mode = "sweep"
+sweep_model = "wire_bdg"
+gap_sweep_B_min = 0.0
+gap_sweep_B_max = 5.0
+gap_sweep_nB = 1
+gap_sweep_mu_min = 0.6492
+gap_sweep_mu_max = 0.6492
+gap_sweep_nMu = 1
+compute_gap_sweep = true
+
+[solver]
+method = "FEAST"
+mode = "ENERGY"
+emin = -1.0
+emax = 1.0
+m0 = 128

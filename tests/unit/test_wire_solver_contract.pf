@@ -1,0 +1,190 @@
+module test_wire_solver_contract
+  ! COVERAGE: observable=wire_solver_contract geometry=wire material=GaAs tier=unit
+  use funit
+  use definitions, only: dp
+  use sparse_matrices, only: csr_matrix, csr_build_from_coo, csr_free, csr_spmv
+  use eigensolver, only: eigensolver_base, eigensolver_config, eigensolver_result, &
+    eigensolver_result_free, make_eigensolver, select_certified_wire_eigenpairs, &
+    EIGEN_MODE_FULL, EIGEN_MODE_INDEX, EIGEN_MODE_ENERGY, EIGEN_RESIDUAL_TOL
+  implicit none
+
+contains
+
+  subroutine build_diagonal_csr(diag, H)
+    real(kind=dp), intent(in) :: diag(:)
+    type(csr_matrix), intent(out) :: H
+    integer, allocatable :: rows(:), cols(:)
+    complex(kind=dp), allocatable :: values(:)
+    integer :: i, n
+
+    n = size(diag)
+    allocate(rows(n), cols(n), values(n))
+    do i = 1, n
+      rows(i) = i
+      cols(i) = i
+      values(i) = cmplx(diag(i), 0.0_dp, kind=dp)
+    end do
+    call csr_build_from_coo(H, n, n, n, rows, cols, values)
+    deallocate(rows, cols, values)
+  end subroutine build_diagonal_csr
+
+  subroutine assert_wire_selection(H, cfg, expected_count)
+    type(csr_matrix), intent(in) :: H
+    type(eigensolver_config), intent(in) :: cfg
+    integer, intent(in) :: expected_count
+    class(eigensolver_base), allocatable :: solver
+    type(eigensolver_result) :: result
+    real(kind=dp), allocatable :: values(:)
+    complex(kind=dp), allocatable :: vectors(:,:)
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    solver = make_eigensolver(cfg)
+    call solver%solve_sparse(H, cfg, result)
+    call select_certified_wire_eigenpairs(H, result, expected_count, cfg%emin, cfg%emax, &
+      values, vectors, ok, diagnostic, context='geometry=wire unit')
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertEqual(expected_count, size(values))
+    @assertEqual(expected_count, size(vectors, 2))
+    @assertTrue(result%numerically_certified, message=trim(result%diagnostic))
+    @assertTrue(result%max_scaled_residual <= EIGEN_RESIDUAL_TOL, message=trim(result%diagnostic))
+
+    deallocate(values, vectors)
+    call eigensolver_result_free(result)
+    deallocate(solver)
+  end subroutine assert_wire_selection
+
+  @test
+  subroutine test_wire_dense_csr_adapter_energy_exact_count()
+    real(kind=dp), parameter :: diag(5) = [-2.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, 2.0_dp]
+    type(csr_matrix) :: H
+    type(eigensolver_config) :: cfg
+    class(eigensolver_base), allocatable :: solver
+    type(eigensolver_result) :: result
+    complex(kind=dp) :: x(5), y(5)
+    integer :: i
+
+    call build_diagonal_csr(diag, H)
+    cfg%method = 'DENSE'
+    cfg%mode = EIGEN_MODE_ENERGY
+    cfg%nev = 3
+    cfg%emin = -1.1_dp
+    cfg%emax = 1.1_dp
+    call assert_wire_selection(H, cfg, 3)
+
+    solver = make_eigensolver(cfg)
+    call solver%solve_sparse(H, cfg, result)
+    x = [(cmplx(real(i, kind=dp), -real(i, kind=dp), kind=dp), i=1,5)]
+    y = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    call csr_spmv(H, x, y, cmplx(1.0_dp, 0.0_dp, kind=dp), cmplx(0.0_dp, 0.0_dp, kind=dp))
+    do i = 1, 5
+      @assertEqual(diag(i) * x(i), y(i), tolerance=1.0e-12_dp)
+    end do
+    call eigensolver_result_free(result)
+    deallocate(solver)
+    call csr_free(H)
+  end subroutine test_wire_dense_csr_adapter_energy_exact_count
+
+  @test
+  subroutine test_wire_complete_energy_global_selection()
+    real(kind=dp), parameter :: diag(5) = [-2.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, 2.0_dp]
+    type(csr_matrix) :: H
+    type(eigensolver_config) :: cfg
+    class(eigensolver_base), allocatable :: solver
+    type(eigensolver_result) :: result
+    real(kind=dp), allocatable :: values(:)
+    complex(kind=dp), allocatable :: vectors(:,:)
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call build_diagonal_csr(diag, H)
+    cfg%method = 'DENSE'
+    cfg%mode = EIGEN_MODE_ENERGY
+    cfg%nev = 3
+    cfg%emin = -3.0_dp
+    cfg%emax = 3.0_dp
+    solver = make_eigensolver(cfg)
+    call solver%solve_sparse(H, cfg, result)
+    call select_certified_wire_eigenpairs(H, result, 3, cfg%emin, cfg%emax, &
+      values, vectors, ok, diagnostic, context='geometry=wire complete-energy')
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertEqual(3, size(values))
+    @assertEqual(-2.0_dp, values(1), tolerance=1.0e-12_dp)
+    @assertEqual(-1.0_dp, values(2), tolerance=1.0e-12_dp)
+    @assertEqual(0.0_dp, values(3), tolerance=1.0e-12_dp)
+
+    deallocate(values, vectors)
+    call eigensolver_result_free(result)
+    deallocate(solver)
+    call csr_free(H)
+  end subroutine test_wire_complete_energy_global_selection
+
+  @test
+  subroutine test_wire_dense_full_and_index_are_explicit()
+    real(kind=dp), parameter :: diag(5) = [-2.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, 2.0_dp]
+    type(csr_matrix) :: H
+    type(eigensolver_config) :: cfg
+
+    call build_diagonal_csr(diag, H)
+    cfg%method = 'DENSE'
+    cfg%mode = EIGEN_MODE_FULL
+    cfg%nev = 3
+    call assert_wire_selection(H, cfg, 3)
+
+    cfg%mode = EIGEN_MODE_INDEX
+    cfg%il = 1
+    cfg%iu = 3
+    cfg%nev = 3
+    call assert_wire_selection(H, cfg, 3)
+    call csr_free(H)
+  end subroutine test_wire_dense_full_and_index_are_explicit
+
+  @test
+  subroutine test_wire_feast_energy_exact_count()
+    real(kind=dp), parameter :: diag(5) = [-2.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, 2.0_dp]
+    type(csr_matrix) :: H
+    type(eigensolver_config) :: cfg
+
+    call build_diagonal_csr(diag, H)
+    cfg%method = 'FEAST'
+    cfg%mode = EIGEN_MODE_ENERGY
+    cfg%nev = 3
+    cfg%m0 = 4
+    cfg%emin = -1.1_dp
+    cfg%emax = 1.1_dp
+    call assert_wire_selection(H, cfg, 3)
+    call csr_free(H)
+  end subroutine test_wire_feast_energy_exact_count
+
+  @test
+  subroutine test_wire_energy_count_mismatch_is_rejected()
+    real(kind=dp), parameter :: diag(5) = [-2.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, 2.0_dp]
+    type(csr_matrix) :: H
+    type(eigensolver_config) :: cfg
+    class(eigensolver_base), allocatable :: solver
+    type(eigensolver_result) :: result
+    real(kind=dp), allocatable :: values(:)
+    complex(kind=dp), allocatable :: vectors(:,:)
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call build_diagonal_csr(diag, H)
+    cfg%method = 'DENSE'
+    cfg%mode = EIGEN_MODE_ENERGY
+    cfg%nev = 3
+    cfg%emin = -1.1_dp
+    cfg%emax = 1.1_dp
+    solver = make_eigensolver(cfg)
+    call solver%solve_sparse(H, cfg, result)
+    call select_certified_wire_eigenpairs(H, result, 2, cfg%emin, cfg%emax, &
+      values, vectors, ok, diagnostic, context='geometry=wire mismatch')
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'exact') > 0 .or. index(diagnostic, 'count') > 0, message=trim(diagnostic))
+    @assertFalse(result%converged)
+    @assertEqual(0, result%nev_found)
+    call eigensolver_result_free(result)
+    deallocate(solver)
+    call csr_free(H)
+  end subroutine test_wire_energy_count_mismatch_is_rejected
+
+end module test_wire_solver_contract

@@ -1,0 +1,319 @@
+module test_selected_lattice_reference
+  use funit
+  use definitions, only: dp
+  use controlled_majorana_wire
+  use outward_intervals, only: real_interval_t, interval_ok
+  implicit none
+contains
+  @test
+  subroutine test_partial_ldos_reference_artifact_fails_closed_on_budget()
+    type(controlled_wire_config_t)::cfg
+    type(mode_projection_basis_t)::basis
+    type(real_interval_t)::gap,left,center,ratio,cover
+    real(dp)::window
+    integer::status,u,ios
+    character(256)::line
+    logical::rejected,inconclusive,physical_false
+    basis%num_modes=2
+    open(newunit=u,file='ldos-reference-early.tmp',status='replace')
+    write(u,'(A)')'reference_resolved = T'
+    close(u)
+    call diagnose_selected_field_ldos(basis,cfg,0.631_dp,200.0_dp,400,1.0e-6_dp, &
+      gap,window,left,center,ratio,cover,rejected,status,max_evaluations=2, &
+      lattice_witness_file='ldos-reference-early.tmp')
+    @assertTrue(status/=0 .and. .not.rejected)
+    @assertFalse(interval_ok(gap) .or. interval_ok(left) .or. interval_ok(center))
+    inconclusive=.false.;physical_false=.false.
+    open(newunit=u,file='ldos-reference-early.tmp',status='old')
+    do
+      read(u,'(A)',iostat=ios)line
+      if(ios/=0)exit
+      if(index(line,'reference_resolved = F')==1)inconclusive=.true.
+      if(index(line,'reference_physical_certificate = F')==1)physical_false=.true.
+    enddo
+    close(u,status='delete')
+    @assertTrue(inconclusive .and. physical_false)
+  end subroutine
+
+  @test
+  subroutine test_reference_writer_bounds_both_gap_sides_and_declares_scope()
+    type(real_interval_t) :: gap,p0,ppi,defect
+    real(dp) :: lo,hi
+    integer :: product,u,ios
+    character(256) :: line
+    logical :: scope,physical_false,have_lo,have_hi,resolved
+    gap=real_interval_t(2.0_dp,3.0_dp);p0=real_interval_t(-2.0_dp,-1.0_dp)
+    ppi=real_interval_t(1.0_dp,2.0_dp);defect=real_interval_t(0.0_dp,0.25_dp)
+    call write_selected_field_lattice_witness('reference-test.tmp',0.631_dp,200.0_dp,-1,gap,259,0,0, &
+      reference_pf_zero=p0,reference_pf_pi=ppi,phs_defect=defect,reference_status=0)
+    scope=.false.;physical_false=.false.;have_lo=.false.;have_hi=.false.;resolved=.false.;product=0
+    open(newunit=u,file='reference-test.tmp',status='old')
+    do
+      read(u,'(A)',iostat=ios)line
+      if(ios/=0)exit
+      if(index(line,'reference_scope = canonical_reference')==1)scope=.true.
+      if(index(line,'reference_physical_certificate = F')==1)physical_false=.true.
+      if(index(line,'reference_gap_lower_eV = ')==1)then
+        read(line(index(line,'=')+1:),*)lo;have_lo=.true.
+      endif
+      if(index(line,'reference_gap_upper_eV = ')==1)then
+        read(line(index(line,'=')+1:),*)hi;have_hi=.true.
+      endif
+      if(index(line,'reference_sign_product = ')==1)read(line(index(line,'=')+1:),*)product
+      if(index(line,'reference_resolved = T')==1)resolved=.true.
+    enddo
+    close(u,status='delete')
+    @assertTrue(scope .and. physical_false .and. have_lo .and. have_hi .and. resolved)
+    @assertTrue(lo<=1.75_dp .and. lo>0.0_dp)
+    @assertTrue(hi>=3.25_dp)
+    @assertEqual(-1,product)
+  end subroutine
+
+  @test
+  subroutine test_reference_writer_fails_closed_on_gap_budget_and_zero_touch()
+    type(real_interval_t)::gap,p0,ppi,defect
+    integer::u,ios,case,product
+    character(256)::line
+    logical::resolved_false,gap_inconclusive
+    p0=real_interval_t(-2.0_dp,-1.0_dp);ppi=real_interval_t(1.0_dp,2.0_dp)
+    defect=real_interval_t(0.0_dp,0.25_dp)
+    do case=1,2
+      gap=real_interval_t()
+      if(case==2)then
+        gap=real_interval_t(2.0_dp,3.0_dp);p0=real_interval_t(-1.0_dp,0.0_dp)
+      endif
+      call write_selected_field_lattice_witness('reference-test.tmp',0.631_dp,200.0_dp,-1,gap,3,0, &
+        merge(3,0,case==1),reference_pf_zero=p0,reference_pf_pi=ppi,phs_defect=defect,reference_status=0)
+      resolved_false=.false.;gap_inconclusive=.false.;product=99
+      open(newunit=u,file='reference-test.tmp',status='old')
+      do
+        read(u,'(A)',iostat=ios)line
+        if(ios/=0)exit
+        if(index(line,'reference_resolved = F')==1)resolved_false=.true.
+        if(index(line,'reference_gap_lower_eV = inconclusive')==1)gap_inconclusive=.true.
+        if(index(line,'reference_sign_product = ')==1)read(line(index(line,'=')+1:),*)product
+      enddo
+      close(u,status='delete')
+      @assertTrue(resolved_false)
+      @assertEqual(0,product)
+      if(case==1)then
+        @assertTrue(gap_inconclusive)
+      endif
+    enddo
+  end subroutine
+
+  @test
+  subroutine test_early_budget_invalidates_optional_outputs()
+    type(controlled_wire_config_t)::cfg
+    type(mode_projection_basis_t)::basis
+    type(real_interval_t)::gap,p0,ppi,defect,refgap
+    integer::candidate,evals,trim_status,gap_status,reference_status
+    basis%num_modes=2
+    call diagnose_selected_field_lattice(basis,cfg,0.631_dp,200.0_dp,candidate,gap,evals,trim_status, &
+      gap_status,max_evaluations=2,reference_pf_zero=p0,reference_pf_pi=ppi,phs_defect=defect, &
+      reference_gap=refgap,reference_status=reference_status)
+    @assertEqual(0,evals)
+    @assertEqual(1,reference_status)
+    @assertFalse(interval_ok(gap) .or. interval_ok(p0) .or. interval_ok(ppi) .or. interval_ok(defect) .or. interval_ok(refgap))
+  end subroutine
+  @test
+  subroutine test_default_writer_preserves_legacy_schema()
+    type(real_interval_t)::gap
+    integer::u,ios,lines
+    character(256)::line
+    logical::no_reference
+    gap=real_interval_t(2.0_dp,3.0_dp)
+    call write_selected_field_lattice_witness('reference-test.tmp',0.631_dp,200.0_dp,-1,gap,259,0,0)
+    open(newunit=u,file='reference-test.tmp',status='old')
+    lines=0;no_reference=.true.
+    do
+      read(u,'(A)',iostat=ios)line
+      if(ios/=0)exit
+      lines=lines+1
+      if(index(line,'reference_')==1)no_reference=.false.
+    enddo
+    close(u,status='delete')
+    @assertEqual(9,lines)
+    @assertTrue(no_reference)
+  end subroutine
+  @test
+  subroutine test_ldos_grid_adds_window_endpoints_and_preserves_zero()
+    type(real_interval_t)::gap
+    real(dp),allocatable::grid(:)
+    real(dp)::window
+    integer::i
+    logical::valid
+    gap=real_interval_t(1.0e-7_dp,1.13e-5_dp)
+    call selected_lattice_ldos_energy_grid(gap,0,grid,window,valid)
+    @assertTrue(valid .and. size(grid)==103)
+    @assertTrue(any(grid==0.0_dp) .and. any(grid==window) .and. any(grid==-window))
+    @assertTrue(window>=0.5_dp*gap%hi .and. window<=5.0e-4_dp)
+    do i=2,size(grid)
+      @assertTrue(grid(i)>grid(i-1))
+    enddo
+    call selected_lattice_ldos_energy_grid(real_interval_t(1.0e-3_dp,2.0e-3_dp),0,grid,window,valid)
+    @assertTrue(valid .and. size(grid)==101 .and. window==5.0e-4_dp)
+    call selected_lattice_ldos_energy_grid(gap,3,grid,window,valid)
+    @assertFalse(valid)
+    @assertTrue(size(grid)==101 .and. window==0.0_dp)
+  end subroutine
+  @test
+  subroutine test_selected_ldos_cover_rejects_uniform_small_wire()
+    type(mode_projection_basis_t)::basis
+    type(controlled_wire_config_t)::cfg
+    type(real_interval_t)::gap,left,center,ratio,cover,right,min_ratio,ratio_cover
+    real(dp)::window
+    logical::rejected
+    integer::status
+    basis%num_modes=1;basis%e_cb1=0.0_dp
+    allocate(basis%m0(2,2),basis%m1(2,2),basis%m2(2,2),basis%delta_mode(2,2))
+    basis%m0=cmplx(0.0_dp,0.0_dp,dp);basis%m0(1,1)=0.1_dp;basis%m0(2,2)=0.2_dp
+    basis%m1=cmplx(0.0_dp,0.0_dp,dp);basis%m2=cmplx(0.0_dp,0.0_dp,dp)
+    basis%delta_mode=cmplx(0.0_dp,0.0_dp,dp)
+    cfg%alpha_rashba=0.0_dp;cfg%chemical_potential_offset=0.0_dp;cfg%g_star=0.0_dp
+    call diagnose_selected_field_ldos(basis,cfg,0.0_dp,100.0_dp,2,1.0e-3_dp, &
+      gap,window,left,center,ratio,cover,rejected,status)
+    @assertEqual(0,status)
+    @assertTrue(rejected .and. interval_ok(cover) .and. window==5.0e-4_dp)
+    @assertTrue(ratio%lo<=1.0_dp .and. ratio%hi>=1.0_dp)
+    @assertTrue(cover%lo<=center%lo .and. cover%hi>=center%hi)
+    call diagnose_selected_field_ldos(basis,cfg,0.0_dp,100.0_dp,2,1.0e-3_dp, &
+      gap,window,left,center,ratio,cover,rejected,status,right=right,min_ratio=min_ratio,ratio_cover=ratio_cover)
+    @assertEqual(0,status)
+    @assertTrue(rejected .and. interval_ok(right) .and. interval_ok(min_ratio) .and. interval_ok(ratio_cover))
+    ! All sites have the same diagonal Hamiltonian: exact pointwise C/min(L,R)=1.
+    @assertTrue(min_ratio%lo<=1.0_dp .and. min_ratio%hi>=1.0_dp)
+    @assertTrue(ratio_cover%lo<=1.0_dp .and. ratio_cover%hi>=1.0_dp)
+    @assertTrue(right%lo<=left%hi .and. right%hi>=left%lo)
+    call diagnose_selected_field_ldos(basis,cfg,0.0_dp,100.0_dp,2,1.0e-3_dp, &
+      gap,window,left,center,ratio,cover,rejected,status,max_evaluations=2, &
+      right=right,min_ratio=min_ratio,ratio_cover=ratio_cover)
+    @assertFalse(interval_ok(right) .or. interval_ok(min_ratio) .or. interval_ok(ratio_cover))
+    @assertTrue(status/=0 .and. .not.rejected .and. .not.interval_ok(cover))
+    @assertFalse(interval_ok(left) .or. interval_ok(center) .or. interval_ok(ratio))
+  end subroutine
+  @test
+  subroutine test_ldos_only_route_declares_partial_rejection()
+    type(mode_projection_basis_t)::basis
+    type(controlled_wire_config_t)::cfg
+    integer::st,u,ios
+    logical::passed,partial,rejected,uncomputed,right_certified
+    character(256)::msg,line
+    basis%num_modes=1;basis%e_cb1=0.0_dp
+    allocate(basis%m0(2,2),basis%m1(2,2),basis%m2(2,2),basis%delta_mode(2,2),basis%phi(1,2))
+    basis%m0=cmplx(0.0_dp,0.0_dp,dp);basis%m0(1,1)=0.1_dp;basis%m0(2,2)=0.2_dp
+    basis%m1=cmplx(0.0_dp,0.0_dp,dp);basis%m2=cmplx(0.0_dp,0.0_dp,dp)
+    basis%delta_mode=cmplx(0.0_dp,0.0_dp,dp);basis%phi=cmplx(0.0_dp,0.0_dp,dp)
+    cfg%alpha_rashba=0.0_dp;cfg%chemical_potential_offset=0.0_dp;cfg%g_star=0.0_dp
+    cfg%length_z=200.0_dp;cfg%a_z=100.0_dp
+    call emit_stage1_artifacts(basis,cfg,Bx_in=0.0_dp,certificate_pass=passed, &
+      err_stat=st,err_msg=msg,verify_ldos_only=.true.)
+    @assertFalse(passed)
+    @assertEqual(0,st)
+    partial=.false.;rejected=.false.;uncomputed=.false.;right_certified=.false.
+    open(newunit=u,file='output/selected_ldos_verification/manifest.json',status='old')
+    do
+      read(u,'(A)',iostat=ios)line
+      if(ios/=0)exit
+      if(index(line,'"complete_stage1": false')>0)partial=.true.
+      if(index(line,'"verdict": "REJECTED"')>0)rejected=.true.
+      if(index(line,'"finite_spectrum": "not_computed"')>0)uncomputed=.true.
+      if(index(line,'"right_contact": "certified_zero_bias"')>0)right_certified=.true.
+    enddo
+    close(u)
+    @assertTrue(partial .and. rejected .and. uncomputed .and. right_certified)
+    ! Restart invalidates the previous verdict before any expensive construction.
+    call begin_selected_ldos_verification()
+    open(newunit=u,file='output/selected_ldos_verification/manifest.json',status='old')
+    rejected=.false.
+    do
+      read(u,'(A)',iostat=ios)line
+      if(ios/=0)exit
+      if(index(line,'"verdict": "RUNNING"')>0)rejected=.true.
+      @assertFalse(index(line,'"witness.dat"')>0)
+    enddo
+    close(u)
+    @assertTrue(rejected)
+    deallocate(basis%phi)
+    call emit_stage1_artifacts(basis,cfg,certificate_pass=passed,err_stat=st,verify_ldos_only=.true.)
+    @assertFalse(passed)
+    @assertEqual(1,st)
+    open(newunit=u,file='output/selected_ldos_verification/manifest.json',status='old')
+    rejected=.false.
+    do
+      read(u,'(A)',iostat=ios)line
+      if(ios/=0)exit
+      if(index(line,'"verdict": "INCONCLUSIVE"')>0)rejected=.true.
+      @assertFalse(index(line,'"witness.dat"')>0)
+    enddo
+    close(u)
+    @assertTrue(rejected)
+  end subroutine
+  @test
+  subroutine test_ldos_writer_certifies_rejection_and_fails_closed()
+    type(real_interval_t)::left,center,ratio,cover
+    integer::u,ios,k
+    character(256)::line
+    logical::rejected,covered,physical_false
+    left=real_interval_t(100.0_dp,101.0_dp);center=real_interval_t(1.0_dp,2.0_dp)
+    ratio=real_interval_t(0.009_dp,0.021_dp);cover=real_interval_t(0.1_dp,10.0_dp)
+    do k=1,3
+      if(k==3)cover=real_interval_t()
+      call write_selected_field_ldos_witness('ldos-witness.tmp',0.631_dp,200.0_dp,400, &
+        1.0e-6_dp,5.0e-6_dp,left,center,ratio,cover,merge(2,0,k==2))
+      rejected=.false.;covered=.false.;physical_false=.false.
+      open(newunit=u,file='ldos-witness.tmp',status='old')
+      do
+        read(u,'(A)',iostat=ios)line
+        if(ios/=0)exit
+        if(index(line,'zero_bias_rejected = T')==1)rejected=.true.
+        if(index(line,'center_continuous_cover_certified = T')==1)covered=.true.
+        if(index(line,'positive_majorana_certificate = F')==1)physical_false=.true.
+      enddo
+      close(u,status='delete')
+      @assertTrue(physical_false)
+      @assertEqual(k==1,rejected)
+      @assertEqual(k==1,covered)
+    enddo
+  end subroutine
+  @test
+  subroutine test_ldos_complete_writer_fails_closed_on_missing_right()
+    type(real_interval_t)::left,center,ratio,cover,right,min_ratio,ratio_cover
+    integer::u,ios,k
+    character(256)::line
+    logical::measured,rejected,physical_false
+    left=real_interval_t(100.0_dp,101.0_dp);center=real_interval_t(1.0_dp,2.0_dp)
+    ratio=real_interval_t(0.009_dp,0.021_dp);cover=real_interval_t(0.1_dp,10.0_dp)
+    right=real_interval_t(50.0_dp,51.0_dp);min_ratio=real_interval_t(0.019_dp,0.041_dp)
+    ratio_cover=real_interval_t(0.001_dp,0.1_dp)
+    do k=1,3
+      if(k==3)right=real_interval_t()
+      if(k==2)then
+        call write_selected_field_ldos_witness('ldos-witness.tmp',0.631_dp,200.0_dp,400, &
+          1.0e-6_dp,5.0e-6_dp,left,center,ratio,cover,0,right=right)
+      else
+        call write_selected_field_ldos_witness('ldos-witness.tmp',0.631_dp,200.0_dp,400, &
+          1.0e-6_dp,5.0e-6_dp,left,center,ratio,cover,0,right=right,min_ratio=min_ratio,ratio_cover=ratio_cover)
+      endif
+      measured=.false.;rejected=.false.;physical_false=.false.
+      open(newunit=u,file='ldos-witness.tmp',status='old')
+      do
+        read(u,'(A)',iostat=ios)line
+        if(ios/=0)exit
+        if(index(line,'right_contact_measured = T')==1)measured=.true.
+        if(index(line,'zero_bias_rejected = T')==1)rejected=.true.
+        if(index(line,'positive_majorana_certificate = F')==1)physical_false=.true.
+        if(index(line,'ldos_units = ')==1)then
+          @assertTrue(index(line,'per_site_per_eV')>0)
+        endif
+        if(k/=1)then
+          @assertFalse(index(line,'right_zero_lower = ')==1)
+        endif
+      enddo
+      close(u,status='delete')
+      @assertTrue(physical_false)
+      @assertEqual(k==1,measured)
+      @assertEqual(k==1,rejected)
+    enddo
+  end subroutine
+end module

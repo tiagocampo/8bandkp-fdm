@@ -227,9 +227,9 @@ shared contract. Subsumed by Layer B+D combined.
 
 ## Related
 
-- `docs/plans/2026-06-14-001-feat-bdg-majorana-validation-plan.md`
+- `docs/plans/archive/2026-06-14-001-feat-bdg-majorana-validation-plan.md`
   (U4, R3, KTD2, KTD7)
-- `docs/brainstorms/2026-06-14-bdg-majorana-validation-requirements.md`
+- `docs/brainstorms/archive/2026-06-14-bdg-majorana-validation-requirements.md`
   (R3, R4)
 - `src/physics/bdg_hamiltonian.f90` — both builders' hole-block
   constructions; site of the shared wrapper

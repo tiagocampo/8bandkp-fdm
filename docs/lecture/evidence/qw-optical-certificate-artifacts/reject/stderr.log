@@ -1,0 +1,12 @@
+ERROR STOP validate_semantic: opticalProperties does not support confinement='landau' (supported: bulk, qw, wire)
+
+Error termination. Backtrace:
+#0  0x7f471f824a66 in ???
+#1  0x7f471f825802 in ???
+#2  0x7f471f826ff7 in ???
+#3  0x55ba9156dbe5 in __definitions_MOD_validate_semantic
+	at /data/8bandkp-fdm/src/core/defs.f90:1208
+#4  0x55ba91561fbd in opticalproperties
+	at /data/8bandkp-fdm/src/apps/main_optics.f90:84
+#5  0x55ba9155c4de in main
+	at /data/8bandkp-fdm/src/apps/main_optics.f90:3

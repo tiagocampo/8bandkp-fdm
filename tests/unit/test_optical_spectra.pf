@@ -7,6 +7,568 @@ module test_optical_spectra
 
 contains
 
+  @test
+  subroutine test_reference_photon_emission_matches_length_gauge_rate()
+    type(optics_engine) :: oe
+    type(optics_config) :: cfg
+    type(csr_matrix) :: vel(3)
+    complex(dp) :: vectors(8,2)
+    real(dp) :: values(2), response, photon_j, hbar_si, omega, dipole_si
+    real(dp) :: rho_si, rate, expected, energy, raw_weight, relative_error
+    real(dp),parameter :: strengths(3)=[5.0_dp,9.0_dp,14.0_dp]
+    character(len=4),parameter :: geometries(3)=['bulk','qw  ','wire']
+    character(len=48),parameter :: files(3)=[character(len=48) :: &
+      'reference_photon_emission_transverse.dat','reference_photon_emission_longitudinal.dat', &
+      'reference_photon_emission_total.dat']
+    character(len=256) :: line
+    integer :: geometry, dimension, channel, unit, ios, row, direction
+    call build_single_transition(vel,vectors)
+    values=[-0.5_dp,1.0_dp]
+    do geometry=1,3
+      dimension=4-geometry
+      call make_default_config(cfg)
+      cfg%confinement=geometries(geometry);cfg%temperature=0.1_dp
+      cfg%linewidth_lorentzian=0.01_dp;cfg%linewidth_gaussian=0
+      cfg%E_min=1.45_dp;cfg%E_max=1.55_dp;cfg%num_energy_points=3
+      cfg%spontaneous_enabled=.true.;cfg%gain_enabled=.true.
+      call optics_init(oe,cfg)
+      oe%gain_fermi_computed=.true.;oe%mu_e=2.0_dp;oe%mu_h=-2.0_dp
+      raw_weight=0.001_dp
+      if(geometry==2)raw_weight=raw_weight*(2*pi_dp)**2
+      call optics_accumulate_spontaneous(oe,values,vectors,raw_weight,vel,1,1,0.25_dp)
+      call optics_apply_prefactor(oe);call optics_write_output(oe)
+      ! SI electric-dipole Einstein A, independently in length gauge.
+      photon_j=e*1.5_dp;hbar_si=e*hbar;omega=photon_j/hbar_si
+      dipole_si=e*(1.0_dp/1.5_dp)*1.0e-10_dp
+      rate=cfg%refractive_index*omega**3*dipole_si**2/ &
+        (3*pi_dp*(e0/(10*1.0e-10_dp))*hbar_si*(c*1.0e-10_dp)**3)
+      rho_si=0.001_dp/(1.0e-10_dp)**dimension
+      do channel=1,3
+        expected=rate*rho_si*100.0_dp**(-dimension)*strengths(channel)
+        open(newunit=unit,file='output/'//trim(files(channel)),status='old',iostat=ios)
+        @assertEqual(0,ios,message='reference photon emission file required')
+        read(unit,'(a)')line;read(unit,'(a)')line
+        do row=1,3
+          read(unit,*)energy,response
+          relative_error=abs(response/(expected*0.005_dp/(pi_dp*((energy-1.5_dp)**2+0.005_dp**2)))-1)
+          @assertTrue(relative_error<1.0e-12_dp,message='length-gauge photon rate at actual transition energy')
+        end do
+        close(unit,status='delete')
+      end do
+      call optics_free(oe)
+    end do
+    do direction=1,3
+      call csr_free(vel(direction))
+    end do
+  end subroutine test_reference_photon_emission_matches_length_gauge_rate
+
+  @test
+  subroutine test_represented_isbt_matches_single_z_si_power_flux()
+    type(optics_engine) :: oe
+    type(optics_config) :: cfg
+    type(csr_matrix) :: vel(3)
+    complex(dp) :: vectors(8,3), entries(2)
+    real(dp) :: values(3), response, photon_j, hbar_si, omega, velocity_si, coupling_j
+    real(dp) :: rho_si, rate, intensity, expected, energy, raw_weight
+    character(len=4),parameter :: geometries(3)=['bulk','qw  ','wire']
+    character(len=256) :: line
+    integer :: geometry, dimension, unit, ios, row, direction
+    vectors=ZERO;vectors(1,1)=1.0_dp;vectors(7,2)=1.0_dp;vectors(8,3)=1.0_dp
+    values=[-1.0_dp,0.1_dp,0.3_dp];entries=cmplx(3.0_dp,0.0_dp,dp)
+    do direction=1,3
+      call csr_build_from_coo(vel(direction),8,8,2,[7,8],[8,7],entries)
+    end do
+    do geometry=1,3
+      dimension=4-geometry
+      call make_default_config(cfg)
+      cfg%confinement=geometries(geometry);cfg%temperature=0.1_dp;cfg%isbt_enabled=.true.
+      cfg%linewidth_lorentzian=0.01_dp;cfg%linewidth_gaussian=0
+      cfg%E_min=0.15_dp;cfg%E_max=0.25_dp;cfg%num_energy_points=3
+      call optics_init(oe,cfg)
+      raw_weight=0.001_dp
+      if(geometry==2)raw_weight=raw_weight*(2*pi_dp)**2
+      call compute_isbt_absorption(oe,values,vectors,vel,2,1,raw_weight,0.2_dp)
+      call optics_apply_prefactor(oe);call optics_write_output(oe)
+      ! One single z-polarized transition, not an interband trace average.
+      photon_j=e*0.2_dp;hbar_si=e*hbar;omega=photon_j/hbar_si
+      velocity_si=3.0_dp*e*1.0e-10_dp/hbar_si
+      coupling_j=e*velocity_si/(2*omega)
+      rho_si=0.001_dp/(1.0e-10_dp)**dimension
+      rate=2*pi_dp/hbar_si*coupling_j**2*(1/(pi_dp*0.005_dp)/e)*rho_si
+      intensity=cfg%refractive_index*(e0/(10*1.0e-10_dp))*(c*1.0e-10_dp)/2
+      expected=rate*photon_j/intensity*100.0_dp**(2-dimension)
+      open(newunit=unit,file='output/represented_absorption_ISBT.dat',status='old',iostat=ios)
+      @assertEqual(0,ios,message='represented ISBT response file required')
+      read(unit,'(a)')line;read(unit,'(a)')line
+      do row=1,2
+        read(unit,*)energy,response
+      end do
+      @assertTrue(abs(energy-0.2_dp)<1.0e-15_dp)
+      @assertTrue(abs(response/expected-1)<1.0e-12_dp,message='single-z ISBT SI power/flux')
+      close(unit,status='delete');call optics_free(oe)
+    end do
+    do direction=1,3
+      call csr_free(vel(direction))
+    end do
+  end subroutine test_represented_isbt_matches_single_z_si_power_flux
+
+  @test
+  subroutine test_represented_geometry_spectrum_matches_si_power_flux()
+    type(optics_engine) :: oe
+    type(optics_config) :: cfg
+    type(csr_matrix) :: vel(3)
+    complex(dp) :: vectors(8,2)
+    real(dp) :: values(2), response, photon_j, hbar_si, omega, velocity_si, coupling_j
+    real(dp) :: rho_si, rate, intensity, expected, energy, raw_weight, polarization(2)
+    character(len=4),parameter :: geometries(3)=['bulk','qw  ','wire']
+    character(len=32),parameter :: files(2)=[character(len=32) :: &
+      'represented_absorption_TE.dat','represented_absorption_TM.dat']
+    character(len=256) :: line
+    integer :: geometry, dimension, channel, unit, ios, row, direction
+    call build_single_transition(vel,vectors)
+    values=[-0.5_dp,1.0_dp]
+    do geometry=1,3
+      dimension=4-geometry
+      call make_default_config(cfg)
+      cfg%confinement=geometries(geometry);cfg%temperature=0.1_dp
+      cfg%linewidth_lorentzian=0.01_dp;cfg%linewidth_gaussian=0
+      cfg%E_min=1.45_dp;cfg%E_max=1.55_dp;cfg%num_energy_points=3
+      call optics_init(oe,cfg)
+      raw_weight=0.001_dp
+      if(geometry==2)raw_weight=raw_weight*(2*pi_dp)**2
+      call optics_accumulate(oe,values,vectors,raw_weight,vel,1,1,0.25_dp)
+      call optics_apply_prefactor(oe);call optics_write_output(oe)
+      ! Separate SI golden-rule absorbed power / incident flux calculation.
+      photon_j=e*1.5_dp;hbar_si=e*hbar;omega=photon_j/hbar_si
+      velocity_si=e*1.0e-10_dp/hbar_si
+      coupling_j=e*velocity_si/(2*omega)
+      rho_si=0.001_dp/(1.0e-10_dp)**dimension
+      rate=2*pi_dp/hbar_si*coupling_j**2*(1/(pi_dp*0.005_dp)/e)*rho_si
+      intensity=cfg%refractive_index*(e0/(10*1.0e-10_dp))*(c*1.0e-10_dp)/2
+      polarization=[2.5_dp,9.0_dp]
+      if(geometry==1)polarization=14.0_dp/3
+      do channel=1,2
+        expected=rate*photon_j/intensity*100.0_dp**(2-dimension)*polarization(channel)
+        open(newunit=unit,file='output/'//trim(files(channel)),status='old',iostat=ios)
+        @assertEqual(0,ios,message='represented response file required')
+        read(unit,'(a)')line;read(unit,'(a)')line
+        do row=1,2
+          read(unit,*)energy,response
+        end do
+        @assertTrue(abs(energy-1.5_dp)<1.0e-15_dp)
+        @assertTrue(abs(response/expected-1)<1.0e-12_dp,message=trim(geometries(geometry))//' SI power/flux')
+        close(unit,status='delete')
+      end do
+      call optics_free(oe)
+    end do
+    do direction=1,3
+      call csr_free(vel(direction))
+    end do
+  end subroutine test_represented_geometry_spectrum_matches_si_power_flux
+
+  @test
+  subroutine test_output_marks_absolute_normalization_unverified()
+    type(optics_engine) :: oe
+    type(optics_config) :: optcfg
+    character(len=4), parameter :: geometries(3) = ['bulk', 'qw  ', 'wire']
+    character(len=24), parameter :: files(11) = [character(len=24) :: &
+      'absorption_TE.dat', 'absorption_TM.dat', 'absorption_ISBT.dat', &
+      'gain_TE.dat', 'gain_TM.dat', 'spontaneous_TE.dat', 'spontaneous_TM.dat', &
+      'absorption_TE_up.dat', 'absorption_TE_dw.dat', 'absorption_TM_up.dat', 'absorption_TM_dw.dat']
+    character(len=256) :: line
+    logical :: marked
+    integer :: geometry, file, unit, ios
+    do geometry=1,3
+      call make_default_config(optcfg)
+      optcfg%confinement=geometries(geometry)
+      optcfg%num_energy_points=3
+      optcfg%gain_enabled=.true.; optcfg%spontaneous_enabled=.true.; optcfg%spin_resolved=.true.
+      call optics_init(oe,optcfg)
+      oe%alpha_te=1.0_dp
+      call optics_write_output(oe)
+      do file=1,size(files)
+        marked=.false.
+        open(newunit=unit,file='output/'//trim(files(file)),status='old',action='read',iostat=ios)
+        @assertEqual(0,ios)
+        do
+          read(unit,'(a)',iostat=ios)line
+          if(ios/=0)exit
+          if(trim(line)=='# absolute_normalization_certified=false')marked=.true.
+          @assertTrue(trim(line)/='# absolute_normalization_certified=true')
+        end do
+        close(unit,status='delete')
+        @assertTrue(marked,message=trim(geometries(geometry))//' '//trim(files(file))//' requires normalization scope')
+      end do
+      call optics_free(oe)
+    end do
+  end subroutine test_output_marks_absolute_normalization_unverified
+
+  ! COVERAGE: analytical | Single-transition detailed balance, shared injected
+  ! populations and geometry polarization; no DOS or absolute-rate certificate.
+  @test
+  subroutine test_spontaneous_equilibrium_detailed_balance()
+    type(optics_engine) :: oe
+    type(optics_config) :: optcfg
+    type(csr_matrix) :: vel(3)
+    character(len=4), parameter :: geometries(3) = ['bulk', 'qw  ', 'wire']
+    real(dp) :: values(2), ratio, thermal, expected(2)
+    complex(dp) :: vectors(8,2)
+    integer :: geometry, direction
+
+    call build_single_transition(vel, vectors)
+    thermal = kB_eV * 300.0_dp
+    ! The valence electron occupation rounds to one in binary64; its hole
+    ! population remains representable. Product exp(-50) exceeds the cutoff.
+    values = [-40.0_dp * thermal, 10.0_dp * thermal]
+    ratio = 1.0_dp / (exp(50.0_dp) - 1.0_dp)
+    do geometry = 1, 3
+      call make_default_config(optcfg)
+      optcfg%confinement = geometries(geometry)
+      optcfg%spontaneous_enabled = .true.
+      optcfg%E_min = 49.0_dp * thermal
+      optcfg%E_max = 51.0_dp * thermal
+      optcfg%num_energy_points = 3
+      call optics_init(oe, optcfg)
+      call optics_accumulate(oe, values, vectors, 1.0_dp, vel, 1, 1, 0.0_dp)
+      call optics_accumulate_spontaneous(oe, values, vectors, 1.0_dp, vel, 1, 1, 0.0_dp)
+      @assertTrue(all(oe%spont_te > 0.0_dp))
+      @assertTrue(all(oe%spont_tm > 0.0_dp))
+      @assertTrue(maxval(abs(oe%spont_te / oe%alpha_te / ratio - 1.0_dp)) < 1.0e-12_dp)
+      @assertTrue(maxval(abs(oe%spont_tm / oe%alpha_tm / ratio - 1.0_dp)) < 1.0e-12_dp)
+      expected = [5.0_dp, 9.0_dp]
+      if (geometry == 1) expected = [7.0_dp, 7.0_dp]
+      @assertTrue(abs(oe%spont_te(2) / oe%spont_tm(2) - expected(1)/expected(2)) < 1.0e-12_dp)
+      call optics_free(oe)
+    end do
+    do direction = 1, 3
+      call csr_free(vel(direction))
+    end do
+  end subroutine test_spontaneous_equilibrium_detailed_balance
+
+  @test
+  subroutine test_gain_spontaneous_shared_population_and_order()
+    type(optics_engine) :: before, after
+    type(optics_config) :: optcfg
+    type(csr_matrix) :: vel(3)
+    character(len=4), parameter :: geometries(3) = ['bulk', 'qw  ', 'wire']
+    real(dp) :: values(2), fc, density, y, thermal, kernel, weights(2), wire_energies(2,3), wire_weights(3)
+    complex(dp) :: vectors(8,2)
+    integer :: geometry, level, direction
+
+    call build_single_transition(vel, vectors)
+    values = [0.0_dp, 1.0_dp]
+    thermal = kB_eV * 300.0_dp
+    do geometry = 1, 3
+      do level = 1, 2
+        ! Analytic inverse of the EXISTING m0 two-dimensional DOS model for
+        ! one explicit subband. This tests occupancy, not that model's scope.
+        y = 0.3_dp
+        if (level == 2) y = 1.2_dp
+        fc = 1.0_dp - exp(-y)
+        density = m0 * thermal / (pi_dp * hbar**2) * y * 1.0e16_dp
+        call make_default_config(optcfg)
+        optcfg%confinement = geometries(geometry)
+        optcfg%gain_enabled = .true.
+        optcfg%gain_carrier_density = density
+        optcfg%spontaneous_enabled = .true.
+        optcfg%linewidth_gaussian = 0.0_dp
+        optcfg%E_min = 0.9_dp
+        optcfg%E_max = 1.1_dp
+        optcfg%num_energy_points = 3
+        call optics_init(before, optcfg)
+        call optics_init(after, optcfg)
+        if (geometry == 3) then
+          before%config%gain_line_density=1.0e6_dp
+          after%config%gain_line_density=1.0e6_dp
+          wire_energies(1,:)=values(1)
+          wire_energies(2,:)=values(2)
+          wire_weights=[1.0_dp,4.0_dp,1.0_dp]*1.0e-2_dp/(6.0_dp*fc)
+          call optics_set_wire_gain_populations_from_sweep(before,wire_energies,wire_weights,1,1)
+          call optics_set_wire_gain_populations_from_sweep(after,wire_energies,wire_weights,1,1)
+        end if
+        call optics_accumulate_spontaneous(before, values, vectors, 1.0_dp, vel, 1, 1, 0.5_dp)
+        call compute_gain_qw(before, values, vectors, 1.0_dp, vel, 1, 1, density)
+        call compute_gain_qw(after, values, vectors, 1.0_dp, vel, 1, 1, density)
+        call optics_accumulate_spontaneous(after, values, vectors, 1.0_dp, vel, 1, 1, 0.5_dp)
+        @assertTrue(before%gain_fermi_computed)
+        @assertEqual(before%mu_e, after%mu_e)
+        @assertEqual(before%mu_h, after%mu_h)
+        @assertEqual(before%spont_te, after%spont_te)
+        @assertEqual(before%spont_tm, after%spont_tm)
+        kernel = 1.0_dp / (pi_dp * optcfg%linewidth_lorentzian / 2.0_dp)
+        weights = [5.0_dp, 9.0_dp]
+        if (geometry == 1) weights = [7.0_dp, 7.0_dp]
+        @assertTrue(abs(before%spont_te(2) / (kernel*weights(1)*fc**2) - 1.0_dp) < 1.0e-9_dp)
+        @assertTrue(abs(before%spont_tm(2) / (kernel*weights(2)*fc**2) - 1.0_dp) < 1.0e-9_dp)
+        @assertTrue(abs(before%alpha_gain_te(2) / (kernel*weights(1)*(1.0_dp-2.0_dp*fc)) - 1.0_dp) < 1.0e-9_dp)
+        @assertTrue(abs(before%alpha_gain_tm(2) / (kernel*weights(2)*(1.0_dp-2.0_dp*fc)) - 1.0_dp) < 1.0e-9_dp)
+        call optics_free(before)
+        call optics_free(after)
+      end do
+    end do
+    do direction = 1, 3
+      call csr_free(vel(direction))
+    end do
+  end subroutine test_gain_spontaneous_shared_population_and_order
+
+  ! COVERAGE: analytical | Numerical inversion of the declared m0 2D DOS,
+  ! including densities below cancellation and above the legacy bracket.
+  @test
+  subroutine test_gain_density_inversion_wide_range()
+    type(optics_engine) :: oe
+    type(optics_config) :: optcfg
+    type(csr_matrix) :: vel(3)
+    integer, parameter :: qp = selected_real_kind(33)
+    real(dp), parameter :: densities(6) = [1.0e-80_dp, 1.0e-18_dp, 1.0e-8_dp, 0.3_dp, 100.0_dp, 1.0e4_dp]
+    real(dp), parameter :: temperatures(3) = [10.0_dp, 300.0_dp, 1000.0_dp]
+    real(dp) :: values(2), thermal, density, expected_e, expected_h
+    real(qp) :: y, offset
+    complex(dp) :: vectors(8,2)
+    integer :: level, temperature, direction
+
+    call build_single_transition(vel, vectors)
+    values = [0.0_dp, 1.0_dp]
+    do temperature = 1, size(temperatures)
+      do level = 1, size(densities)
+        call make_default_config(optcfg)
+        optcfg%gain_enabled = .true.
+        optcfg%temperature = temperatures(temperature)
+        thermal = kB_eV * optcfg%temperature
+        y = real(densities(level),qp)
+        ! Independent analytic inverse for one subband. The tiny-y series
+        ! avoids cancellation even in the real128 oracle.
+        if (y < 1.0e-6_qp) then
+          offset = log(y) + y/2.0_qp + y*y/24.0_qp
+        else if (y > 50.0_qp) then
+          offset = y + log(1.0_qp-exp(-y))
+        else
+          offset = log(exp(y)-1.0_qp)
+        end if
+        expected_e = real(1.0_qp + real(thermal,qp)*offset,dp)
+        expected_h = real(-real(thermal,qp)*offset,dp)
+        density = m0 * thermal / (pi_dp * hbar**2) * densities(level) * 1.0e16_dp
+        optcfg%gain_carrier_density = density
+        call optics_init(oe, optcfg)
+        call compute_gain_qw(oe, values, vectors, 1.0_dp, vel, 1, 1, density)
+        @assertTrue(abs(oe%mu_e-expected_e) < 1.0e-9_dp*thermal)
+        @assertTrue(abs(oe%mu_h-expected_h) < 1.0e-9_dp*thermal)
+        call optics_free(oe)
+      end do
+    end do
+    do direction = 1, 3
+      call csr_free(vel(direction))
+    end do
+  end subroutine test_gain_density_inversion_wide_range
+
+  @test
+  subroutine test_gain_density_multisubband_real128_residual()
+    type(optics_engine) :: oe
+    type(optics_config) :: optcfg
+    type(csr_matrix) :: vel(3)
+    integer, parameter :: qp = selected_real_kind(33)
+    real(dp), parameter :: populations(4) = [1.0e-80_dp, 1.0e-8_dp, 1.0_dp, 1.0e4_dp]
+    real(dp) :: values(4), thermal, density
+    real(qp) :: actual, x, target
+    complex(dp) :: vectors(8,4), single_vectors(8,2)
+    integer :: level, manifold, state, direction
+
+    call build_single_transition(vel, single_vectors)
+    vectors = cmplx(0.0_dp,0.0_dp,dp)
+    vectors(1,1) = cmplx(1.0_dp,0.0_dp,dp)
+    vectors(2,2) = cmplx(1.0_dp,0.0_dp,dp)
+    vectors(7,3) = cmplx(1.0_dp,0.0_dp,dp)
+    vectors(8,4) = cmplx(1.0_dp,0.0_dp,dp)
+    values = [-0.1_dp,0.0_dp,1.0_dp,1.2_dp]
+    do level = 1, size(populations)
+      call make_default_config(optcfg)
+      optcfg%gain_enabled = .true.
+      thermal = kB_eV*optcfg%temperature
+      density = m0*thermal/(pi_dp*hbar**2)*populations(level)*1.0e16_dp
+      call optics_init(oe, optcfg)
+      call compute_gain_qw(oe, values, vectors, 1.0_dp, vel, 2, 2, density)
+      target = real(populations(level),qp)
+      do manifold = 1, 2
+        actual = 0.0_qp
+        do state = 1, 2
+          if (manifold == 1) then
+            x = (real(oe%mu_e,qp)-real(values(2+state),qp))/real(thermal,qp)
+          else
+            x = (real(values(state),qp)-real(oe%mu_h,qp))/real(thermal,qp)
+          end if
+          if (x < -40.0_qp) then
+            actual = actual + exp(x)
+          else if (x > 40.0_qp) then
+            actual = actual + x + exp(-x)
+          else
+            actual = actual + log(1.0_qp+exp(x))
+          end if
+        end do
+        @assertTrue(abs(actual/target-1.0_qp) < 2.0e-10_qp)
+      end do
+      call optics_free(oe)
+    end do
+    do direction = 1, 3
+      call csr_free(vel(direction))
+    end do
+  end subroutine test_gain_density_multisubband_real128_residual
+
+  ! COVERAGE: analytical | Two explicit Kramers partners, 2D phase-space
+  ! counting and finite-cutoff parabolic density with different effective masses.
+  @test
+  subroutine test_qw_sweep_population_finite_cutoff_oracle()
+    type(optics_engine) :: oe
+    type(optics_config) :: optcfg
+    type(csr_matrix) :: vel(3)
+    integer, parameter :: nk = 801, qp = selected_real_kind(33)
+    real(dp), parameter :: kmax = 0.04_dp, ec = 0.7_dp, ev = -0.7_dp
+    real(dp), parameter :: fractions(3) = [0.1_dp,0.5_dp,0.95_dp]
+    real(dp) :: energies(4,nk), weights(nk), beta(2), thermal, k, step, factor
+    real(dp) :: density, expected(2), actual(2)
+    real(qp) :: cutoff, filling, offset
+    complex(dp) :: vectors(8,4), single_vectors(8,2)
+    integer :: point, level, manifold, direction
+
+    call build_single_transition(vel, single_vectors)
+    vectors = cmplx(0.0_dp,0.0_dp,dp)
+    vectors(1,1)=1.0_dp; vectors(2,2)=1.0_dp
+    vectors(7,3)=1.0_dp; vectors(8,4)=1.0_dp
+    beta = hbar2O2m0 / [0.067_dp,0.5_dp]
+    step = kmax / real(nk-1,dp)
+    do point = 1, nk
+      k = real(point-1,dp)*step
+      factor = 2.0_dp
+      if (mod(point,2)==0) factor=4.0_dp
+      if (point==1 .or. point==nk) factor=1.0_dp
+      weights(point)=factor*step/3.0_dp*k/(2.0_dp*pi_dp)
+      energies(1:2,point)=ev-beta(2)*k*k
+      energies(3:4,point)=ec+beta(1)*k*k
+    end do
+    do level = 1, size(fractions)
+      call make_default_config(optcfg)
+      optcfg%confinement='qw'
+      optcfg%gain_enabled=.true.
+      thermal=kB_eV*optcfg%temperature
+      density=kmax*kmax/(2.0_dp*pi_dp)*fractions(level)*1.0e16_dp
+      optcfg%gain_carrier_density=density
+      do manifold=1,2
+        cutoff=real(beta(manifold),qp)*real(kmax,qp)**2/real(thermal,qp)
+        filling=real(fractions(level),qp)*cutoff
+        offset=log(exp(filling)-1.0_qp)-log(1.0_qp-exp(filling-cutoff))
+        expected(manifold)=real(real(thermal,qp)*offset,dp)
+      end do
+      expected(1)=ec+expected(1)
+      expected(2)=ev-expected(2)
+      call optics_init(oe,optcfg)
+      call optics_set_gain_populations_from_sweep(oe,energies,weights,2,2)
+      call compute_gain_qw(oe,energies(:,1),vectors,1.0_dp,vel,2,2,density)
+      actual=[oe%mu_e,oe%mu_h]
+      @assertTrue(maxval(abs(actual-expected)) < 8.0e-10_dp*thermal)
+      call optics_free(oe)
+    end do
+    do direction=1,3
+      call csr_free(vel(direction))
+    end do
+  end subroutine test_qw_sweep_population_finite_cutoff_oracle
+
+  @test
+  subroutine test_qw_sweep_population_shift_count_and_zero_weight()
+    type(optics_engine) :: first, shifted, doubled, zero_weight
+    type(optics_config) :: optcfg
+    real(dp) :: energies(4,3), shifted_energies(4,3), doubled_energies(8,3), weights(3), thermal
+    integer :: point
+
+    call make_default_config(optcfg)
+    optcfg%confinement='qw'
+    optcfg%gain_enabled=.true.
+    optcfg%gain_carrier_density=1.0e12_dp
+    thermal=kB_eV*optcfg%temperature
+    weights=[0.0_dp,1.0e-4_dp,2.0e-4_dp]
+    do point=1,3
+      energies(1:2,point)=-0.7_dp-0.02_dp*real(point-1,dp)
+      energies(3:4,point)=0.7_dp+0.1_dp*real(point-1,dp)
+    end do
+    call optics_init(first,optcfg)
+    call optics_set_gain_populations_from_sweep(first,energies,weights,2,2)
+    call optics_init(shifted,optcfg)
+    shifted_energies=energies+1.2_dp
+    call optics_set_gain_populations_from_sweep(shifted,shifted_energies,weights,2,2)
+    @assertTrue(abs(shifted%mu_e-first%mu_e-1.2_dp) < 2.0e-10_dp*thermal)
+    @assertTrue(abs(shifted%mu_h-first%mu_h-1.2_dp) < 2.0e-10_dp*thermal)
+    doubled_energies(1:2,:)=energies(1:2,:)
+    doubled_energies(3:4,:)=energies(1:2,:)
+    doubled_energies(5:6,:)=energies(3:4,:)
+    doubled_energies(7:8,:)=energies(3:4,:)
+    optcfg%gain_carrier_density=2.0e12_dp
+    call optics_init(doubled,optcfg)
+    call optics_set_gain_populations_from_sweep(doubled,doubled_energies,weights,4,4)
+    @assertTrue(abs(doubled%mu_e-first%mu_e) < 2.0e-10_dp*thermal)
+    @assertTrue(abs(doubled%mu_h-first%mu_h) < 2.0e-10_dp*thermal)
+    optcfg%gain_carrier_density=1.0e12_dp
+    call optics_init(zero_weight,optcfg)
+    ! A finite zero-weight sample contributes no states or density bracket.
+    energies(:,1)=[-1.0e200_dp,-1.0e200_dp,1.0e200_dp,1.0e200_dp]
+    call optics_set_gain_populations_from_sweep(zero_weight,energies,weights,2,2)
+    @assertEqual(first%mu_e,zero_weight%mu_e)
+    @assertEqual(first%mu_h,zero_weight%mu_h)
+    call optics_free(first)
+    call optics_free(shifted)
+    call optics_free(doubled)
+    call optics_free(zero_weight)
+  end subroutine test_qw_sweep_population_shift_count_and_zero_weight
+
+  @test
+  subroutine test_wire_signed_sweep_flat_band_and_count()
+    type(optics_engine) :: oe, shifted, doubled
+    type(optics_config) :: optcfg
+    real(dp) :: energies(4,5), more_states(8,5), weights(5), fractions(3), thermal, capacity, exact_mu
+    integer :: trial
+    call make_default_config(optcfg)
+    optcfg%confinement='wire'
+    optcfg%gain_enabled=.true.
+    weights=[1.0_dp,4.0_dp,2.0_dp,4.0_dp,1.0_dp]*0.08_dp/(12.0_dp*2.0_dp*pi_dp)
+    energies(1:2,:)=-0.7_dp
+    energies(3:4,:)=0.9_dp
+    capacity=2.0_dp*sum(weights)
+    thermal=kB_eV*optcfg%temperature
+    fractions=[0.001_dp,0.5_dp,0.999_dp]
+    do trial=1,3
+      optcfg%gain_line_density=fractions(trial)*capacity*1.0e8_dp
+      call optics_init(oe,optcfg)
+      call optics_set_wire_gain_populations_from_sweep(oe,energies,weights,2,2)
+      exact_mu=thermal*log(fractions(trial)/(1.0_dp-fractions(trial)))
+      @assertTrue(abs(oe%mu_e-0.9_dp-exact_mu)<2.0e-10_dp*thermal)
+      @assertTrue(abs(oe%mu_h+0.7_dp+exact_mu)<2.0e-10_dp*thermal)
+      call optics_init(shifted,optcfg)
+      call optics_set_wire_gain_populations_from_sweep(shifted,energies+1.2_dp,weights,2,2)
+      @assertTrue(abs(shifted%mu_e-oe%mu_e-1.2_dp)<2.0e-10_dp*thermal)
+      @assertTrue(abs(shifted%mu_h-oe%mu_h-1.2_dp)<2.0e-10_dp*thermal)
+      optcfg%gain_line_density=2.0_dp*optcfg%gain_line_density
+      more_states(1:4,:)=-0.7_dp
+      more_states(5:8,:)=0.9_dp
+      call optics_init(doubled,optcfg)
+      call optics_set_wire_gain_populations_from_sweep(doubled,more_states,weights,4,4)
+      @assertTrue(abs(doubled%mu_e-oe%mu_e)<2.0e-10_dp*thermal)
+      @assertTrue(abs(doubled%mu_h-oe%mu_h)<2.0e-10_dp*thermal)
+      call optics_free(oe)
+      call optics_free(shifted)
+      call optics_free(doubled)
+    end do
+  end subroutine test_wire_signed_sweep_flat_band_and_count
+
+  subroutine build_single_transition(vel, vectors)
+    type(csr_matrix), intent(out) :: vel(3)
+    complex(dp), intent(out) :: vectors(8,2)
+    integer :: direction
+    vectors = cmplx(0.0_dp, 0.0_dp, dp)
+    vectors(1,1) = cmplx(1.0_dp, 0.0_dp, dp)
+    vectors(7,2) = cmplx(1.0_dp, 0.0_dp, dp)
+    do direction = 1, 3
+      call csr_build_from_coo(vel(direction), 8, 8, 2, [7,1], [1,7], &
+        [cmplx(real(direction,dp),0.0_dp,dp), cmplx(real(direction,dp),0.0_dp,dp)])
+    end do
+  end subroutine build_single_transition
+
+
   ! ==================================================================
   ! Test 1: optics_engine_init allocates and zeros E_grid, alpha_te,
   ! alpha_tm, alpha_isbt
@@ -442,6 +1004,78 @@ contains
 
 
   ! ==================================================================
+  ! A5 cache correctness through the public spectra contract: a
+  ! tokenless changed eigensystem and a changed token/operator must
+  ! both rebuild transition work before accumulating the new result.
+  ! ==================================================================
+  @test
+  subroutine test_transition_work_invalidates_stale_contexts()
+    type(optics_engine) :: oe
+    type(optics_config) :: optcfg
+    type(csr_matrix) :: vel(3)
+    integer, parameter :: dim = 8
+    integer, parameter :: numvb = 6, numcb = 2
+    real(kind=dp) :: eigvals(numvb + numcb)
+    complex(kind=dp) :: eigvecs(dim, numvb + numcb)
+    real(kind=dp), allocatable :: first(:), second(:), increment(:)
+    real(kind=dp) :: scale
+    integer :: state, direction
+
+    call make_default_config(optcfg)
+    optcfg%num_energy_points = 5
+    optcfg%E_min = 0.5_dp
+    optcfg%E_max = 2.0_dp
+    optcfg%confinement = 'bulk'
+    call optics_init(oe, optcfg)
+
+    eigvals(1:6) = [-1.0_dp, -0.9_dp, -0.8_dp, -0.7_dp, -0.6_dp, -0.5_dp]
+    eigvals(7:8) = [1.0_dp, 1.1_dp]
+    eigvecs = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    do state = 1, dim
+      eigvecs(state, state) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    end do
+    call build_test_vel_identity(dim, vel)
+
+    ! No token: changed eigenvectors cannot reuse the previous transition work.
+    call optics_accumulate(oe, eigvals, eigvecs, 1.0_dp, vel, numcb, numvb, 0.0_dp)
+    allocate(first(size(oe%alpha_te)), second(size(oe%alpha_te)), increment(size(oe%alpha_te)))
+    first = oe%alpha_te
+    eigvecs(1, 1) = cmplx(2.0_dp, 0.0_dp, kind=dp)
+    eigvecs(2, 2) = cmplx(2.0_dp, 0.0_dp, kind=dp)
+    call optics_accumulate(oe, eigvals, eigvecs, 1.0_dp, vel, numcb, numvb, 0.0_dp)
+    second = oe%alpha_te
+    increment = second - first
+    scale = max(1.0_dp, maxval(abs(first)))
+    @assertTrue(maxval(abs(increment - 4.0_dp * first)) <= 1.0e-12_dp * scale, message='tokenless changed eigensystem rebuilds transition work')
+
+    call optics_free(oe)
+    call optics_init(oe, optcfg)
+    eigvecs(1, 1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    call csr_free(vel(1))
+    call csr_free(vel(2))
+    call csr_free(vel(3))
+    call build_test_vel_identity(dim, vel)
+
+    ! A changed token denotes a new context; a changed operator must rebuild.
+    call optics_accumulate(oe, eigvals, eigvecs, 1.0_dp, vel, numcb, numvb, 0.0_dp, 11)
+    first = oe%alpha_te
+    do direction = 1, 3
+      vel(direction)%values = 3.0_dp * vel(direction)%values
+    end do
+    call optics_accumulate(oe, eigvals, eigvecs, 1.0_dp, vel, numcb, numvb, 0.0_dp, 12)
+    second = oe%alpha_te
+    increment = second - first
+    @assertTrue(maxval(abs(increment - 9.0_dp * first)) <= 1.0e-12_dp * scale, message='changed token/operator rebuilds transition work')
+
+    deallocate(first, second, increment)
+    call optics_free(oe)
+    call csr_free(vel(1))
+    call csr_free(vel(2))
+    call csr_free(vel(3))
+  end subroutine test_transition_work_invalidates_stale_contexts
+
+
+  ! ==================================================================
   ! Test 11: optics_apply_prefactor scales arrays correctly
   ! ==================================================================
   @test
@@ -488,6 +1122,87 @@ contains
 
     call optics_free(oe)
   end subroutine test_apply_prefactor_scales
+
+
+  ! ==================================================================
+  ! Prefactor application is exactly reproducible from the same spectrum.
+  ! ==================================================================
+  @test
+  subroutine test_apply_prefactor_reproducible()
+    type(optics_engine) :: first, second
+    type(optics_config) :: optcfg
+    real(kind=dp) :: raw(4, 11), expected(4, 11)
+    real(kind=dp) :: actual_first(4, 11), actual_second(4, 11)
+    real(kind=dp) :: energy_scale(4), tolerance
+    real(kind=dp), parameter :: e0_AA = e0 / 10.0_dp
+    real(kind=dp), parameter :: AA_TO_CM = 1.0e8_dp
+    integer :: ie, observable
+
+    call make_default_config(optcfg)
+    optcfg%num_energy_points = 4
+    optcfg%gain_enabled = .true.
+    optcfg%spontaneous_enabled = .true.
+    optcfg%spin_resolved = .true.
+    call optics_init(first, optcfg)
+    call optics_init(second, optcfg)
+
+    do observable = 1, 11
+      do ie = 1, 4
+        raw(ie, observable) = real(100 * observable + ie, kind=dp)
+      end do
+    end do
+    first%alpha_te = raw(:, 1)
+    first%alpha_tm = raw(:, 2)
+    first%alpha_isbt = raw(:, 3)
+    first%alpha_gain_te = raw(:, 4)
+    first%alpha_gain_tm = raw(:, 5)
+    first%spont_te = raw(:, 6)
+    first%spont_tm = raw(:, 7)
+    first%alpha_te_up = raw(:, 8)
+    first%alpha_te_dw = raw(:, 9)
+    first%alpha_tm_up = raw(:, 10)
+    first%alpha_tm_dw = raw(:, 11)
+    second = first
+
+    do ie = 1, 4
+      energy_scale(ie) = (2.0_dp * pi_dp * e**2) &
+        & / (optcfg%refractive_index * c * e0_AA * hbar**2 * first%E_grid(ie)) * AA_TO_CM
+    end do
+    expected = raw * spread(energy_scale, dim=2, ncopies=11)
+    tolerance = 32.0_dp * epsilon(1.0_dp) * max(1.0_dp, maxval(abs(expected)))
+
+    call optics_apply_prefactor(first)
+    call optics_apply_prefactor(second)
+
+    actual_first(:, 1) = first%alpha_te
+    actual_first(:, 2) = first%alpha_tm
+    actual_first(:, 3) = first%alpha_isbt
+    actual_first(:, 4) = first%alpha_gain_te
+    actual_first(:, 5) = first%alpha_gain_tm
+    actual_first(:, 6) = first%spont_te
+    actual_first(:, 7) = first%spont_tm
+    actual_first(:, 8) = first%alpha_te_up
+    actual_first(:, 9) = first%alpha_te_dw
+    actual_first(:, 10) = first%alpha_tm_up
+    actual_first(:, 11) = first%alpha_tm_dw
+    actual_second(:, 1) = second%alpha_te
+    actual_second(:, 2) = second%alpha_tm
+    actual_second(:, 3) = second%alpha_isbt
+    actual_second(:, 4) = second%alpha_gain_te
+    actual_second(:, 5) = second%alpha_gain_tm
+    actual_second(:, 6) = second%spont_te
+    actual_second(:, 7) = second%spont_tm
+    actual_second(:, 8) = second%alpha_te_up
+    actual_second(:, 9) = second%alpha_te_dw
+    actual_second(:, 10) = second%alpha_tm_up
+    actual_second(:, 11) = second%alpha_tm_dw
+
+    @assertTrue(maxval(abs(actual_first - expected)) <= tolerance, message="all prefactored arrays match independent expected scaling")
+    @assertTrue(maxval(abs(actual_first - actual_second)) == 0.0_dp, message="all prefactored arrays are exactly reproducible")
+
+    call optics_free(first)
+    call optics_free(second)
+  end subroutine test_apply_prefactor_reproducible
 
 
   ! ==================================================================
@@ -668,7 +1383,6 @@ contains
     ! eigenvectors, <CB1|vel|CB2> = vel(7,8) = 0.
     ! So we just verify it runs without error.
     @assertTrue(allocated(oe%alpha_isbt), message="alpha_isbt allocated")
-
     call optics_free(oe)
     call csr_free(vel(1))
     call csr_free(vel(2))
@@ -978,8 +1692,8 @@ contains
       @assertEqual(2, j_read, message="ISBT: second CB index is 2")
       ! Transition energy: 0.8 - 0.5 = 0.3 eV
       @assertTrue(abs(E_ij - 0.3_dp) < 1.0e-10_dp, message="ISBT: E_ij = 0.3 eV")
-      ! |z_ij|^2 = (0.5*(z2-z3)*dz)^2 = (0.5*(5-10)*5)^2 = 156.25
-      @assertTrue(z2 > 0.0_dp, message="ISBT: |z_ij|^2 > 0")
+      ! |z_ij|^2 = (0.5*(z2-z3))^2 = 6.25 for unit discrete vectors.
+      @assertTrue(abs(z2-6.25_dp)<1.0e-12_dp, message="ISBT: normalized |z_ij|^2")
       ! Oscillator strength should be positive
       @assertTrue(f_ij > 0.0_dp, message="ISBT: oscillator strength > 0")
     end do
@@ -998,58 +1712,46 @@ contains
   ! ==================================================================
   @test
   subroutine test_z_dipole_known_values()
-    integer, parameter :: fdstep = 3
-    integer, parameter :: dim = 8 * fdstep   ! 24
-    complex(kind=dp) :: eigvecs(dim, dim)
-    real(kind=dp) :: z_grid(fdstep)
-    real(kind=dp) :: dz
-    complex(kind=dp) :: z_ij
-    real(kind=dp) :: expected_z
-
-    dz = 2.0_dp
-    z_grid = [0.0_dp, 2.0_dp, 4.0_dp]
-
-    ! State 1: localized at z=0 (grid point 1) in band 1
-    ! State 2: localized at z=4 (grid point 3) in band 1
-    eigvecs = cmplx(0.0_dp, 0.0_dp, kind=dp)
-    eigvecs(1, 1) = cmplx(1.0_dp, 0.0_dp, kind=dp)   ! state 1 at band 1, grid 1
-    eigvecs(3, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp)   ! state 2 at band 1, grid 3
-
-    ! z_dipole = sum_{n,b} conjg(psi_i(n,b)) * z(n) * psi_j(n,b)) * dz
-    ! With state 1 at z=0 and state 2 at z=4, and both in band 1:
-    ! z_ij = conjg(psi_1(1)) * z(1) * psi_2(1) + ... = 0 (no overlap)
-    ! Actually: state 1 is at (band=1, grid=1), state 2 at (band=1, grid=3)
-    ! z_ij = sum over n=1..3, b=1..8: conjg(eigvecs(idx(1,b,n),1)) * z(n) * eigvecs(idx(1,b,n),2)
-    ! Only non-zero where BOTH states overlap. They don't overlap at any grid point.
-    ! So z_ij = 0.0.
-
-    ! For a non-trivial test, use states that overlap:
-    ! State 1: equal weight at z=0 and z=2 in band 1
-    ! State 2: equal weight at z=0 and z=2 in band 1 (same)
-    eigvecs = cmplx(0.0_dp, 0.0_dp, kind=dp)
-    eigvecs(1, 1) = cmplx(1.0_dp / sqrt(2.0_dp), 0.0_dp, kind=dp)  ! z=0
-    eigvecs(2, 1) = cmplx(1.0_dp / sqrt(2.0_dp), 0.0_dp, kind=dp)  ! z=2
-    eigvecs(1, 2) = cmplx(1.0_dp / sqrt(2.0_dp), 0.0_dp, kind=dp)  ! z=0
-    eigvecs(2, 2) = cmplx(1.0_dp / sqrt(2.0_dp), 0.0_dp, kind=dp)  ! z=2
-
-    ! z_ij = (1/sqrt(2))^2 * (0 + 2) * dz = 1.0 * 1.0 * 2.0 = 2.0
-    ! Wait: z_ij = sum_n conjg(psi_1(1,n)) * z(n) * psi_2(1,n) * dz
-    !   = (1/sqrt(2)) * z(1) * (1/sqrt(2)) * dz  +  (1/sqrt(2)) * z(2) * (1/sqrt(2)) * dz
-    !   = 0.5 * 0.0 * 2.0 + 0.5 * 2.0 * 2.0 = 2.0
-    expected_z = 2.0_dp
-
-    ! z_dipole is NOT public, so test through compute_intersubband_transitions
-    ! indirectly. Instead, test via the physics:
-    ! Since z_dipole is private, verify through ISBT transitions.
-    ! We already test ISBT in test 19. This test verifies the dz scaling
-    ! by using a different dz value.
-
-    ! Actually, let me test indirectly by verifying the oscillator strength
-    ! formula: f_ij = E_ij * |z_ij|^2 / hbar2O2m0
-    ! From test 19, we can check the ratio. But that's already tested there.
-    ! Instead, just verify that this compiles and the grid setup is valid.
-    @assertTrue(dz > 0.0_dp, message="z_dipole test: dz is positive")
-    @assertTrue(expected_z > 0.0_dp, message="expected z_dipole is positive")
+    integer, parameter :: fdstep=3
+    complex(dp) :: vectors(8*fdstep,2), phase
+    real(dp) :: values(2), z(3), dz, shift, zre, zim, z2, strength, energy
+    real(dp), parameter :: spacings(3)=[0.5_dp,2.0_dp,5.0_dp]
+    integer :: level, gauge, unit, ios, first, second
+    character(len=*), parameter :: file='output/test_isbt_normalized_dipole.dat'
+    values=[0.5_dp,0.8_dp]
+    do level=1,size(spacings)
+      dz=spacings(level)
+      do gauge=0,1
+        shift=100.0_dp*dz*real(gauge,dp)
+        z=[-dz,0.0_dp,dz]+shift
+        phase=cmplx(1.0_dp,0.0_dp,dp)
+        if(gauge==1)phase=cmplx(0.0_dp,1.0_dp,dp)
+        vectors=cmplx(0.0_dp,0.0_dp,dp)
+        ! Public band-major layout: band7, two endpoint sites.
+        vectors(6*fdstep+1,1)=1.0_dp/sqrt(2.0_dp)
+        vectors(6*fdstep+3,1)=1.0_dp/sqrt(2.0_dp)
+        vectors(6*fdstep+1,2)=phase/sqrt(2.0_dp)
+        vectors(6*fdstep+3,2)=-phase/sqrt(2.0_dp)
+        @assertTrue(abs(sum(conjg(vectors(:,1))*vectors(:,2)))<1.0e-14_dp)
+        call compute_intersubband_transitions(values,vectors,z,dz,2,0,fdstep,file)
+        open(newunit=unit,file=file,status='old',action='read',iostat=ios)
+        @assertEqual(0,ios)
+        read(unit,*)
+        read(unit,*)
+        read(unit,*)
+        read(unit,*,iostat=ios)first,second,energy,zre,zim,z2,strength
+        @assertEqual(0,ios)
+        @assertEqual(1,first)
+        @assertEqual(2,second)
+        @assertTrue(abs(cmplx(zre,zim,dp)+dz*phase)<1.0e-12_dp)
+        @assertTrue(abs(z2/dz**2-1.0_dp)<1.0e-12_dp)
+        ! File precision is seven significant digits, not an internal bound.
+        @assertTrue(abs(strength/(0.3_dp*dz**2/hbar2O2m0)-1.0_dp)<1.0e-6_dp)
+        close(unit)
+        open(newunit=unit,file=file,status='old')
+        close(unit,status='delete')
+      end do
+    end do
   end subroutine test_z_dipole_known_values
 
 

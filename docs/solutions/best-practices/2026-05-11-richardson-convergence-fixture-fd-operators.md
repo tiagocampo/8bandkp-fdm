@@ -24,7 +24,9 @@ Hand-computed FD coefficients have no runtime validation -- bugs go undetected u
 
 ### Max-rate convergence strategy
 
-Compute convergence rate for every consecutive refinement pair across 6 levels (`N = [21, 41, 81, 161, 321, 641]`), then take the **maximum** observed rate. This captures the true asymptotic rate from the "sweet spot" where truncation dominates but round-off has not yet contaminated. Round-off causes the observed rate to drop, never to increase, so the maximum is the best estimator.
+Compute convergence rates across refinement levels (`N = [21, 41, 81, 161, 321, 641]`) and inspect the individual errors and rates. A maximum can be a useful descriptive diagnostic, but roundoff and cancellation can increase or decrease an observed rate. A maximum alone does not certify asymptotic order.
+
+When the exact reference is unavailable, fit `E(h)=E0+c*h^p` to each monotone triple using its actual spacings. The equal-ratio logarithmic formula is valid only for geometric spacing sequences. `tests/integration/convergence_helpers.py` handles unequal ratios; its estimates still require a stable domain, boundary treatment and asymptotic regime to support a continuum interpretation.
 
 Supplement with a **finest-pair rate check** for low orders (2, 4) where round-off is not an issue -- assert that the finest-pair rate exceeds a relaxed threshold (e.g., `> expected_order - 0.5`).
 

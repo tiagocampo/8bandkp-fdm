@@ -1,12 +1,10 @@
 """QW subband cross-code validation.
 
 Compares QW subband energies at k_par=0 between our Fortran code and kdotpy.
-After the const fix (confinement_init.f90 applies const to gamma/A profiles
-and hamiltonianConstructor.f90 applies const in the bulk Hamiltonian), the
-remaining discrepancy is from grid resolution differences.
+Both codes omit strain. The finite-difference grids and the interface
+profiles differ, including the kdotpy interface smoothing.
 
-Tolerance: 2 meV for CB1 subband energy (accounts for FD vs plane-wave
-discretization differences at finite grid resolution).
+Tolerance: 2 meV for the CB1 subband energy.
 """
 
 import os
@@ -30,8 +28,9 @@ TOL_QW_VB = 3.0  # meV (VB more sensitive to grid)
 QW_TESTS = [
     {"barrier": "Al20Ga80As", "well": "GaAs", "l_well_nm": 10.0,
      "l_barrier_nm": 15.0, "fdstep": 201, "zres": 0.25},
+    # A common 1 Å spacing puts both interfaces of the 7 nm well on nodes.
     {"barrier": "Al20Ga80As", "well": "GaAs", "l_well_nm": 7.0,
-     "l_barrier_nm": 15.0, "fdstep": 201, "zres": 0.25},
+     "l_barrier_nm": 15.0, "fdstep": 371, "zres": 0.1},
     {"barrier": "Al30Ga70As", "well": "GaAs", "l_well_nm": 10.0,
      "l_barrier_nm": 15.0, "fdstep": 201, "zres": 0.25},
 ]
@@ -113,7 +112,7 @@ def test_qw_subbands():
             well_mat = map_material(well, qw_mode=True)
             kd_results = run_qw(
                 barrier_mat, well_mat, l_well_nm, l_barrier_nm,
-                [(0.0, 0.0)], zres=zres, neig=50, energy=700.0,
+                [(0.0, 0.0)], zres=zres, neig=50, energy=700.0, rel_strain="none",
             )
             kd_evals = sorted(kd_results[0])
             kd_unique = get_unique_evals(kd_evals)

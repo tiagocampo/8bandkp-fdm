@@ -13,6 +13,7 @@ Contents:
 
 No numerical assertions -- purely pedagogical.
 """
+EVIDENCE_IDS = ("A12-ARCH", "A12-GAMMA")
 import os
 import shutil
 import sys
@@ -82,7 +83,7 @@ def print_architecture():
     print("      derives: P = sqrt(EP * hbar^2/2m0),  A = 1/meff")
     print()
     print("  Layer 3: Mathematics (src/math/)")
-    print("    finitedifferences -- FD stencils (orders 2-10), Toeplitz matrices")
+    print("    finitedifferences -- FD matrix builders (orders 2-10), staggered operators")
     print("    linalg.f90        -- LAPACK/PARDISO/FEAST interfaces")
     print("    sparse_matrices   -- CSR format for large QW/wire problems")
     print()

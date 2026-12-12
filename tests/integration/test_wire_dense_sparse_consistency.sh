@@ -2,6 +2,7 @@
 # COVERAGE: observable=dense_sparse_agreement geometry=wire material=GaAs
 # Integration test: reduced wire repro should produce identical eigenvalue
 # ordering for dense fallback and FEAST once branch tracking is deterministic.
+# Every k-point must expose exactly the configured num_cb+num_vb states.
 # Args: <bandStructure_exe> <dense_config> <sparse_config>
 set -euo pipefail
 
@@ -39,6 +40,17 @@ if len(dense) != len(sparse):
     raise SystemExit(f"row count mismatch: dense={len(dense)} sparse={len(sparse)}")
 
 tol = 1.0e-8
+expected_eigenvalues = 24  # 8 CB + 16 VB; row column zero is k
+for name, rows in (("dense", dense), ("sparse", sparse)):
+    for i, row in enumerate(rows, start=1):
+        if len(row) - 1 != expected_eigenvalues:
+            raise SystemExit(
+                f"{name} column count mismatch at row {i}: "
+                f"got={len(row) - 1} expected={expected_eigenvalues}"
+            )
+        if any(not (value == value and abs(value) != float("inf")) for value in row):
+            raise SystemExit(f"{name} contains NaN/Inf at row {i}")
+
 for i, (drow, srow) in enumerate(zip(dense, sparse), start=1):
     if len(drow) != len(srow):
         raise SystemExit(f"column count mismatch at row {i}: dense={len(drow)} sparse={len(srow)}")

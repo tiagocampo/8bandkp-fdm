@@ -4,7 +4,7 @@ all four geometries (bulk, QW, wire, Landau).
 
 This extends the dense-vs-sparse verification-ladder rung. The original
 rung covered:
-  - wire: test_wire_dense_sparse_consistency.sh (DENSE+ENERGY vs FEAST)
+  - wire: test_wire_dense_sparse_consistency.sh (DENSE+FULL vs FEAST)
   - QW:   verify_qw_sparse_solver.py (DENSE+INDEX vs FEAST+ENERGY)
 
 This script extends coverage to the remaining geometries:
@@ -30,7 +30,7 @@ Bit-identical assertion (within published tolerance, 1e-8).
 Usage: verify_dense_sparse_all_geometries.py <build_dir> <source_dir>
 
 # COVERAGE: observable=eigensolver_dispatch_consistency geometry=bulk material=GaAs
-# COVERAGE: observable=dense_sparse_agreement geometry=qw material=GaAs/AlGaAs
+# COVERAGE: observable=dense_sparse_agreement geometry=QW material=GaAs/AlGaAs
 # COVERAGE: observable=dense_sparse_agreement geometry=wire material=GaAs
 # COVERAGE: observable=eigensolver_dispatch_consistency geometry=landau material=GaAs
 """
@@ -169,11 +169,9 @@ m0 = 328
 """
 
 
-# -- Wire (CSR): DENSE+ENERGY vs FEAST+ENERGY --------------------------
-# Reuses the proven wire_gaas_dense_sparse parameter set (24 eigenvalues,
-# window [-1.5, 2.0]). Both backends operate on the same CSR Hamiltonian.
-# nsteps=2 (the nsteps=1 wire path has a pre-existing LAPACK info=1 bug
-# unrelated to this issue; nsteps>=2 is the working path).
+# -- Wire (CSR): DENSE+FULL vs FEAST+FULL -------------------------------
+# Use the small exact-count-compatible wire fixture.  Both backends operate
+# on the same CSR Hamiltonian and the consumer selects exactly 24 states.
 WIRE_DENSE = """\
 confinement = "wire"
 FDorder = 2
@@ -184,22 +182,22 @@ band_idx = 1
 [wave_vector]
 mode = "kz"
 max = 0.1
-nsteps = 2
+nsteps = 3
 
 [bands]
 num_cb = 8
 num_vb = 16
 
 [wire]
-nx = 11
-ny = 11
+nx = 5
+ny = 5
 dx = 3.0
 dy = 3.0
 
 [wire.geometry]
 shape = "rectangle"
-width = 33.0
-height = 33.0
+width = 12.0
+height = 12.0
 
 [[region]]
 material = "GaAs"
@@ -209,9 +207,7 @@ outer = 100.0
 
 [solver]
 method = "DENSE"
-mode = "ENERGY"
-emin = -1.5
-emax = 2.0
+mode = "FULL"
 """
 
 WIRE_FEAST = """\
@@ -224,22 +220,22 @@ band_idx = 1
 [wave_vector]
 mode = "kz"
 max = 0.1
-nsteps = 2
+nsteps = 3
 
 [bands]
 num_cb = 8
 num_vb = 16
 
 [wire]
-nx = 11
-ny = 11
+nx = 5
+ny = 5
 dx = 3.0
 dy = 3.0
 
 [wire.geometry]
 shape = "rectangle"
-width = 33.0
-height = 33.0
+width = 12.0
+height = 12.0
 
 [[region]]
 material = "GaAs"
@@ -249,9 +245,8 @@ outer = 100.0
 
 [solver]
 method = "FEAST"
-mode = "ENERGY"
-emin = -1.5
-emax = 2.0
+mode = "FULL"
+m0 = 64
 """
 
 
@@ -343,11 +338,14 @@ def _compare(label, rows_a, rows_b, sublabel_a, sublabel_b):
     worst = 0.0
     for ki, (ra, rb) in enumerate(zip(rows_a, rows_b)):
         ea, eb = ra[1], rb[1]
-        m = min(len(ea), len(eb))
-        if m == 0:
+        if len(ea) != len(eb):
+            print(f"  FAIL: k={ki} exact state-count mismatch {len(ea)} vs "
+                  f"{len(eb)} ({label})")
+            return False
+        if not ea:
             print(f"  FAIL: k={ki} produced zero eigenvalues ({label})")
             return False
-        for a, b in zip(ea[:m], eb[:m]):
+        for a, b in zip(ea, eb):
             d = abs(a - b)
             if d > worst:
                 worst = d
@@ -384,13 +382,13 @@ def main():
     build_dir = os.path.abspath(sys.argv[1])
     exe = os.path.join(build_dir, "src", "bandStructure")
     if not os.path.isfile(exe):
-        print(f"SKIP: bandStructure not found at {exe}")
-        sys.exit(0)
+        print(f"ERROR: required executable not found: {exe}")
+        sys.exit(1)
 
     geometries = [
         ("bulk",   BULK_FULL,        BULK_INDEX,        "DENSE+FULL",  "DENSE+INDEX"),
         ("qw",     QW_DENSE,         QW_FEAST,          "DENSE+INDEX", "FEAST+AUTO"),
-        ("wire",   WIRE_DENSE,       WIRE_FEAST,        "DENSE+ENERGY","FEAST+ENERGY"),
+        ("wire",   WIRE_DENSE,       WIRE_FEAST,        "DENSE+FULL",  "FEAST+FULL"),
         ("landau", LANDAU_AUTO,      LANDAU_DENSE_INDEX,"AUTO",        "DENSE+INDEX"),
     ]
 

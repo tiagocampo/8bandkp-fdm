@@ -16,6 +16,10 @@ Generates:
   - Convergence plot: |dPhi| vs iteration for both systems
   - Saved to docs/lecture/figures/lecture_07_convergence.png
 """
+EVIDENCE_IDS = (
+    "A07-SC-QW", "A07-SC-CONVERGENCE", "A07-SNIDER",
+    "A07-INAS", "A07-DELTA",
+)
 import os
 import re
 import shutil
@@ -233,6 +237,7 @@ def main():
     print("=" * 60)
 
     all_passed = True
+    had_skips = False
 
     # ------------------------------------------------------------------
     # Test 1: Bulk doped GaAs SC convergence
@@ -284,10 +289,12 @@ def main():
             if imbalance < 0.05:
                 print(f"  PASS: Charge imbalance = {imbalance:.4f} (< 5%)")
             else:
-                print(f"  WARN: Charge imbalance = {imbalance:.4f} (>= 5%)")
-                # Not a hard failure -- numerical integration can be coarse
+                print(f"  SKIP: Bulk charge-neutrality check is inconclusive "
+                      f"at this grid resolution (imbalance={imbalance:.4f})")
+                had_skips = True
         else:
-            print(f"  WARN: sc_charge.dat not found (bulk may not write it)")
+            print(f"  SKIP: Optional bulk sc_charge.dat not found")
+            had_skips = True
 
     # ------------------------------------------------------------------
     # Test 2: GaAs/AlAs QW SC convergence with DIIS
@@ -301,36 +308,52 @@ def main():
         qw_cfg = os.path.join(qw_work, "qw_sc_light.toml")
         with open(qw_cfg, 'w') as f:
             f.write(
-                "waveVector: k0\n"
-                "waveVectorMax: 0.0\n"
-                "waveVectorStep: 1\n"
-                "confinement:  1\n"
-                "FDstep: 51\n"
-                "FDorder: 2\n"
-                "numLayers:  2\n"
-                "material1: AlAs -75 75 0\n"
-                "material2: GaAs -25 25 0\n"
-                "numcb: 2\n"
-                "numvb: 4\n"
-                "ExternalField: 0  EF\n"
-                "EFParams: 0.0005\n"
-                "whichBand: 0\n"
-                "bandIdx: 1\n"
-                "SC: 1\n"
-                "max_iter: 50\n"
-                "tolerance: 1.0e-6\n"
-                "mixing_alpha: 0.3\n"
-                "diis_history: 7\n"
-                "temperature: 300.0\n"
-                "fermi_mode: 0\n"
-                "fermi_level: 0.0\n"
-                "num_kpar: 21\n"
-                "kpar_max: 0.2\n"
-                "bc_type: DD\n"
-                "bc_left: 0.0\n"
-                "bc_right: 0.0\n"
-                "doping1: 0.0 0.0\n"
-                "doping2: 5.0e18 0.0\n"
+                "confinement = \"qw\"\n"
+                "FDorder = 2\n"
+                "fd_step = 51\n"
+                "which_band = 0\n"
+                "band_idx = 1\n"
+                "\n"
+                "[wave_vector]\n"
+                "mode = \"k0\"\n"
+                "max = 0.0\n"
+                "nsteps = 1\n"
+                "\n"
+                "[bands]\n"
+                "num_cb = 2\n"
+                "num_vb = 4\n"
+                "\n"
+                "[[material]]\n"
+                "name = \"AlAs\"\n"
+                "z_min = -75\n"
+                "z_max = 75\n"
+                "\n"
+                "[[material]]\n"
+                "name = \"GaAs\"\n"
+                "z_min = -25\n"
+                "z_max = 25\n"
+                "\n"
+                "[sc]\n"
+                "max_iterations = 50\n"
+                "tolerance = 1.0e-6\n"
+                "mixing_alpha = 0.3\n"
+                "diis_history = 7\n"
+                "temperature = 300.0\n"
+                "fermi_mode = \"charge_neutrality\"\n"
+                "fermi_level = 0.0\n"
+                "num_kpar = 21\n"
+                "kpar_max = 0.2\n"
+                "bc_type = \"DD\"\n"
+                "bc_left = 0.0\n"
+                "bc_right = 0.0\n"
+                "\n"
+                "[[doping]]\n"
+                "ND = 0.0\n"
+                "NA = 0.0\n"
+                "\n"
+                "[[doping]]\n"
+                "ND = 5.0e18\n"
+                "NA = 0.0\n"
             )
         rc, qw_outdir, qw_stdout = run_with_stdout(
             str(BUILD_DIR), "bandStructure", qw_cfg, qw_work,
@@ -435,7 +458,8 @@ def main():
             print(f"  FAIL: Required all {n_iters} iterations")
             all_passed = False
     else:
-        print(f"  SKIP: No QW SC data to analyze")
+        print(f"  ERROR: No QW SC data to analyze")
+        all_passed = False
 
     # ------------------------------------------------------------------
     # Test 4: Generate convergence plot
@@ -449,7 +473,10 @@ def main():
     # ------------------------------------------------------------------
     print("\n" + "=" * 60)
     if all_passed:
-        print("  Lecture 07: ALL CHECKS PASSED")
+        if had_skips:
+            print("  Lecture 07: REQUIRED CHECKS PASSED WITH SKIPS")
+        else:
+            print("  Lecture 07: ALL CHECKS PASSED")
     else:
         print("  Lecture 07: SOME CHECKS FAILED")
     print("=" * 60)

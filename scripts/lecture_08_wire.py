@@ -12,6 +12,9 @@ configurations and validates:
   4. Wire subband structure plot E(kz) with subband count annotation,
      saved to docs/lecture/figures/lecture_08_wire_subbands.png.
 """
+EVIDENCE_IDS = (
+    "A08-GAAS", "A08-PARITY", "A08-CORE-SHELL", "A08-GFACTOR",
+)
 import os
 import sys
 import shutil
@@ -166,9 +169,9 @@ def test_dense_sparse_consistency():
     sparse_cfg = CONFIGS_DIR / "wire_gaas_dense_sparse_sparse.toml"
 
     if not dense_cfg.is_file() or not sparse_cfg.is_file():
-        print("  SKIP: dense-sparse comparison configs not available")
+        print("  ERROR: dense-sparse comparison configs not available")
         print()
-        return None  # skipped, not a failure
+        return False
 
     # Run dense solver
     with tempfile.TemporaryDirectory(prefix="lecture08_dense_") as work_dense:
@@ -176,13 +179,13 @@ def test_dense_sparse_consistency():
                                           str(dense_cfg), work_dense,
                                           timeout=WIRE_TIMEOUT)
         if rc_dense != 0:
-            print(f"  WARN: dense solver returned {rc_dense}, skipping comparison")
-            return None
+            print(f"  ERROR: dense solver returned {rc_dense}")
+            return False
 
         eig_dense_path = os.path.join(outdir_dense, "eigenvalues.dat")
         if not os.path.isfile(eig_dense_path):
-            print("  WARN: dense eigenvalues.dat not found, skipping")
-            return None
+            print("  ERROR: dense eigenvalues.dat not found")
+            return False
 
         data_dense = parse_eigenvalues(eig_dense_path)
 
@@ -192,19 +195,19 @@ def test_dense_sparse_consistency():
                                             str(sparse_cfg), work_sparse,
                                             timeout=WIRE_TIMEOUT)
         if rc_sparse != 0:
-            print(f"  WARN: sparse solver returned {rc_sparse}, skipping comparison")
-            return None
+            print(f"  ERROR: sparse solver returned {rc_sparse}")
+            return False
 
         eig_sparse_path = os.path.join(outdir_sparse, "eigenvalues.dat")
         if not os.path.isfile(eig_sparse_path):
-            print("  WARN: sparse eigenvalues.dat not found, skipping")
-            return None
+            print("  ERROR: sparse eigenvalues.dat not found")
+            return False
 
         data_sparse = parse_eigenvalues(eig_sparse_path)
 
     if not data_dense or not data_sparse:
-        print("  WARN: empty eigenvalue data, skipping comparison")
-        return None
+        print("  ERROR: dense-sparse comparison produced empty eigenvalue data")
+        return False
 
     # Both should have the same kz-points
     n_kz = min(len(data_dense), len(data_sparse))
@@ -420,7 +423,7 @@ def main():
         ("Section 1: GaAs 21x21 wire eigenvalues", s1_pass),
         ("Section 2: InAs rectangular wire", s2_pass),
         ("Section 3: Dense-sparse consistency",
-         s3_pass if s3_pass is not None else True),  # skip = not a failure
+         s3_pass),
         ("Section 4: Wire subband plot", True),
     ]
     all_pass = True

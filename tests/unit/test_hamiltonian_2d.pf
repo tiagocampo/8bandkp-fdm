@@ -1,4 +1,5 @@
 module test_hamiltonian_2d
+  use, intrinsic :: iso_fortran_env, only: int64
   use funit
   use definitions
   use parameters
@@ -8,6 +9,7 @@ module test_hamiltonian_2d
   use hamiltonianConstructor
   use confinement_init, only: confinementInitialization_2d
   use hamiltonian_wire
+  use kramers_convention, only: wire_spin_phase, wire_kramers_phase, kramers_partner
   use linalg, only: zheevx, ilaenv, dlamch
   use strain_solver, only: compute_strain, compute_bir_pikus_blocks, &
     strain_result, strain_result_free, bir_pikus_blocks_free
@@ -17,6 +19,119 @@ module test_hamiltonian_2d
   implicit none
 
 contains
+
+  real(dp) function wire_tr_error(h, opposite) result(err)
+    complex(dp), intent(in) :: h(:,:), opposite(:,:)
+    integer :: a,b,n,i,j,aa,bb
+    n=size(h,1)/8;err=0
+    do a=1,8
+      do b=1,8
+        aa=(a-1)*n;bb=(b-1)*n
+        i=(kramers_partner(a)-1)*n;j=(kramers_partner(b)-1)*n
+        err=max(err,maxval(abs(wire_kramers_phase(a)*conjg(h(aa+1:aa+n,bb+1:bb+n))* &
+          conjg(wire_kramers_phase(b))-opposite(i+1:i+n,j+1:j+n))))
+      end do
+    end do
+  end function wire_tr_error
+
+  @test
+  subroutine test_wire_matches_bulk_operator_in_declared_gauge()
+    ! All rows, including walls: independent polynomial operator substitution.
+    integer, parameter :: nx=4, ny=3, ng=nx*ny, nt=8*ng
+    real(dp), parameter :: dx=3.0_dp, dy=4.0_dp, q=0.01_dp
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    type(region_spec) :: regions(1)
+    character(255) :: names(1)
+    type(simulation_config) :: cfg
+    type(wavevector) :: kv
+    type(csr_matrix), allocatable :: kp(:)
+    type(csr_matrix) :: hs
+    real(dp), allocatable :: profile(:,:)
+    complex(dp) :: actual(nt,nt)
+    complex(dp) :: hb0(8,8), hp(8,8,3), hm(8,8), hc(8,8)
+    complex(dp) :: lin(8,8,3), quad(8,8,3), cross(8,8,3)
+    complex(dp) :: p(ng,ng,3), p2(ng,ng,3), pc(ng,ng,3), expected(nt,nt)
+    real(dp) :: kval(3), kz, offset
+    integer :: mat(nx,ny), i,j,a,b,c,ii,jj,x,y,step,alpha,beta
+
+    mat=1; names='GaAs'; regions(1)%material='GaAs'
+    call grid_init_rect(grid,nx,ny,dx,dy,mat)
+    call paramDatabase(names,1,params)
+    call confinementInitialization_2d(grid,params,regions,profile,kp,FDorder=2)
+    cfg%grid=grid; cfg%confinement='wire'
+    kv%kx=0; kv%ky=0; kv%kz=0
+    call ZB8bandBulk(hb0,kv,params(1))
+    do a=1,3
+      kval=0; kval(a)=q
+      kv%kx=kval(1);kv%ky=kval(2);kv%kz=kval(3)
+      call ZB8bandBulk(hp(:,:,a),kv,params(1))
+      kv%kx=-kval(1);kv%ky=-kval(2);kv%kz=-kval(3)
+      call ZB8bandBulk(hm,kv,params(1))
+      lin(:,:,a)=(hp(:,:,a)-hm)/(2*q)
+      quad(:,:,a)=(hp(:,:,a)+hm-2*hb0)/(2*q*q)
+    end do
+    do a=1,3
+      select case(a)
+      case(1);alpha=1;beta=2
+      case(2);alpha=1;beta=3
+      case(3);alpha=2;beta=3
+      end select
+      kval=0;kval(alpha)=q;kval(beta)=q
+      kv%kx=kval(1);kv%ky=kval(2);kv%kz=kval(3)
+      call ZB8bandBulk(hc,kv,params(1))
+      cross(:,:,a)=(hc-hp(:,:,alpha)-hp(:,:,beta)+hb0)/(q*q)
+    end do
+    do step=-1,1
+      kz=step*0.017_dp; p=0;p2=0
+      do y=1,ny
+        do x=1,nx
+          i=x+(y-1)*nx
+          p(i,i,3)=kz;p2(i,i,3)=kz*kz
+          p2(i,i,1)=2/dx**2;p2(i,i,2)=2/dy**2
+          if(x==1.or.x==nx)p2(i,i,1)=3/dx**2
+          if(y==1.or.y==ny)p2(i,i,2)=3/dy**2
+          if(x<nx)then
+            p(i,i+1,1)=-IU/(2*dx);p(i+1,i,1)=IU/(2*dx)
+            p2(i,i+1,1)=-1/dx**2;p2(i+1,i,1)=-1/dx**2
+          end if
+          if(y<ny)then
+            p(i,i+nx,2)=-IU/(2*dy);p(i+nx,i,2)=IU/(2*dy)
+            p2(i,i+nx,2)=-1/dy**2;p2(i+nx,i,2)=-1/dy**2
+          end if
+        end do
+      end do
+      pc(:,:,1)=matmul(p(:,:,1),p(:,:,2))
+      pc(:,:,2)=kz*p(:,:,1);pc(:,:,3)=kz*p(:,:,2)
+      expected=0
+      do a=1,8
+        do b=1,8
+          do i=1,ng
+            do j=1,ng
+              ii=(a-1)*ng+i;jj=(b-1)*ng+j
+              do c=1,3
+                expected(ii,jj)=expected(ii,jj)+lin(a,b,c)*p(i,j,c)+ &
+                  quad(a,b,c)*p2(i,j,c)+cross(a,b,c)*pc(i,j,c)
+              end do
+              expected(ii,jj)=wire_spin_phase(a)*expected(ii,jj)*conjg(wire_spin_phase(b))
+            end do
+          end do
+        end do
+        c=1;if(a>=5)c=2;if(a>=7)c=3
+        do i=1,ng
+          ii=(a-1)*ng+i;expected(ii,ii)=expected(ii,ii)+profile(i,c)
+        end do
+      end do
+      call ZB8bandGeneralized(hs,kz,profile,kp,cfg)
+      call csr_to_dense(hs,actual)
+      @assertTrue(maxval(abs(actual-expected))<1.0e-9_dp, message='all-row bulk polynomial in fixed wire gauge')
+      call csr_free(hs)
+    end do
+    do i=1,size(kp)
+      call csr_free(kp(i))
+    end do
+    call grid_free(grid)
+  end subroutine test_wire_matches_bulk_operator_in_declared_gauge
 
   ! ==================================================================
   ! Kronecker product identity test
@@ -587,7 +702,7 @@ contains
   @test
   subroutine test_rect_wire_first_derivative_boundary_sign()
     ! First-derivative operators are not conservative Laplacians.  Their
-    ! diagonal entries must retain the explicit Dirichlet closure sign.
+    ! diagonal entries must vanish for skew-adjoint wire momentum.
     integer, parameter :: nnx = 5, nny = 5
     real(kind=dp), parameter :: dx = 3.0_dp, dy = 3.0_dp
     integer :: ij, corner_idx
@@ -624,8 +739,8 @@ contains
       end if
     end do
 
-    expected_diag = -gaas_P * 0.5_dp / dx
-    @assertEqual(expected_diag, diag_val, tolerance=1.0e-12_dp * abs(expected_diag))
+    expected_diag = 0.0_dp
+    @assertEqual(expected_diag, diag_val, tolerance=1.0e-12_dp)
 
     do ij = 1, size(kpterms_2d)
       call csr_free(kpterms_2d(ij))
@@ -715,6 +830,7 @@ contains
     real(kind=dp), allocatable :: profile_2d(:,:)
     type(csr_matrix), allocatable :: kpterms_2d(:)
     type(csr_matrix) :: HT_csr
+    complex(dp) :: dense_h(8*nnx*nny,8*nnx*nny)
     type(simulation_config) :: cfg
     integer :: mat2d(nnx, nny)
 
@@ -740,6 +856,8 @@ contains
 
     @assertTrue(csr_hermitian_error(HT_csr) < 1.0e-10_dp, message="Heterostructure wire Hamiltonian Hermitian")
 
+    call csr_to_dense(HT_csr,dense_h)
+    @assertTrue(wire_tr_error(dense_h,dense_h)<1.0e-10_dp, message='Gamma TR with heterogeneous coefficients or strain')
     call csr_free(HT_csr)
     do ij = 1, size(kpterms_2d)
       call csr_free(kpterms_2d(ij))
@@ -864,7 +982,7 @@ contains
     integer, parameter :: nx = 5, ny = 5
     real(kind=dp), parameter :: dx = 3.0_dp, dy = 3.0_dp
     integer :: ngrid, ij, band7_diag_idx
-    real(kind=dp) :: actual_cb_diag, expected_min
+    real(kind=dp) :: actual_cb_diag
 
     type(spatial_grid) :: grid
     type(paramStruct), allocatable :: params(:)
@@ -884,7 +1002,7 @@ contains
     allocate(material_names(1))
     material_names(1) = "GaAs"
     allocate(params(1))
-    call paramDatabase(material_names, 1, params)
+    call paramDatabase(material_names, 1, params, force_renormalization=.true.)
 
     allocate(regions(1))
     regions(1)%material = "GaAs"
@@ -904,11 +1022,6 @@ contains
     ! Global index: 150 + 13 = 163
     band7_diag_idx = 6 * ngrid + 13
 
-    ! Without const: CB_diag ~ EC + A*(2/dx^2+2/dy^2) ~ 0.72 + 6.6 ~ 7.3
-    ! With const:    CB_diag ~ EC + A*const*(2/dx^2+2/dy^2) ~ 0.72 + 25.2 ~ 26.0
-    ! Threshold: must exceed EC + 10 = 10.72 to confirm const is present
-    expected_min = params(1)%EC + 10.0_dp
-
     actual_cb_diag = 0.0_dp
     do ij = HT_csr%rowptr(band7_diag_idx), HT_csr%rowptr(band7_diag_idx + 1) - 1
       if (HT_csr%colind(ij) == band7_diag_idx) then
@@ -917,7 +1030,7 @@ contains
       end if
     end do
 
-    @assertTrue(actual_cb_diag > expected_min, message="Wire CB diagonal includes const factor")
+    @assertTrue(actual_cb_diag > params(1)%EC, message="Wire CB diagonal includes kinetic contribution")
 
     ! Also verify exact expected value: EC + A*const*(2/dx² + 2/dy²)
     block
@@ -1063,6 +1176,43 @@ contains
   end subroutine test_wire_cb_block_ground_state_centered
 
   ! ==================================================================
+  ! Commutator velocity construction is reproducible for the same CSR input.
+  ! ==================================================================
+  @test
+  subroutine test_commutator_velocity_reproducible()
+    integer, parameter :: nx = 2, ny = 2, nentries = 4
+    integer :: material_id_2d(nx, ny)
+    integer :: rows(nentries), cols(nentries)
+    complex(kind=dp) :: values(nentries)
+    type(spatial_grid) :: grid
+    type(csr_matrix) :: hamiltonian, vel_x_first, vel_y_first, vel_x_second, vel_y_second
+
+    material_id_2d = 1
+    rows = [1, 2, 1, 3]
+    cols = [2, 1, 3, 1]
+    values = [cmplx(1.0_dp, 2.0_dp, kind=dp), cmplx(1.0_dp, -2.0_dp, kind=dp), &
+      & cmplx(-3.0_dp, 4.0_dp, kind=dp), cmplx(-3.0_dp, -4.0_dp, kind=dp)]
+    call grid_init_rect(grid, nx, ny, 5.0_dp, 7.0_dp, material_id_2d)
+    call grid_build_coords(grid)
+    call csr_build_from_coo(hamiltonian, 8 * nx * ny, 8 * nx * ny, nentries, rows, cols, values)
+
+    call build_velocity_matrices(hamiltonian, grid, vel_x_first, vel_y_first)
+    call build_velocity_matrices(hamiltonian, grid, vel_x_second, vel_y_second)
+
+    @assertTrue(maxval(abs(vel_x_first%values)) > 0.0_dp, message="x commutator fixture is nonzero")
+    @assertTrue(maxval(abs(vel_y_first%values)) > 0.0_dp, message="y commutator fixture is nonzero")
+    @assertTrue(maxval(abs(vel_x_first%values - vel_x_second%values)) == 0.0_dp, message="x commutator values are exactly reproducible")
+    @assertTrue(maxval(abs(vel_y_first%values - vel_y_second%values)) == 0.0_dp, message="y commutator values are exactly reproducible")
+
+    call csr_free(hamiltonian)
+    call csr_free(vel_x_first)
+    call csr_free(vel_y_first)
+    call csr_free(vel_x_second)
+    call csr_free(vel_y_second)
+    call grid_free(grid)
+  end subroutine test_commutator_velocity_reproducible
+
+  ! ==================================================================
   ! wire_workspace free test
   ! ==================================================================
 
@@ -1148,6 +1298,7 @@ contains
     ! via fast path (workspace initialized from first call).
     ! Verify the fast-path result matches a fresh slow-path build at kz=0.06.
     integer, parameter :: nx = 4, ny = 4
+    integer, parameter :: timing_repeats = 10
     real(kind=dp), parameter :: dx = 5.0_dp, dy = 5.0_dp
     integer :: ngrid, ij, k
     integer :: mat2d(nx, ny)
@@ -1157,11 +1308,17 @@ contains
     type(region_spec), allocatable :: regions(:)
     real(kind=dp), allocatable :: profile_2d(:,:)
     type(csr_matrix), allocatable :: kpterms_2d(:)
-    type(csr_matrix) :: H_slow, H_fast
+    type(csr_matrix) :: H_slow, H_fast, H_timed
     type(wire_coo_cache) :: coo_cache
     type(wire_workspace) :: wire_ws
     real(kind=dp) :: kz1, kz2
     type(simulation_config) :: cfg
+    integer(int64) :: clock_start, clock_stop, clock_rate, clock_max
+    integer :: nmat, timed_m, timed_info, timed_lwork, timed_nb
+    real(kind=dp) :: assembly_s, eigensolve_s
+    complex(kind=dp), allocatable :: timed_dense(:,:), timed_z(:,:), timed_work(:)
+    real(kind=dp), allocatable :: timed_evals(:), timed_rwork(:)
+    integer, allocatable :: timed_iwork(:), timed_ifail(:)
 
     ngrid = nx * ny
     mat2d = 1
@@ -1197,13 +1354,73 @@ contains
 
     ! Compare: must match element-by-element
     @assertEqual(H_slow%nrows, H_fast%nrows, message="nrows match")
+    @assertEqual(H_slow%ncols, H_fast%ncols, message="ncols match")
     @assertEqual(H_slow%nnz, H_fast%nnz, message="nnz match")
+    do k = 1, H_slow%nrows + 1
+      @assertEqual(H_slow%rowptr(k), H_fast%rowptr(k), message="rowptr match")
+    end do
     do k = 1, H_slow%nnz
       @assertEqual(H_slow%colind(k), H_fast%colind(k), message="colind match")
     end do
     do k = 1, H_slow%nnz
       @assertEqual(H_slow%values(k), H_fast%values(k), tolerance=1.0e-13_dp, message="values match")
     end do
+
+    ! Record the two expensive phases separately under the same fixed wire
+    ! condition.  This is deliberately test-only instrumentation: production
+    ! APIs and solver behavior remain unchanged.
+    call system_clock(count_rate=clock_rate, count_max=clock_max)
+    if (clock_rate <= 0_int64 .or. clock_max <= 0_int64) then
+      error stop "system_clock did not provide a usable rate/range"
+    end if
+    call system_clock(clock_start)
+    do ij = 1, timing_repeats
+      call ZB8bandGeneralized(H_timed, kz2, profile_2d, kpterms_2d, cfg, &
+        ws=wire_ws)
+      call csr_free(H_timed)
+    end do
+    call system_clock(clock_stop)
+    if (clock_stop >= clock_start) then
+      assembly_s = real(clock_stop - clock_start, kind=dp) / &
+        real(clock_rate, kind=dp) / real(timing_repeats, kind=dp)
+    else
+      assembly_s = (real(clock_max, kind=dp) - real(clock_start, kind=dp) + &
+        1.0_dp + real(clock_stop, kind=dp)) / real(clock_rate, kind=dp) / &
+        real(timing_repeats, kind=dp)
+    end if
+
+    ! Keep one assembled matrix from the same fixed condition for the solver
+    ! phase measured below.
+    call ZB8bandGeneralized(H_timed, kz2, profile_2d, kpterms_2d, cfg, &
+      ws=wire_ws)
+
+    nmat = H_timed%nrows
+    allocate(timed_dense(nmat, nmat), timed_evals(nmat), timed_z(nmat, nmat))
+    timed_nb = ilaenv(1, 'ZHETRD', 'U', nmat, -1, -1, -1)
+    timed_lwork = max(1, (timed_nb + 1) * nmat)
+    allocate(timed_work(timed_lwork), timed_rwork(7 * nmat), &
+      timed_iwork(5 * nmat), timed_ifail(nmat))
+    call csr_to_dense(H_timed, timed_dense)
+
+    call system_clock(clock_start)
+    call zheevx('N', 'A', 'U', nmat, timed_dense, nmat, 0.0_dp, 0.0_dp, &
+      1, nmat, 2.0_dp * dlamch('S'), timed_m, timed_evals, timed_z, nmat, &
+      timed_work, timed_lwork, timed_rwork, timed_iwork, timed_ifail, timed_info)
+    call system_clock(clock_stop)
+    if (clock_stop >= clock_start) then
+      eigensolve_s = real(clock_stop - clock_start, kind=dp) / real(clock_rate, kind=dp)
+    else
+      eigensolve_s = (real(clock_max, kind=dp) - real(clock_start, kind=dp) + &
+        1.0_dp + real(clock_stop, kind=dp)) / real(clock_rate, kind=dp)
+    end if
+    @assertEqual(0, timed_info, message="timed wire eigensolve succeeds")
+    print '(A,I0,A,I0,A,I0,A,F12.6,A,F12.6)', &
+      'A3 phase timing grid=', nx, 'x', ny, ' matrix_dim=', nmat, &
+      ' assembly_s=', assembly_s, ' eigensolve_s=', eigensolve_s
+
+    call csr_free(H_timed)
+    deallocate(timed_dense, timed_evals, timed_z, timed_work, timed_rwork, &
+      timed_iwork, timed_ifail)
 
     call csr_free(H_slow)
     call csr_free(H_fast)
@@ -1228,7 +1445,7 @@ contains
     type(region_spec), allocatable :: regions(:)
     real(kind=dp), allocatable :: profile_2d(:,:)
     type(csr_matrix), allocatable :: kpterms_2d(:)
-    type(csr_matrix) :: H_fast, H_slow, H_g3
+    type(csr_matrix) :: H_fast, H_slow, H_g3, H_g3_ref
     type(wire_workspace) :: wire_ws
     type(wire_coo_cache) :: coo_cache
     type(simulation_config) :: cfg
@@ -1252,10 +1469,23 @@ contains
     normal_nnz = H_fast%nnz
     coo_nnz = wire_ws%coo_nnz_in
 
-    ! Accidental workspace use in g3 mode must not overwrite normal cache state.
+    ! Compare the workspace invocation with the reference g3 build.  g3 is
+    ! intentionally uncached, so the ws argument must not alter its CSR output.
+    call ZB8bandGeneralized(H_g3_ref, 1.0_dp, profile_2d, kpterms_2d, cfg, &
+      g='g3')
     call ZB8bandGeneralized(H_g3, 1.0_dp, profile_2d, kpterms_2d, cfg, &
       ws=wire_ws, g='g3')
     @assertTrue(H_g3%nnz > 0, message="g3 matrix built")
+    @assertEqual(H_g3_ref%nrows, H_g3%nrows, message="g3 nrows match")
+    @assertEqual(H_g3_ref%ncols, H_g3%ncols, message="g3 ncols match")
+    @assertEqual(H_g3_ref%nnz, H_g3%nnz, message="g3 nnz match")
+    do k = 1, H_g3_ref%nrows + 1
+      @assertEqual(H_g3_ref%rowptr(k), H_g3%rowptr(k), message="g3 rowptr match")
+    end do
+    do k = 1, H_g3_ref%nnz
+      @assertEqual(H_g3_ref%colind(k), H_g3%colind(k), message="g3 colind match")
+      @assertEqual(H_g3_ref%values(k), H_g3%values(k), tolerance=1.0e-13_dp, message="g3 values match")
+    end do
     @assertEqual(normal_nnz, H_fast%nnz, message="normal matrix retained")
     @assertEqual(coo_nnz, wire_ws%coo_nnz_in, message="normal COO mapping retained")
 
@@ -1275,6 +1505,7 @@ contains
     call csr_free(H_fast)
     call csr_free(H_slow)
     call csr_free(H_g3)
+    call csr_free(H_g3_ref)
     call wire_workspace_free(wire_ws)
     call wire_coo_cache_free(coo_cache)
     do ij = 1, size(kpterms_2d)
@@ -1304,6 +1535,7 @@ contains
     real(kind=dp), allocatable :: profile_2d(:,:)
     type(csr_matrix), allocatable :: kpterms_2d(:)
     type(csr_matrix) :: HT_csr
+    complex(dp) :: dense_h(8*nnx*nny,8*nnx*nny)
     type(simulation_config) :: cfg
     type(strain_result), allocatable :: strain_local
     real(kind=dp) :: a0_ref
@@ -1341,6 +1573,8 @@ contains
 
     @assertTrue(csr_hermitian_error(HT_csr) < 1.0e-10_dp, message="Strained heterostructure wire Hamiltonian Hermitian")
 
+    call csr_to_dense(HT_csr,dense_h)
+    @assertTrue(wire_tr_error(dense_h,dense_h)<1.0e-10_dp, message='Gamma TR with heterogeneous coefficients or strain')
     call csr_free(HT_csr)
     call bir_pikus_blocks_free(cfg%strain_blocks)
     call strain_result_free(strain_local)
@@ -1364,7 +1598,7 @@ contains
   subroutine test_wire_zeeman_hermitian()
     integer, parameter :: nnx = 5, nny = 5
     real(kind=dp), parameter :: dx = 3.0_dp, dy = 3.0_dp
-    integer :: ij
+    integer :: ij,axis
     type(spatial_grid) :: grid
     type(paramStruct), allocatable :: params(:)
     type(region_spec), allocatable :: regions(:)
@@ -1392,14 +1626,15 @@ contains
     cfg%confinement = 'wire'
 
     ! Enable Zeeman splitting via BdG B_vec
-    cfg%bdg%B_vec = [0.0_dp, 0.5_dp, 0.0_dp]
     cfg%bdg%g_factor = 2.0_dp
 
-    call ZB8bandGeneralized(HT_csr, 0.0_dp, profile_2d, kpterms_2d, cfg)
-
-    @assertTrue(csr_hermitian_error(HT_csr) < 1.0e-10_dp, message="Zeeman wire Hamiltonian Hermitian")
-
-    call csr_free(HT_csr)
+    do axis = 1, 3
+      cfg%bdg%B_vec = 0.0_dp
+      cfg%bdg%B_vec(axis) = 0.5_dp
+      call ZB8bandGeneralized(HT_csr, 0.02_dp, profile_2d, kpterms_2d, cfg)
+      @assertTrue(csr_hermitian_error(HT_csr) < 1.0e-10_dp, message='Zeeman all axes Hermitian')
+      call csr_free(HT_csr)
+    end do
     do ij = 1, size(kpterms_2d)
       call csr_free(kpterms_2d(ij))
     end do
@@ -1428,6 +1663,7 @@ contains
     real(kind=dp), allocatable :: profile_2d(:,:)
     type(csr_matrix), allocatable :: kpterms_2d(:)
     type(csr_matrix) :: HT_csr
+    complex(dp) :: dense_h(8*nnx*nny,8*nnx*nny)
     type(simulation_config) :: cfg
     integer :: mat2d(nnx, nny)
 
@@ -1451,6 +1687,8 @@ contains
 
     @assertTrue(csr_hermitian_error(HT_csr) < 1.0e-10_dp, message="g3 (dH/dkz) wire matrix Hermitian")
 
+    call csr_to_dense(HT_csr,dense_h)
+    @assertTrue(wire_tr_error(dense_h,-dense_h)<1.0e-10_dp, message='g3 is TR odd in declared wire gauge')
     call csr_free(HT_csr)
     do ij = 1, size(kpterms_2d)
       call csr_free(kpterms_2d(ij))

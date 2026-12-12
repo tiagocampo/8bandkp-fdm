@@ -20,6 +20,7 @@ module spectral_bdg_wire
   use sparse_matrices
   use green_functions, only: compute_ldos_csr
   use linalg, only: zheev
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 
   implicit none
   private
@@ -27,6 +28,7 @@ module spectral_bdg_wire
   public :: compute_spectral_function_bdg_wire
   public :: compute_bdg_ldos
   public :: compute_bdg_ldos_nambu
+  public :: split_bdg_ldos_nambu
   public :: csr_spectral_lorentzian_sum
 
 contains
@@ -67,23 +69,44 @@ contains
   ! present implementation is the U9 unit-test-friendly version.
   ! ==================================================================
   subroutine compute_spectral_function_bdg_wire(H_bdg_csr, k_values, E_values, &
-       & eta, A_kE)
+       & eta, A_kE, status)
     type(csr_matrix), intent(in) :: H_bdg_csr
     real(kind=dp), contiguous, intent(in) :: k_values(:), E_values(:)
     real(kind=dp), intent(in) :: eta
     real(kind=dp), allocatable, intent(out) :: A_kE(:,:)
+    integer, optional, intent(out) :: status
 
-    integer :: N, nk, nE, ik, iE, i, info
+    integer :: N, nk, nE, ik, iE, i, j, info
+    real(kind=dp) :: hermitian_error, hermitian_tolerance
     complex(kind=dp), allocatable :: H_dense(:,:)
     real(kind=dp), allocatable :: evals(:)
     real(kind=dp), allocatable :: rwork(:)
     complex(kind=dp), allocatable :: work(:)
 
+    if (present(status)) status = 0
     N = H_bdg_csr%nrows
     nk = size(k_values)
     nE = size(E_values)
 
-    if (eta <= 0.0_dp) then
+    if (.not. ieee_is_finite(eta) .or. eta <= 0.0_dp .or. nk == 0 .or. nE == 0 .or. &
+        N <= 0 .or. H_bdg_csr%ncols /= N .or. &
+        .not. all(ieee_is_finite(k_values)) .or. .not. all(ieee_is_finite(E_values))) then
+      if (.not. present(status)) error stop 'BdG spectral: invalid input'
+      status = -1
+      allocate(A_kE(0, 0))
+      return
+    end if
+
+    if (.not. allocated(H_bdg_csr%values)) then
+      if (.not. present(status)) error stop 'BdG spectral: missing matrix values'
+      status = -1
+      allocate(A_kE(0, 0))
+      return
+    end if
+    if (.not. all(ieee_is_finite(real(H_bdg_csr%values, dp))) .or. &
+        .not. all(ieee_is_finite(aimag(H_bdg_csr%values)))) then
+      if (.not. present(status)) error stop 'BdG spectral: matrix values must be finite'
+      status = -1
       allocate(A_kE(0, 0))
       return
     end if
@@ -100,9 +123,29 @@ contains
 
     call csr_to_dense_work(H_bdg_csr, H_dense, N)
 
+    ! ZHEEV consumes only one triangle. Reject discrepancies instead of
+    ! silently substituting its Hermitian interpretation for the given matrix.
+    hermitian_error = 0.0_dp
+    do j = 1, N
+      do i = 1, N
+        hermitian_error = max(hermitian_error, abs(H_dense(i,j) - conjg(H_dense(j,i))))
+      end do
+    end do
+    hermitian_tolerance = 64.0_dp * epsilon(1.0_dp) * real(N, dp) * max(1.0_dp, maxval(abs(H_dense)))
+    if (hermitian_error > hermitian_tolerance) then
+      if (.not. present(status)) error stop 'BdG spectral: matrix is not Hermitian'
+      status = -2
+      deallocate(A_kE, H_dense, evals, work, rwork)
+      allocate(A_kE(0, 0))
+      return
+    end if
+
     call zheev('N', 'U', N, H_dense, N, evals, work, size(work), rwork, info)
     if (info /= 0) then
-      A_kE = 0.0_dp
+      if (.not. present(status)) error stop 'BdG spectral: zheev failed'
+      status = info
+      deallocate(A_kE)
+      allocate(A_kE(0, 0))
       deallocate(H_dense, evals, work, rwork)
       return
     end if
@@ -145,20 +188,16 @@ contains
     N = H_bdg_csr%nrows
     allocate(ldos(N))
     call compute_ldos_csr(H_bdg_csr, E, eta, ldos)
+    if (.not. all(ieee_is_finite(ldos))) error stop 'BdG LDOS must be finite'
   end subroutine compute_bdg_ldos
 
   ! ==================================================================
   ! Nambu-resolved LDOS: electron vs hole sector at a single E.
   !
-  ! BdG Nambu layout: rows 1..N/2 are the electron block, rows N/2+1..N
-  ! are the hole block. We compute LDOS on the electron-only CSR
-  ! (rows 1..N/2, cols 1..N/2) and on the hole-only CSR (rows N/2+1..N,
-  ! cols N/2+1..N) separately, then map back to the full N-vector layout.
-  !
-  ! For the test the matrix is small enough that the structural split
-  ! is exact: ldos_e (rows 1..N/2) + ldos_h (rows N/2+1..N) = ldos_total.
-  ! (Off-diagonal PHS pairs contribute equally to both sectors and are
-  ! captured by the PARDISO diagonal of each sub-block.)
+  ! Project the diagonal of the FULL coupled BdG resolvent into Nambu sectors.
+  ! Inverting isolated electron/hole Hamiltonian blocks would discard pairing.
+  ! Outputs retain the full N-vector layout, with zero outside each sector;
+  ! their elementwise sum equals the total BdG LDOS.
   ! ==================================================================
   subroutine compute_bdg_ldos_nambu(H_bdg_csr, E, eta, ldos_e, ldos_h)
     type(csr_matrix), intent(in) :: H_bdg_csr
@@ -166,25 +205,31 @@ contains
     real(kind=dp), intent(in) :: eta
     real(kind=dp), allocatable, intent(out) :: ldos_e(:), ldos_h(:)
 
-    integer :: N, Nhalf
-    type(csr_matrix) :: H_e, H_h
+    integer :: N
+    real(dp), allocatable :: ldos_total(:)
 
     N = H_bdg_csr%nrows
+    if (N<=0.or.mod(N,2)/=0.or.H_bdg_csr%ncols/=N) &
+      error stop 'Nambu LDOS requires an even square BdG matrix'
+    call compute_bdg_ldos(H_bdg_csr, E, eta, ldos_total)
+    call split_bdg_ldos_nambu(ldos_total, ldos_e, ldos_h)
+  end subroutine compute_bdg_ldos_nambu
+
+  subroutine split_bdg_ldos_nambu(ldos_total, ldos_e, ldos_h)
+    real(dp), intent(in) :: ldos_total(:)
+    real(dp), allocatable, intent(out) :: ldos_e(:), ldos_h(:)
+    integer :: N, Nhalf
+    N = size(ldos_total)
+    if (N <= 0 .or. mod(N,2) /= 0) error stop 'Nambu LDOS requires an even nonempty vector'
+    if (.not. all(ieee_is_finite(ldos_total))) error stop 'Nambu LDOS must be finite'
     Nhalf = N / 2
 
     allocate(ldos_e(N), ldos_h(N))
     ldos_e = 0.0_dp
     ldos_h = 0.0_dp
-
-    call extract_block_csr(H_bdg_csr, 1, Nhalf, H_e)
-    call extract_block_csr(H_bdg_csr, Nhalf + 1, N, H_h)
-
-    call compute_ldos_csr(H_e, E, eta, ldos_e(1:Nhalf))
-    call compute_ldos_csr(H_h, E, eta, ldos_h(Nhalf + 1:N))
-
-    call H_e%free()
-    call H_h%free()
-  end subroutine compute_bdg_ldos_nambu
+    ldos_e(1:Nhalf) = ldos_total(1:Nhalf)
+    ldos_h(Nhalf+1:N) = ldos_total(Nhalf+1:N)
+  end subroutine split_bdg_ldos_nambu
 
   ! ==================================================================
   ! Local helper: REMOVED — csr_to_dense_work now lives in

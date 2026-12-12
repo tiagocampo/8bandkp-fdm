@@ -137,8 +137,21 @@ kinetic energy constant (defined as `const` in `defs.f90`).
 
 The parameter $P$ (with units of eV$\cdot$\AA) is the **interband momentum
 matrix element** and controls the strength of the conduction-valence coupling.
-The parameter $A = m_0/m^*$ is the inverse effective mass ratio for the
-conduction band.
+In the current default parameterization, $A=1/\mathrm{meff}$ is the diagonal
+conduction coefficient. With explicit Kane coupling present, it is not the total
+inverse curvature mass. At Gamma,
+
+$$
+\frac{m_0}{m_{\Gamma}} = A + \frac{E_P}{3}
+\left(\frac{2}{E_g}+\frac{1}{E_g+\Delta_{\rm SO}}\right).
+$$
+
+The existing forced-renormalization path changes $E_P$, $A$ and the gamma
+parameters together to preserve the database electron mass. See the
+[public-builder Gamma audit](../recovery/2026-10-10-bulk-gamma-curvature.md)
+for current default and diagnostic forced values. Production defaults remain
+unchanged; numerical model consistency and experimental calibration are separate.
+
 
 #### Comparison of Key Materials
 
@@ -486,12 +499,9 @@ At $\Gamma$, the full set of 8 eigenvalues is:
 | SO (bands 5, 6) | -0.341 | 2-fold |
 | CB (bands 7, 8) | 1.519 | 2-fold |
 
-![Bulk GaAs 8-band E(k) dispersion](../figures/bulk_gaas_bands.png)
-
-*Figure 1: Bulk GaAs 8-band E(k) dispersion along [100], computed with
-`bulk_gaas_kx.toml`. Left panel: full energy range. Right panel: zoom near
-$\Gamma$ showing the band gap $E_g = 1.519$ eV and spin-orbit splitting
-$\Delta_{\mathrm{SO}} = 0.341$ eV.*
+The full dispersion plot is retained as the derived `F01-GAMMA`/`F01-MASS`
+context in the evidence ledger; the certified claims come from the named
+verifiers and their stable configurations.
 
 ### 3.2 GaAs along [110]: Diagonal Sweep
 
@@ -508,10 +518,8 @@ $$
 Compare with [100] where $Q_{[100]} = -(\gamma_1 + \gamma_2)k^2$: the
 diagonal direction produces twice the kinetic energy for the same $|k|$.
 
-![Bulk GaAs E(k) along [110]](../figures/bulk_gaas_bands_110.png)
-
-*Figure 2: Bulk GaAs E(k) along [110]. The valence band curvature differs
-from [100] due to the cubic anisotropy of the zincblende lattice.*
+The [110] sweep remains documented by `F01-DIRECTIONS` as benchmark-only
+evidence.
 
 ### 3.3 Valence Band Warping: [100] vs [110]
 
@@ -537,11 +545,8 @@ Along [100], $R$ depends on $\gamma_2$ only; along [110], it depends on
 $\gamma_3$ only. The difference in HH effective mass between the two directions
 is a direct measure of the $\gamma_2/\gamma_3$ anisotropy.
 
-![Valence band warping: [100] vs [110]](../figures/bulk_gaas_warping.png)
-
-*Figure 3: Comparison of GaAs band structure along [100] (solid) and [110]
-(dashed). Left: full energy range. Right: zoom on valence bands showing the
-warping effect -- the HH and LH dispersions differ between the two directions.*
+The warping discussion is qualitative and remains covered by the
+`F01-DIRECTIONS` benchmark row.
 
 ### 3.4 Strained GaAs on InP Substrate
 
@@ -616,17 +621,8 @@ name = "GaAs"
 substrate_value = 5.869
 ```
 
-![Strained GaAs bands](../figures/bulk_gaas_strained_bands.png)
-
-*Figure 4: GaAs strained on InP substrate ($a_{\mathrm{sub}} = 5.869$ \AA).
-The HH/LH splitting at $\Gamma$ is clearly visible: heavy holes move up while
-light holes move down, producing a 111 meV splitting.*
-
-![Strained vs unstrained comparison](../figures/bulk_gaas_strain_comparison.png)
-
-*Figure 5: Comparison of unstrained (dashed) vs strained (solid) GaAs band
-structure. Right panel: zoom on valence bands showing the pronounced HH/LH
-splitting induced by the biaxial tensile strain.*
+The strained result is owned by `F01-STRAIN`; its analytical residual is the
+evidence, not the removed plot links.
 
 ### 3.5 Band Decomposition at $\Gamma$
 
@@ -657,20 +653,8 @@ valence admixture from the $P$-coupling. This mixing increases with $|k|$ and is
 qualitatively different along [100] vs [110] because the warping terms ($R$,
 $\bar{R}$) depend on the direction.
 
-![Band decomposition at Gamma](../figures/bulk_gaas_parts.png)
-
-*Figure 6: Band decomposition of each eigenstate at $\Gamma$ ($k=0$). Each
-state is 100% pure in a single band character, confirming the diagonal nature
-of the Hamiltonian at the zone center.*
-
-![Band character evolution along k](../figures/bulk_gaas_parts_vs_k.png)
-
-*Figure 7: Evolution of band character from pure states at $\Gamma$ to mixed
-states at finite $k$, along [110]. Eigenstates are ordered by ascending energy:
-states 1--2 are split-off, states 3--6 are valence (LH then HH), states 7--8
-are conduction. The top-left panels show the SO and LH states mixing as $k$
-increases. States 7--8 (CB) remain nearly pure at small $k$ but acquire
-increasing valence admixture from the $P$-coupling.*
+The decomposition claim is `F01-DECOMPOSITION` and is certified by the
+normalized character output.
 
 ### 3.6 InAs: Narrower Gap, Stronger Nonparabolicity
 
@@ -693,27 +677,25 @@ Key observations:
 - **Larger Luttinger parameters:** $\gamma_1 = 20.0$ produces flatter valence
   bands (heavier holes).
 
-![Bulk InAs 8-band E(k) dispersion](../figures/bulk_inas_bands.png)
-
-*Figure 8: Bulk InAs 8-band E(k) dispersion along [100]. The narrower gap
-(0.417 eV) produces dramatically stronger conduction band nonparabolicity.*
+The InAs claim is `F01-INAS`; its Gamma-point value is certified against the
+named material reference, while the dispersion discussion remains contextual.
 
 ### 3.7 Effective Mass Extraction
 
-Near $\Gamma$, the conduction band dispersion is approximately parabolic:
+Near $\Gamma$, the conduction band dispersion of the current default model is
 
 $$
-E_{\mathrm{CB}}(k) = E_g + C_0 \cdot A \cdot k^2,
+E_{\mathrm{CB}}(k) = E_g + C_2 k^2 + O(k^4), \qquad
+C_2=C_0 A+P^2\left(\frac{2}{3E_g}+\frac{1}{3(E_g+\Delta_{\rm SO})}\right).
 $$
 
-From the GaAs parameter database, $A = 14.93$, giving $m^*/m_0 = 0.0670$.
-
-At $k = 0.05$ \AA$^{-1}$, the CB energy is $E_{\mathrm{CB}} = 1.857$ eV, a
-shift of $\Delta E = 0.338$ eV from $\Gamma$. The parabolic prediction gives
-$\Delta E = C_0 \cdot A \cdot k^2 = 3.810 \times 14.93 \times 0.05^2 = 0.142$
-eV. The actual shift is larger because the 8-band coupling introduces
-nonparabolic corrections. This highlights the advantage of the full 8-band
-model over a single-band effective mass approximation.
+For GaAs, the database supplies $A=1/0.067$, while the full Gamma
+curvature corresponds to $m_{\Gamma}/m_0=0.0305562$. Using only $C_0 A$
+omits the explicit interband contribution already present at order $k^2$.
+A finite-range fit additionally includes nonparabolic terms; it must be
+reported with its wave-vector range and fit quality. The
+[Gamma audit](../recovery/2026-10-10-bulk-gamma-curvature.md) checks this
+coefficient independently against the public builder and small-$k$ eigenvalues.
 
 ### 3.8 Parameter Stability: Vurgaftman vs Winkler Sets
 
@@ -741,6 +723,10 @@ against standard variations in the literature parameter sets.
 
 ## 4. Validation Against nextnano
 
+> Evidence boundary: `F01-NEXTNANO` is benchmark-only. The external tutorial
+> provides useful comparison context, but it is not an automated certification
+> source for this repository.
+
 ### 4.1 The nextnano Tutorial
 
 The [nextnano bulk GaAs tutorial](https://www.nextnano.com/docu/nextnanoplus/latest/tutorials/1D_kp_dispersion_bulk_GaAs.html)
@@ -752,7 +738,9 @@ provides an independent reference for the 8-band k.p bulk calculation. It shows:
 
 ### 4.2 Unstrained GaAs Comparison
 
-Our code reproduces the nextnano results exactly:
+The table below records a manual comparison with the nextnano benchmark
+values. It is comparison context, not an automated equivalence proof or
+certification result:
 
 | Quantity | This code | nextnano |
 |---|---|---|
@@ -760,18 +748,20 @@ Our code reproduces the nextnano results exactly:
 | $\Delta_{\mathrm{SO}}$ | 0.341 eV | 0.341 eV |
 | CB effective mass | 0.067 $m_0$ | 0.067 $m_0$ |
 
-The eigenvector decomposition at $\Gamma$ matches the nextnano tutorial: CB
-states are 100% $|S\rangle$ (s-like), valence states are 100% HH or LH, and
-SO states are 100% split-off.
+The eigenvector decomposition at $\Gamma$ is qualitatively consistent with the
+nextnano tutorial: CB states are 100% $|S\rangle$ (s-like), valence states are
+100% HH or LH, and SO states are 100% split-off. This manual comparison is not
+an automated proof of equivalence.
 
 ### 4.3 Strained GaAs Comparison
 
-The nextnano tutorial also shows GaAs strained on InP. Our strain implementation
-produces:
+For benchmark context, the nextnano tutorial also shows GaAs strained on InP.
+The repository's strain implementation independently produces:
 
 - CB shift of $-0.294$ eV (hydrostatic compression of the gap)
 - HH/LH splitting of 111 meV at $\Gamma$
-- Qualitatively identical band structure to the nextnano output
+- A qualitatively consistent band structure; this comparison is not an
+  automated acceptance oracle.
 
 The full Bir-Pikus off-diagonal coupling (LH-SO mixing) is included in our
 implementation even for [001] biaxial strain where the $R_\epsilon$ and
@@ -826,11 +816,16 @@ $$\frac{1}{m^*} = \frac{1}{\hbar^2} \frac{d^2 E}{dk^2}\bigg|_{k=0}
 \approx \frac{2[E(k_1) - E(0)]}{\hbar^2 k_1^2}$$
 
 The 2-band Kane model predicts $m^* = E_g / (E_P + E_g)$, which provides a
-self-consistency check against the code's own parameters. The 8-band model
-includes additional VB--CB mixing beyond the 2-band approximation, so deviations
-from the Kane formula reflect higher-order corrections.
+self-consistency check against the code's own parameters. The Gamma 8-band
+coefficient also includes the split-off denominator and the
+specified diagonal $A$ contribution. Quadratic valence-valence terms affect
+higher powers of $k$; they do not explain the Gamma conduction $k^2$ coefficient.
 
-**Table 1.2:** Rung 2 — CB effective masses (Kane tolerance: 10%).
+**Table 1.2:** Historical finite-range examples retained from the lecture snapshot.
+These values are not current validation evidence; the current rung uses a 5%
+model-reference gate. The independent current Gamma masses are GaAs 0.0305562,
+InAs 0.0122377, InSb 0.00677481 and GaSb 0.0186798 $m_0$, as recorded in the
+[Gamma audit](../recovery/2026-10-10-bulk-gamma-curvature.md).
 
 | Material | $E_P$ (eV) | $m^*_{\mathrm{extracted}}$ | $m^*_{\mathrm{Kane}}$ | Kane dev. | $m^*_{\mathrm{Vurgaftman}}$ | Vurg. dev. |
 |---|---|---|---|---|---|---|
@@ -839,11 +834,11 @@ from the Kane formula reflect higher-order corrections.
 | InSb | 23.3 | 0.0108 | 0.0100 | 7.6% | 0.014 | 23% |
 | GaSb | 27.0 | 0.0289 | 0.0292 | 1.2% | 0.041 | 30% |
 
-The 20--30% deviation from Vurgaftman tabulated values is a known feature of
-the 8-band model, not a bug. The 8-band CB dispersion is inherently
-non-parabolic due to VB--CB coupling. The Kane model comparison at 10%
-confirms the implementation is self-consistent; the Vurgaftman deviation
-quantifies the model limitation.
+The current unrenormalized Gamma masses differ by approximately 50–54% from
+the electron mass values stored in the material database. Agreement with a
+solver or another code using the same parameters verifies the implemented
+model; it does not establish experimental calibration. Finite-range
+nonparabolicity and the diagonal parameterization must be assessed separately.
 
 **Test:** `verification_rung2_dispersion`
 **Config:** `tests/regression/configs/bulk_<material>_kx_dispersion.toml`
@@ -903,6 +898,19 @@ or directly:
 ```bash
 python3 scripts/lecture_01_bulk.py
 ```
+
+### Evidence status
+
+The Gamma-point and effective-mass anchors are `F01-GAMMA` and `F01-MASS`:
+they are numerically certified by the named repository verifiers. Directional
+dispersion and warping are `F01-DIRECTIONS` (benchmark-only), while the strain,
+decomposition, and InAs examples are tracked as `F01-STRAIN`,
+`F01-DECOMPOSITION`, and `F01-INAS`. A lecture script completing or producing
+a plot does not upgrade a claim; failed cardinality, normalization, or
+finite-output gates hard-stop the corresponding evidence.
+
+See the [foundational evidence ledger](evidence/foundational-bandstructure.md)
+for stable provenance.
 
 ### Code-Output Anchors
 

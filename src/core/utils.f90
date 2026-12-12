@@ -1,11 +1,13 @@
 module utils
 
+use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use definitions, only: dp
-use sparse_matrices, only: csr_matrix, csr_build_from_coo
+use sparse_matrices, only: csr_matrix, dense_to_csr
 
 implicit none
 private
-public :: dnscsr_z_mkl, simpson, simpson_real, simpson_base_weights
+public :: dnscsr_z_mkl, simpson, simpson_real, simpson_base_weights, &
+  & build_simpson_grid
 public :: insertCOO_cmplx, finalizeCOO_cmplx
 public :: tick, tock
 public :: get_unit, ensure_output_dir
@@ -20,45 +22,14 @@ contains
     integer, intent(in) :: N
     complex(kind=dp), intent(in), contiguous, dimension(:,:) :: dns
 
-    integer :: next, i, j, nnz_count
-    complex(kind=dp), allocatable, dimension(:) :: Aa_a, A_a
-    integer, allocatable, dimension(:) :: Aa_ia, Aa_ja, A_ia, A_ja
-
-
-    allocate(Aa_a(nzmax))
-    allocate(Aa_ia(nzmax))
-    allocate(Aa_ja(nzmax))
-
-    next = 1
-    do i = 1, N
-      do j = 1, N
-        call insertCOO_cmplx(Aa_a, Aa_ia, Aa_ja, dns(i,j), i, j, next, nzmax)
-      end do
-    end do
-
-    ! Finalize: sort by (row, col) and merge duplicates
-    if (next > 1) then
-      nnz_count = next - 1
-      call finalizeCOO_cmplx(Aa_a, Aa_ia, Aa_ja, nnz_count)
-    else
-      nnz_count = 0
+    if (N /= size(dns, 1) .or. N /= size(dns, 2)) then
+      error stop 'dnscsr_z_mkl: N does not match dense matrix shape'
     end if
 
-    allocate(A_a(0))
-    allocate(A_ia(0))
-    allocate(A_ja(0))
-
-    A_a = [ Aa_a(1:nnz_count) ]
-    A_ia = [ Aa_ia(1:nnz_count) ]
-    A_ja = [ Aa_ja(1:nnz_count) ]
-
-    deallocate(Aa_a, Aa_ia, Aa_ja)
-
-    nzmax = ubound(A_a, 1)
-
-    call csr_build_from_coo(csr, N, N, nzmax, A_ia, A_ja, A_a)
-
-    deallocate(A_a, A_ia, A_ja)
+    ! Compatibility facade: sparse_matrices owns the one exact-nonzero
+    ! conversion policy and its canonical CSR sort/merge.
+    call dense_to_csr(csr, dns)
+    nzmax = csr%nnz
 
   end subroutine dnscsr_z_mkl
 
@@ -69,7 +40,7 @@ contains
       complex ( kind = dp ), intent(in) :: vvalue
       integer, intent(in) :: i, j, nnz
 
-      if ( vvalue /= cmplx(0.0_dp, 0.0_dp, kind=dp) .and. abs(vvalue) >= 1.0e-10_dp ) then
+      if ( vvalue /= cmplx(0.0_dp, 0.0_dp, kind=dp) ) then
 
           if (nnz < next ) THEN
             print *, nnz, next
@@ -276,6 +247,31 @@ end function simpson_real
     end do
 
   end function simpson_base_weights
+
+
+  subroutine build_simpson_grid(requested_n, xmax, points, weights)
+    integer, intent(in) :: requested_n
+    real(kind=dp), intent(in) :: xmax
+    real(kind=dp), allocatable, intent(out) :: points(:), weights(:)
+
+    integer :: i, n
+    real(kind=dp) :: dx
+
+    if (requested_n < 3) then
+      error stop 'build_simpson_grid: sample count must be >= 3'
+    end if
+    if (.not. ieee_is_finite(xmax) .or. xmax < 0.0_dp) then
+      error stop 'build_simpson_grid: maximum must be finite and >= 0'
+    end if
+
+    n = requested_n
+    if (mod(n, 2) == 0) n = n - 1
+    dx = xmax / real(n - 1, kind=dp)
+
+    allocate(points(n))
+    points = [(real(i - 1, kind=dp) * dx, i=1,n)]
+    weights = simpson_base_weights(dx, n)
+  end subroutine build_simpson_grid
 
 
   subroutine tick(t)

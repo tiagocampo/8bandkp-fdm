@@ -1,0 +1,36 @@
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+which_band = 1
+band_idx = 1
+
+[wave_vector]
+mode = "k0"
+max = 0.01
+nsteps = 1
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 7
+ny = 7
+dx = 5.0
+dy = 5.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 30.0
+height = 30.0
+
+[[region]]
+material = "GaAs"
+inner = 0.0
+outer = 100.0
+
+# The full 8*nx*ny spectrum certifies the complete Lowdin complement for the
+# VB-leading target on the same wire fixture used by the CB route.
+[solver]
+method = "DENSE"
+mode = "FULL"

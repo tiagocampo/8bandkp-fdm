@@ -148,10 +148,6 @@ def check_eigenvalues(material, evals):
     ]
     failures = []
 
-    if len(evals) != 8:
-        failures.append(f"Expected 8 eigenvalues, got {len(evals)}")
-        return failures
-
     for i, (got, exp) in enumerate(zip(evals, expected)):
         if abs(exp) > 1e-6:
             rel_err = abs(got - exp) / abs(exp)
@@ -169,6 +165,13 @@ def check_eigenvalues(material, evals):
                 )
 
     return failures
+
+
+def check_exact_bulk_state_count(evals):
+    """Certification gate: bulk output must contain exactly eight states."""
+    if len(evals) != 8:
+        return [f"Expected exactly 8 bulk eigenvalues, got {len(evals)}"]
+    return []
 
 
 def check_degeneracies(evals):
@@ -369,6 +372,14 @@ def validate_material(material, exe_path, config_path):
 
         print(f"  Eigenvalues: {['%.6f' % e for e in evals]}")
 
+        # Certification gate: no bulk k-point may be represented by a
+        # shorter returned prefix or an implicit zero-filled tail.
+        count_failures = check_exact_bulk_state_count(evals)
+        if count_failures:
+            failures.extend([f"[CERTIFICATION] {f}" for f in count_failures])
+        else:
+            print("  [CERTIFICATION] Exact bulk state count: PASS (8 states)")
+
         # R1: Eigenvalue accuracy
         r1_failures = check_eigenvalues(material, evals)
         if r1_failures:
@@ -410,8 +421,7 @@ def validate_material(material, exe_path, config_path):
             else:
                 failures.append("[R3/R5] parts.dat is empty")
         else:
-            print(f"  [R3/R5] parts.dat not found — skipping basis ordering "
-                  f"and normalization checks")
+            failures.append(f"[R3/R5] required parts.dat not found: {parts_path}")
 
     return len(failures) == 0, failures
 
@@ -443,7 +453,8 @@ def main():
         if not os.path.isfile(config_path):
             print(f"\n{'='*60}")
             print(f"MATERIAL: {material}")
-            print(f"  SKIP: config not found: {config_path}")
+            print(f"  ERROR: required config not found: {config_path}")
+            all_pass = False
             continue
 
         total += 1

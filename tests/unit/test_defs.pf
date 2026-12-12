@@ -239,6 +239,35 @@ contains
     @assertTrue(.true.)
   end subroutine test_validate_bulk_evnum_ok
 
+  ! A one-point k0 wire is a valid gamma-point calculation.  The
+  ! non-k0 one-point rejection is covered by the executable validation
+  ! test because pFUnit cannot assert error stop.
+  @test
+  subroutine test_validate_wire_k0_one_point_ok()
+    type(simulation_config) :: cfg
+
+    cfg%confinement = 'wire'
+    cfg%FDorder = 2
+    cfg%wave_vector%mode = 'k0'
+    cfg%wave_vector%nsteps = 1
+    cfg%wire%nx = 5
+    cfg%wire%ny = 5
+    cfg%wire%num_regions = 1
+    cfg%grid%ndim = 2
+    cfg%grid%nx = 5
+    cfg%grid%ny = 5
+    cfg%bands%num_cb = 2
+    cfg%bands%num_vb = 6
+    cfg%evnum = 8
+    cfg%num_layers = 1
+    allocate(cfg%material_names(1), cfg%params(1))
+    cfg%material_names(1) = 'GaAs'
+
+    call cfg%validate()
+    call validate_semantic(cfg, 'bandStructure')
+    @assertTrue(.true.)
+  end subroutine test_validate_wire_k0_one_point_ok
+
   ! ------------------------------------------------------------------
   ! V2: QW accepts valid num_cb (num_cb < NUM_CB_STATES * npoints)
   ! ------------------------------------------------------------------

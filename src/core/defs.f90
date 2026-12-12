@@ -1,6 +1,7 @@
 module definitions
 
   use, intrinsic :: iso_fortran_env, only: real32, real64, real128, int32
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 
   implicit none
   private
@@ -32,6 +33,7 @@ module definitions
   public :: resolve_solver_defaults
   public :: to_upper_trim
   public :: kronij, grid_ngrid, init_grid_from_config
+  public :: validate_preconstruction
   public :: validate_semantic
 
   integer, parameter :: sp   = real32
@@ -258,6 +260,7 @@ module definitions
     ! Gain
     logical          :: gain_enabled = .false.
     real(kind=dp)    :: gain_carrier_density = 3.0e12_dp  ! 2D cm^-2
+    real(kind=dp)    :: gain_line_density = 0.0_dp        ! wire cm^-1; explicit injection required
     ! ISBT
     logical          :: isbt_enabled = .false.
     ! Spontaneous emission
@@ -298,6 +301,14 @@ module definitions
     character(len=20) :: gauge = 'landau_x'  ! gauge choice
     real(kind=dp)   :: B_sweep(3) = 0.0_dp ! B sweep: min, max, step
     real(kind=dp)   :: kz = 0.0_dp        ! along-wire momentum (1/A) for BdG dispersion
+    ! U13 T3: Bloch-periodic sweep knob. nk_par=1 (default) reproduces
+    ! the fixed-kz build bit-for-bit (regression-pinned by
+    ! regression_bdg_u13_nk_par_equiv); nk_par > 1 enables the strict
+    ! S1xS2 product seam (T2) over a uniform k_par grid spanning
+    ! [k_par_min, k_par_max] in the wire free-z direction.
+    integer          :: nk_par = 1
+    real(kind=dp)   :: k_par_min = 0.0_dp
+    real(kind=dp)   :: k_par_max = 0.0_dp
   end type
 
   ! ------------------------------------------------------------------
@@ -580,6 +591,203 @@ module definitions
   end subroutine topological_result_finalize
 
   ! ==================================================================
+  ! Validate raw configuration fields before derived construction.
+  !
+  ! This gate deliberately avoids cfg%grid and all derived coordinate arrays:
+  ! read_config calls it after TOML parsing but before material lookup, grid
+  ! initialization, or wire cut-cell allocation.  cfg%validate() remains the
+  ! post-construction defense-in-depth check for derived invariants.
+  ! ==================================================================
+  subroutine validate_preconstruction(cfg)
+    type(simulation_config), intent(in) :: cfg
+
+    integer :: i, j
+    real(kind=dp) :: signed_area
+
+    if (trim(cfg%confinement) /= 'bulk' .and. trim(cfg%confinement) /= 'qw' &
+        .and. trim(cfg%confinement) /= 'wire' .and. trim(cfg%confinement) /= 'landau') then
+      error stop 'validate_preconstruction: confinement must be bulk, qw, wire, or landau'
+    end if
+
+    if (cfg%FDorder /= 2 .and. cfg%FDorder /= 4 .and. cfg%FDorder /= 6 &
+        .and. cfg%FDorder /= 8 .and. cfg%FDorder /= 10) then
+      error stop 'validate_preconstruction: FDorder must be 2, 4, 6, 8, or 10'
+    end if
+
+    select case (trim(cfg%confinement))
+    case ('qw')
+      if (cfg%num_layers < 1) then
+        error stop 'validate_preconstruction: QW num_layers must be >= 1'
+      end if
+      if (cfg%fd_step < 3) then
+        error stop 'validate_preconstruction: QW fd_step must be >= 3'
+      end if
+      if (cfg%fd_step < cfg%FDorder + 1) then
+        error stop 'validate_preconstruction: QW fd_step must be >= FDorder + 1'
+      end if
+      if (.not. allocated(cfg%z_min) .or. .not. allocated(cfg%z_max)) then
+        error stop 'validate_preconstruction: QW material layer bounds are required'
+      end if
+      if (size(cfg%z_min) < cfg%num_layers .or. size(cfg%z_max) < cfg%num_layers) then
+        error stop 'validate_preconstruction: QW layer-bound arrays are smaller than num_layers'
+      end if
+      if (.not. all(ieee_is_finite(cfg%z_min(:cfg%num_layers))) .or. &
+          .not. all(ieee_is_finite(cfg%z_max(:cfg%num_layers)))) then
+        error stop 'validate_preconstruction: QW material layer bounds must be finite'
+      end if
+      do i = 1, cfg%num_layers
+        if (cfg%z_min(i) >= cfg%z_max(i)) then
+          block
+            character(len=16) :: buf
+            write(buf, '(I0)') i
+            error stop 'validate_preconstruction: material layer ' // trim(buf) // &
+              ' has z_min >= z_max'
+          end block
+        end if
+        if (cfg%z_min(i) < cfg%z_min(1) .or. cfg%z_max(i) > cfg%z_max(1)) then
+          block
+            character(len=16) :: buf
+            write(buf, '(I0)') i
+            error stop 'validate_preconstruction: QW material layer ' // trim(buf) // &
+              ' lies outside first layer bounds'
+          end block
+        end if
+      end do
+
+    case ('wire')
+      if (cfg%wire%nx <= 0) error stop 'validate_preconstruction: wire nx must be > 0'
+      if (cfg%wire%ny <= 0) error stop 'validate_preconstruction: wire ny must be > 0'
+      if (.not. ieee_is_finite(cfg%wire%dx)) then
+        error stop 'validate_preconstruction: wire dx must be finite'
+      end if
+      if (.not. ieee_is_finite(cfg%wire%dy)) then
+        error stop 'validate_preconstruction: wire dy must be finite'
+      end if
+      if (cfg%wire%dx <= 0.0_dp) error stop 'validate_preconstruction: wire dx must be > 0'
+      if (cfg%wire%dy <= 0.0_dp) error stop 'validate_preconstruction: wire dy must be > 0'
+      if (cfg%wire%nx < cfg%FDorder + 1) then
+        error stop 'validate_preconstruction: wire nx must be >= FDorder + 1'
+      end if
+      if (cfg%wire%ny < cfg%FDorder + 1) then
+        error stop 'validate_preconstruction: wire ny must be >= FDorder + 1'
+      end if
+      if (cfg%wire%num_regions < 1 .or. .not. allocated(cfg%wire%regions)) then
+        error stop 'validate_preconstruction: wire requires at least one region'
+      end if
+      if (size(cfg%wire%regions) < cfg%wire%num_regions) then
+        error stop 'validate_preconstruction: wire regions array is smaller than num_regions'
+      end if
+
+      select case (trim(cfg%wire%geom%shape))
+      case ('rectangle')
+        if (.not. ieee_is_finite(cfg%wire%geom%width) .or. &
+            .not. ieee_is_finite(cfg%wire%geom%height)) then
+          error stop 'validate_preconstruction: rectangle dimensions must be finite'
+        end if
+        if (cfg%wire%geom%width <= 0.0_dp) then
+          error stop 'validate_preconstruction: rectangle width must be > 0'
+        end if
+        if (cfg%wire%geom%height <= 0.0_dp) then
+          error stop 'validate_preconstruction: rectangle height must be > 0'
+        end if
+      case ('circle')
+        if (.not. ieee_is_finite(cfg%wire%geom%radius)) then
+          error stop 'validate_preconstruction: circle radius must be finite'
+        end if
+        if (cfg%wire%geom%radius <= 0.0_dp) then
+          error stop 'validate_preconstruction: circle radius must be > 0'
+        end if
+      case ('hexagon')
+        if (.not. ieee_is_finite(cfg%wire%geom%radius)) then
+          error stop 'validate_preconstruction: hexagon radius must be finite'
+        end if
+        if (cfg%wire%geom%radius <= 0.0_dp) then
+          error stop 'validate_preconstruction: hexagon radius must be > 0'
+        end if
+      case ('polygon')
+        if (cfg%wire%geom%nverts < 3) then
+          error stop 'validate_preconstruction: polygon nverts must be >= 3'
+        end if
+        if (.not. allocated(cfg%wire%geom%verts)) then
+          error stop 'validate_preconstruction: polygon vertices are required'
+        end if
+        if (size(cfg%wire%geom%verts, 1) < 2 .or. &
+            size(cfg%wire%geom%verts, 2) < cfg%wire%geom%nverts) then
+          error stop 'validate_preconstruction: polygon vertices array has invalid shape'
+        end if
+        if (.not. all(ieee_is_finite(cfg%wire%geom%verts(:, :cfg%wire%geom%nverts)))) then
+          error stop 'validate_preconstruction: polygon vertices must be finite'
+        end if
+        signed_area = 0.0_dp
+        do i = 1, cfg%wire%geom%nverts
+          j = modulo(i, cfg%wire%geom%nverts) + 1
+          signed_area = signed_area + cfg%wire%geom%verts(1, i) * cfg%wire%geom%verts(2, j) &
+            - cfg%wire%geom%verts(1, j) * cfg%wire%geom%verts(2, i)
+        end do
+        if (signed_area == 0.0_dp) then
+          error stop 'validate_preconstruction: polygon signed area must be nonzero'
+        end if
+      case default
+        error stop 'validate_preconstruction: unknown wire geometry shape'
+      end select
+
+      do i = 1, cfg%wire%num_regions
+        if (.not. ieee_is_finite(cfg%wire%regions(i)%inner) .or. &
+            .not. ieee_is_finite(cfg%wire%regions(i)%outer)) then
+          block
+            character(len=16) :: buf
+            write(buf, '(I0)') i
+            error stop 'validate_preconstruction: wire region ' // trim(buf) // &
+              ' bounds must be finite'
+          end block
+        end if
+        if (cfg%wire%regions(i)%inner < 0.0_dp) then
+          block
+            character(len=16) :: buf
+            write(buf, '(I0)') i
+            error stop 'validate_preconstruction: wire region ' // trim(buf) // &
+              ' inner must be >= 0'
+          end block
+        end if
+        if (cfg%wire%regions(i)%inner >= cfg%wire%regions(i)%outer) then
+          block
+            character(len=16) :: buf
+            write(buf, '(I0)') i
+            error stop 'validate_preconstruction: wire region ' // trim(buf) // &
+              ' inner must be < outer'
+          end block
+        end if
+        do j = 1, i - 1
+          if (cfg%wire%regions(i)%inner < cfg%wire%regions(j)%outer .and. &
+              cfg%wire%regions(i)%outer > cfg%wire%regions(j)%inner) then
+            block
+              character(len=16) :: buf_i, buf_j
+              write(buf_i, '(I0)') j
+              write(buf_j, '(I0)') i
+              error stop 'validate_preconstruction: wire regions ' // trim(buf_i) // &
+                ' and ' // trim(buf_j) // ' overlap'
+            end block
+          end if
+        end do
+      end do
+
+    case ('landau')
+      if (cfg%landau%nx < 3) then
+        error stop 'validate_preconstruction: landau nx must be >= 3'
+      end if
+      if (cfg%landau%nx < cfg%FDorder + 1) then
+        error stop 'validate_preconstruction: landau nx must be >= FDorder + 1'
+      end if
+      if (.not. ieee_is_finite(cfg%landau%width)) then
+        error stop 'validate_preconstruction: landau width must be finite'
+      end if
+      if (cfg%landau%width <= 0.0_dp) then
+        error stop 'validate_preconstruction: landau width must be > 0'
+      end if
+    end select
+  end subroutine validate_preconstruction
+
+  ! ==================================================================
   ! Type-bound validation for simulation_config.
   ! Checks invariants already assumed by downstream code.
   ! Calls error stop on failure (F2008).
@@ -723,6 +931,11 @@ module definitions
           'kx, ky, kz, kxky, kxkz, kykz, k0)'
       end select
 
+      if (.not. ieee_is_finite(cfg%wave_vector%max) .or. &
+          cfg%wave_vector%max < 0.0_dp) then
+        error stop 'validate_simulation_config: wave_vector max must be finite and >= 0'
+      end if
+
       ! ---- V5: B-sweep step must be positive when configured ----
       if (any(cfg%bdg%B_sweep /= 0.0_dp)) then
         if (cfg%bdg%B_sweep(3) <= 0.0_dp) then
@@ -764,6 +977,41 @@ module definitions
             error stop 'validate_simulation_config: electric field requires z(1) /= 0'
           end if
         end if
+      end if
+
+      ! ---- V9: self-consistent solver numeric domains ----
+      if (cfg%sc%enabled == 1) then
+        if (.not. all(ieee_is_finite([cfg%sc%tolerance, cfg%sc%temperature, &
+            cfg%sc%kpar_max, cfg%sc%mixing_alpha]))) then
+          error stop 'validate_simulation_config: sc numeric controls must be finite'
+        end if
+        if (cfg%sc%max_iterations < 1) then
+          error stop 'validate_simulation_config: sc max_iterations must be >= 1'
+        end if
+        if (cfg%sc%num_kpar < 3) then
+          error stop 'validate_simulation_config: sc num_kpar must be >= 3'
+        end if
+        if (cfg%sc%diis_history < 0) then
+          error stop 'validate_simulation_config: sc diis_history must be >= 0'
+        end if
+        if (cfg%sc%tolerance <= 0.0_dp) then
+          error stop 'validate_simulation_config: sc tolerance must be > 0'
+        end if
+        if (cfg%sc%temperature < 0.0_dp) then
+          error stop 'validate_simulation_config: sc temperature must be >= 0'
+        end if
+        if (cfg%sc%kpar_max < 0.0_dp) then
+          error stop 'validate_simulation_config: sc kpar_max must be >= 0'
+        end if
+        if (cfg%sc%mixing_alpha <= 0.0_dp .or. cfg%sc%mixing_alpha > 1.0_dp) then
+          error stop 'validate_simulation_config: sc mixing_alpha must be in (0, 1]'
+        end if
+        select case (trim(cfg%sc%bc_type))
+        case ('DD', 'DN', 'ND', 'NN')
+          ! valid Poisson boundary condition
+        case default
+          error stop 'validate_simulation_config: sc bc_type must be DD, DN, ND, or NN'
+        end select
       end if
 
       ! ---- I9: which_band must be 0 or 1 ----
@@ -864,7 +1112,14 @@ module definitions
     select case (trim(app_name))
 
     case ('bandStructure')
-      ! No additional semantic constraints for bandStructure.
+      ! A non-k0 one-point sweep would divide by (nsteps-1) while building
+      ! the wave-vector grid. Reject it before any grid or Hamiltonian
+      ! construction for every band-structure geometry; k0 remains a valid
+      ! one-point Gamma calculation.
+      if (trim(cfg%wave_vector%mode) /= 'k0' .and. cfg%wave_vector%nsteps == 1) then
+        error stop 'validate_semantic: non-k0 one-point wave-vector sweep is invalid; ' // &
+          'use nsteps >= 2 or mode = k0'
+      end if
 
     case ('gfactor')
       if (cfg%wave_vector%nsteps /= 0 .and. cfg%wave_vector%mode /= 'k0') then
@@ -908,6 +1163,53 @@ module definitions
     case ('opticalProperties')
       if (.not. cfg%optics%enabled) then
         error stop 'validate_semantic: opticalProperties requires [optics] block with enabled = true'
+      end if
+      if (cfg%wave_vector%nsteps < 3) then
+        error stop 'validate_semantic: opticalProperties wave_vector nsteps must be >= 3'
+      end if
+      if (.not. all(ieee_is_finite([cfg%optics%E_min, cfg%optics%E_max, &
+          cfg%optics%refractive_index, cfg%optics%temperature, &
+          cfg%optics%linewidth_lorentzian, cfg%optics%linewidth_gaussian, &
+          cfg%optics%carrier_density, cfg%optics%gain_carrier_density, cfg%optics%gain_line_density]))) then
+        error stop 'validate_semantic: optics numeric controls must be finite'
+      end if
+      if (cfg%optics%num_energy_points < 2) then
+        error stop 'validate_semantic: optics num_energy_points must be >= 2'
+      end if
+      if (cfg%optics%E_min >= cfg%optics%E_max) then
+        error stop 'validate_semantic: optics E_min must be < E_max'
+      end if
+      if (cfg%optics%refractive_index <= 0.0_dp) then
+        error stop 'validate_semantic: optics refractive_index must be > 0'
+      end if
+      if (cfg%optics%temperature < 0.0_dp) then
+        error stop 'validate_semantic: optics temperature must be >= 0'
+      end if
+      if (cfg%optics%gain_enabled .and. cfg%optics%temperature <= 0.0_dp) then
+        error stop 'validate_semantic: optical gain requires temperature > 0'
+      end if
+      if (cfg%optics%linewidth_lorentzian < 0.0_dp) then
+        error stop 'validate_semantic: optics linewidth_lorentzian must be >= 0'
+      end if
+      if (cfg%optics%linewidth_gaussian < 0.0_dp) then
+        error stop 'validate_semantic: optics linewidth_gaussian must be >= 0'
+      end if
+      if (cfg%optics%carrier_density < 0.0_dp) then
+        error stop 'validate_semantic: optics carrier_density must be >= 0'
+      end if
+      if (cfg%optics%gain_carrier_density < 0.0_dp) then
+        error stop 'validate_semantic: optics gain_carrier_density must be >= 0'
+      end if
+      if (cfg%optics%gain_line_density < 0.0_dp) &
+        error stop 'validate_semantic: optics gain_line_density must be >= 0 (cm^-1)'
+      if (trim(cfg%confinement) == 'wire') then
+        if (cfg%optics%gain_enabled .and. cfg%optics%gain_line_density <= 0.0_dp) &
+          error stop 'validate_semantic: wire optical gain requires explicit gain_line_density > 0 (cm^-1)'
+      else
+        if (cfg%optics%gain_line_density /= 0.0_dp) &
+          error stop 'validate_semantic: gain_line_density is only supported for wire confinement'
+        if (cfg%optics%gain_enabled .and. cfg%optics%gain_carrier_density <= 0.0_dp) &
+          error stop 'validate_semantic: optical gain requires gain_carrier_density > 0'
       end if
       ! I8: optics does not support landau confinement
       if (trim(cfg%confinement) == 'landau') then
@@ -980,6 +1282,21 @@ module definitions
       if (trim(cfg%topo%mode) == 'bdg' .or. trim(cfg%topo%mode) == 'bdq_spectral' .or. &
           (trim(cfg%topo%mode) == 'sweep' .and. &
            trim(cfg%topo%sweep_model) == 'wire_bdg')) then
+        ! U13 T3: Bloch-periodic sweep guard. Inside the wire_bdg branch
+        ! so fixed-kz regressions (nk_par absent -> 1, k_par_min/max=0.0)
+        ! remain bit-exact. nk_par > 1 enables the strict S1xS2 seam.
+        if (cfg%bdg%nk_par < 1) then
+          block
+            character(len=32) :: buf_nk
+            write(buf_nk, '(I0)') cfg%bdg%nk_par
+            error stop 'validate_semantic: bdg.nk_par must be >= 1, got nk_par=' // &
+              trim(buf_nk)
+          end block
+        end if
+        if (cfg%bdg%nk_par > 1 .and. cfg%bdg%k_par_max <= cfg%bdg%k_par_min) then
+          error stop 'validate_semantic: bdg.nk_par > 1 requires ' // &
+            'k_par_max > k_par_min'
+        end if
         if (cfg%solver%emin /= 0.0_dp .or. cfg%solver%emax /= 0.0_dp) then
           if (max(abs(cfg%solver%emin), abs(cfg%solver%emax)) > BDG_WINDOW_BOUND) then
             if (trim(cfg%topo%mode) == 'bdg') then
@@ -1245,6 +1562,23 @@ module definitions
 
     case ('qw')
       ! QW: 1D confinement along z
+      ! Parsed configurations carry raw layer bounds, so derive all legacy
+      ! grid fields here.  Direct callers may already have supplied those
+      ! fields without material bounds; retain that established API path.
+      if (allocated(cfg%z_min) .and. allocated(cfg%z_max)) then
+        cfg%totalSize = cfg%z_max(1) - cfg%z_min(1)
+        cfg%delta = cfg%totalSize / real(cfg%fd_step - 1, kind=dp)
+        cfg%dz = cfg%delta
+        cfg%z = [ (cfg%z_min(1) + (i - 1) * cfg%delta, i=1, cfg%fd_step) ]
+
+        if (.not. allocated(cfg%int_start_pos)) allocate(cfg%int_start_pos(cfg%num_layers))
+        if (.not. allocated(cfg%int_end_pos)) allocate(cfg%int_end_pos(cfg%num_layers))
+        do i = 1, cfg%num_layers
+          cfg%int_start_pos(i) = nint((cfg%z_min(i) - cfg%z_min(1)) / cfg%delta) + 1
+          cfg%int_end_pos(i) = nint((cfg%z_max(i) - cfg%z_min(1)) / cfg%delta) + 1
+        end do
+      end if
+
       cfg%grid%ndim = 1
       cfg%grid%nx   = 1
       cfg%grid%ny   = cfg%fd_step
@@ -1278,6 +1612,7 @@ module definitions
       cfg%grid%ny   = cfg%wire%ny
       cfg%grid%dx   = cfg%wire%dx
       cfg%grid%dy   = cfg%wire%dy
+      cfg%dz        = cfg%wire%dy
 
     case ('landau')
       ! Landau: 1D x-discretization for orbital Landau quantization
@@ -1288,6 +1623,19 @@ module definitions
       cfg%grid%ny   = 1
       cfg%grid%dx   = cfg%landau%width / real(cfg%landau%nx - 1, kind=dp)
       cfg%grid%dy   = 0.0_dp
+      cfg%totalSize = cfg%landau%width
+      cfg%dz        = cfg%grid%dx
+      cfg%delta     = cfg%grid%dx
+      cfg%z = [ ((i - 1) * cfg%grid%dx - 0.5_dp * cfg%landau%width, i=1, cfg%landau%nx) ]
+
+      if (.not. allocated(cfg%int_start_pos)) allocate(cfg%int_start_pos(1))
+      if (.not. allocated(cfg%int_end_pos)) allocate(cfg%int_end_pos(1))
+      cfg%int_start_pos(1) = 1
+      cfg%int_end_pos(1) = cfg%landau%nx
+      if (.not. allocated(cfg%z_min)) allocate(cfg%z_min(1))
+      if (.not. allocated(cfg%z_max)) allocate(cfg%z_max(1))
+      cfg%z_min(1) = 0.0_dp
+      cfg%z_max(1) = cfg%landau%width
 
       ! Build x-coordinate array centered at origin [-W/2, +W/2]
       if (.not. allocated(cfg%grid%x)) then

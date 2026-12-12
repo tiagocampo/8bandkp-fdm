@@ -1,0 +1,50 @@
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+
+[wave_vector]
+mode = "k0"
+max = 0.1
+nsteps = 3
+
+[bands]
+num_cb = 3
+num_vb = 20
+
+[wire]
+nx = 11
+ny = 11
+dx = 5.0
+dy = 5.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 55.0
+height = 55.0
+
+[[region]]
+material = "GaAs"
+inner = 0.0
+outer = 100.0
+
+[optics]
+linewidth_lorentzian = 0.030
+linewidth_gaussian = 0.005
+refractive_index = 3.3
+E_min = 1.5
+E_max = 3.0
+num_energy_points = 151
+temperature = 300.0
+carrier_density = 0.0
+gain_enabled = false
+gain_carrier_density = 0.0
+ISBT = false
+spontaneous = false
+spin_resolved = false
+
+[solver]
+method = "DENSE"
+mode = "FULL"
+emin = 0.0
+emax = 0.0
+m0 = 0

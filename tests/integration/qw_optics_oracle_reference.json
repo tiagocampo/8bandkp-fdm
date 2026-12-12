@@ -1,0 +1,16 @@
+{
+  "reference_id": "qw-optics-gamma-v1",
+  "recorded": "2026-08-30",
+  "method": "independently recorded fixed dense 8-band reference; not regenerated at test runtime",
+  "gamma_selected_energies_eV": [
+    -0.807501295337,
+    -0.807501295337,
+    0.773554317676,
+    0.773554317676
+  ],
+  "gamma_fTE_sum": 33.3914332262,
+  "gamma_fTM_sum_max": 1.0e-20,
+  "kx_reference_A_inv": 0.05,
+  "kx_reference_fTE_sum": 8.23290616872,
+  "kx_reference_fTM_sum": 8.51755590821
+}

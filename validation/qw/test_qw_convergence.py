@@ -1,8 +1,8 @@
 """QW convergence study with Richardson extrapolation.
 
 Runs both our Fortran code and kdotpy at multiple grid resolutions,
-extracts CB1 at k_par=0, performs Richardson extrapolation to the
-continuum limit, and compares the extrapolated values.
+extracts CB1 at k_par=0 and compares Richardson estimates from measured
+orders on nested grids with the interfaces on nodes.
 
 Tolerance: < 1.0 meV for Richardson-extrapolated CB1 energy.
 """
@@ -25,7 +25,7 @@ from validation.shared.param_mapper import FORTRAN_MATERIALS
 BUILD_DIR = os.path.join(project_root, "build")
 ANG_TO_NM = 10.0
 MEV_PER_EV = 1000.0
-TOL_RICHARDSON_MEV = 1.0  # 1 meV for extrapolated CB1 (FD vs plane-wave)
+TOL_RICHARDSON_MEV = 1.0
 
 QW_CONFIG = {
     "barrier": "Al20Ga80As", "well": "GaAs",
@@ -33,18 +33,15 @@ QW_CONFIG = {
 }
 
 FORTRAN_RESOLUTIONS = [
-    {"fdstep": 81, "label": "N=81"},
-    {"fdstep": 121, "label": "N=121"},
     {"fdstep": 161, "label": "N=161"},
-    {"fdstep": 201, "label": "N=201"},
-    {"fdstep": 301, "label": "N=301"},
+    {"fdstep": 321, "label": "N=321"},
+    {"fdstep": 641, "label": "N=641"},
 ]
 
 KDOTPY_RESOLUTIONS = [
-    {"zres": 0.5, "label": "dz=0.50nm"},
-    {"zres": 0.25, "label": "dz=0.25nm"},
     {"zres": 0.125, "label": "dz=0.125nm"},
-    {"zres": 0.1, "label": "dz=0.10nm"},
+    {"zres": 0.0625, "label": "dz=0.0625nm"},
+    {"zres": 0.03125, "label": "dz=0.03125nm"},
 ]
 
 
@@ -56,33 +53,22 @@ def extract_cb1_k0(evals_eV, well_material):
     return cb[0] if cb else None
 
 
-def richardson_extrapolate(h_vals, E_vals, order=2):
-    """Richardson extrapolation to h=0.
-
-    Args:
-        h_vals: grid spacing values (ascending or descending)
-        E_vals: observable values at each grid spacing
-        order: convergence order (2 for FD order 2, typically p=2)
-
-    Returns:
-        Extrapolated value at h=0
-    """
-    h = np.array(h_vals, dtype=float)
-    E = np.array(E_vals, dtype=float)
-
-    if len(h) < 2:
-        return E[0]
-
-    # Richardson extrapolation: E_ext = E(h1) + (E(h1) - E(h2)) / ((h2/h1)^p - 1)
-    # Use the two finest grids
-    h1, h2 = h[-1], h[-2]
-    E1, E2 = E[-1], E[-2]
-    p = order
-    ratio = (h2 / h1)**p - 1
-    if abs(ratio) < 1e-12:
-        return E1
-    E_ext = E1 + (E1 - E2) / ratio
-    return E_ext
+def richardson_extrapolate(h_vals, E_vals):
+    """Return a three-grid estimate and observed order, or no estimate."""
+    if len(h_vals) != 3 or len(E_vals) != 3:
+        return None
+    h = np.asarray(h_vals)
+    energy = np.asarray(E_vals)
+    factors = h[:-1] / h[1:]
+    change_coarse, change_fine = np.diff(energy)
+    if (not np.allclose(factors, 2.0, rtol=0.0, atol=1e-12)
+            or not np.isfinite(energy).all()
+            or change_coarse * change_fine <= 0
+            or abs(change_fine) >= abs(change_coarse)):
+        return None
+    order = np.log2(abs(change_coarse / change_fine))
+    estimate = energy[-1] + change_fine / (2**order - 1)
+    return float(estimate), float(order)
 
 
 def test_qw_convergence():
@@ -111,7 +97,7 @@ def test_qw_convergence():
         return False
 
     # --- Fortran convergence ---
-    print("Fortran FD convergence:")
+    print("Fortran FD2, terminal half-face penalties at z=±200 Å, inclusive interfaces:")
     print(f"  {'Resolution':>12s}  {'CB1 (meV)':>12s}  {'h (A)':>10s}")
     f_sweep = []
 
@@ -122,7 +108,7 @@ def test_qw_convergence():
             f_results = fortran_run_qw(
                 BUILD_DIR, barrier, well,
                 l_well_ang, l_barrier_ang, total_ang,
-                [(0.0, 0.0)], fdstep=fdstep, numcb=6, numvb=12,
+                [(0.0, 0.0)], fdstep=fdstep, numcb=6, numvb=12, timeout=220,
             )
             cb1 = extract_cb1_k0(f_results[0][1], well)
             if cb1 is not None:
@@ -132,7 +118,7 @@ def test_qw_convergence():
             print(f"  {res['label']:>12s}  ERROR ({type(e).__name__}): {e}")
 
     # --- kdotpy convergence ---
-    print("\nkdotpy plane-wave convergence:")
+    print("\nkdotpy finite z lattice, no wrap, interface smoothing 0.075 nm:")
     print(f"  {'Resolution':>12s}  {'CB1 (meV)':>12s}  {'dz (nm)':>10s}")
     kd_sweep = []
 
@@ -148,7 +134,7 @@ def test_qw_convergence():
         try:
             kd_results = run_qw(
                 barrier_mat, well_mat, l_well_nm, l_barrier_nm,
-                [(0.0, 0.0)], zres=zres, neig=50, energy=700.0,
+                [(0.0, 0.0)], zres=zres, neig=50, energy=700.0, rel_strain="none",
             )
             evals_meV = sorted(kd_results[0])
             unique = get_unique_evals(evals_meV)
@@ -160,20 +146,16 @@ def test_qw_convergence():
             print(f"  {res['label']:>12s}  ERROR ({type(e).__name__}): {e}")
 
     # --- Richardson extrapolation ---
-    f_extrap = None
-    kd_extrap = None
-
-    if len(f_sweep) >= 2:
-        f_h = [s["h_ang"] for s in f_sweep]
-        f_cb1 = [s["cb1_meV"] for s in f_sweep]
-        f_extrap = richardson_extrapolate(f_h, f_cb1, order=2)
-        print(f"\nFortran Richardson extrapolated CB1: {f_extrap:.3f} meV")
-
-    if len(kd_sweep) >= 2:
-        kd_h = [s["zres_nm"] for s in kd_sweep]
-        kd_cb1 = [s["cb1_meV"] for s in kd_sweep]
-        kd_extrap = richardson_extrapolate(kd_h, kd_cb1, order=2)
-        print(f"kdotpy Richardson extrapolated CB1:  {kd_extrap:.3f} meV")
+    f_fit = richardson_extrapolate([s["h_ang"] for s in f_sweep],
+                                  [s["cb1_meV"] for s in f_sweep])
+    kd_fit = richardson_extrapolate([s["zres_nm"] for s in kd_sweep],
+                                   [s["cb1_meV"] for s in kd_sweep])
+    f_extrap, f_order = f_fit if f_fit is not None else (None, None)
+    kd_extrap, kd_order = kd_fit if kd_fit is not None else (None, None)
+    if f_fit is not None:
+        print(f"\nFortran Richardson CB1: {f_extrap:.3f} meV (observed p={f_order:.3f})")
+    if kd_fit is not None:
+        print(f"kdotpy Richardson CB1:  {kd_extrap:.3f} meV (observed p={kd_order:.3f})")
 
     # --- Compare extrapolated values ---
     passed = False
@@ -184,7 +166,7 @@ def test_qw_convergence():
               f"(tolerance: {TOL_RICHARDSON_MEV} meV)")
         print(f"Overall: {'PASS' if passed else 'FAIL'}")
     else:
-        print("\nERROR: insufficient data for Richardson extrapolation")
+        print("\nERROR: three nested grids with nonzero, contracting shifts are required")
 
     results = {
         "fortran_resolution_sweep": [
@@ -197,9 +179,13 @@ def test_qw_convergence():
              "zres_nm": float(s["zres_nm"])}
             for s in kd_sweep
         ],
-        "fortran_richardson_cb1": float(f_extrap) if f_extrap else None,
-        "kdotpy_richardson_cb1": float(kd_extrap) if kd_extrap else None,
-        "delta_meV": float(abs(f_extrap - kd_extrap)) if (f_extrap and kd_extrap) else None,
+        "fortran_boundary": "FD2 terminal half-face penalties at z=±200 Å; inclusive interfaces",
+        "kdotpy_boundary": "Finite z lattice over ±20 nm without wrap; 0.075 nm interface smoothing",
+        "fortran_observed_order": f_order,
+        "kdotpy_observed_order": kd_order,
+        "fortran_richardson_cb1": f_extrap,
+        "kdotpy_richardson_cb1": kd_extrap,
+        "delta_meV": abs(f_extrap - kd_extrap) if f_fit is not None and kd_fit is not None else None,
         "passed": bool(passed),
     }
 

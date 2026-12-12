@@ -3,39 +3,56 @@
 
 Usage: compare_output.py <reference_file> <test_file> [--tolerance <tol>]
 
-Compares corresponding numerical columns. Lines starting with '#' or non-numeric
-content are skipped. Exit code 0 = pass, 1 = fail.
+Compares corresponding numerical columns. Blank lines and lines starting with
+'#' are skipped; any other non-numeric content is an error. Exit code 0 = pass,
+1 = fail.
 """
 
 import sys
 import argparse
+import math
 
 ATOL = 1e-14  # Absolute tolerance for near-zero reference values
 
 
 def parse_numeric_lines(filepath):
-    """Parse file, returning list of lists of floats (one per numeric line)."""
+    """Parse numeric rows, rejecting malformed non-comment content."""
     rows = []
-    skipped = 0
-    with open(filepath) as f:
-        for line in f:
+    with open(filepath, encoding="utf-8") as f:
+        for line_number, line in enumerate(f, start=1):
             line = line.strip()
             if not line or line.startswith('#'):
                 continue
             tokens = line.split()
             try:
                 vals = [float(t) for t in tokens]
-                rows.append(vals)
-            except ValueError:
-                skipped += 1
-                continue
-    if skipped > 0 and len(rows) == 0:
-        print(f"WARNING: All {skipped} lines were non-numeric in {filepath}", file=sys.stderr)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{filepath}:{line_number}: non-numeric content"
+                ) from exc
+            rows.append(vals)
     return rows
 
 
 def compare(ref_rows, test_rows, tolerance):
     """Compare two parsed datasets. Returns (pass, max_rel_error, details)."""
+    if not math.isfinite(tolerance) or tolerance < 0.0:
+        return False, 0.0, (
+            f"Tolerance must be finite and non-negative ({tolerance!r})"
+        )
+
+    if not ref_rows:
+        return False, 0.0, "Reference contains no numeric rows"
+    if not test_rows:
+        return False, 0.0, "Test output contains no numeric rows"
+
+    for dataset_name, rows in (("Reference", ref_rows), ("Test output", test_rows)):
+        for row_number, row in enumerate(rows, start=1):
+            if not row:
+                return False, 0.0, (
+                    f"{dataset_name} row {row_number} contains no numeric values"
+                )
+
     if len(ref_rows) != len(test_rows):
         return False, 0.0, f"Row count mismatch: ref={len(ref_rows)} test={len(test_rows)}"
 
@@ -46,6 +63,14 @@ def compare(ref_rows, test_rows, tolerance):
             details.append(f"Line {i+1}: column count mismatch {len(ref_row)} vs {len(test_row)}")
             return False, max_rel_err, "\n".join(details)
         for j, (rv, tv) in enumerate(zip(ref_row, test_row)):
+            if not math.isfinite(rv):
+                return False, max_rel_err, (
+                    f"Line {i+1} col {j+1}: reference value is non-finite ({rv!r})"
+                )
+            if not math.isfinite(tv):
+                return False, max_rel_err, (
+                    f"Line {i+1} col {j+1}: test value is non-finite ({tv!r})"
+                )
             if abs(rv) < ATOL and abs(tv) < ATOL:
                 continue
             if abs(rv) < ATOL:
@@ -68,8 +93,12 @@ def main():
     parser.add_argument("--tolerance", type=float, default=1e-8, help="Relative tolerance (default: 1e-8)")
     args = parser.parse_args()
 
-    ref_rows = parse_numeric_lines(args.reference)
-    test_rows = parse_numeric_lines(args.test)
+    try:
+        ref_rows = parse_numeric_lines(args.reference)
+        test_rows = parse_numeric_lines(args.test)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL: {exc}")
+        sys.exit(1)
 
     passed, max_err, details = compare(ref_rows, test_rows, args.tolerance)
 

@@ -1,0 +1,38 @@
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+which_band = 0
+band_idx = 1
+
+[wave_vector]
+mode = "k0"
+max = 0.0
+nsteps = 1
+
+[bands]
+num_cb = 2
+num_vb = 18
+
+[wire]
+nx = 5
+ny = 5
+dx = 3.0
+dy = 3.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 12.0
+height = 12.0
+
+[[region]]
+material = "GaAs"
+inner = 0.0
+outer = 100.0
+
+[solver]
+method = "FEAST"
+mode = "ENERGY"
+# Exact 20-state near-gap window: 18 VB + 2 CB.
+emin = -4.6
+emax = 6.0
+m0 = 64

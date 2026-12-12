@@ -1,4 +1,4 @@
-# Chapter 05: Landau g-Factor from Lowdin Partitioning
+# Chapter 05: Landau g-Factor from Löwdin Partitioning
 
 ## 5.1 Theory
 
@@ -14,10 +14,8 @@ where $\mu_B = e\hbar/(2m_0)$ is the Bohr magneton, $g_0 \approx 2.00231$ is the
 
 In a crystal, the orbital angular momentum is no longer a good quantum number. The spin-orbit coupling inherited from the atomic $p$-like valence band states mixes spin and orbital character, producing an **effective g-factor** that deviates significantly from $g_0$. For conduction-band electrons in narrow-gap semiconductors like InSb or InAs, the g-factor can be $|g^*| \gg g_0$ and even change sign. The deviation $\Delta g = g^* - g_0$ is almost entirely due to inter-band coupling, which we compute via second-order perturbation theory.
 
-![Zeeman splitting of the conduction band doublet](../figures/gfactor_zeeman.png)
-
-The figure above is a **derived visualization**, not a direct spectrum computed
-at finite magnetic field. It takes the computed bulk $g_z$ value and plots the
+The Zeeman fan used in the lecture is a **derived visualization**, not a direct
+finite-field spectrum. It takes a certified bulk $g_z$ value and plots the
 linear Zeeman energy shift
 
 $$
@@ -28,6 +26,23 @@ so the line slope is reported in physical units of meV/T. For bulk GaAs with
 $g_z \approx -0.315$, the expected slope magnitude is
 $\mu_B |g_z|/2 \approx 0.0091\;\mathrm{meV/T}$, which is the scale shown in the
 plot.
+
+### Evidence and operator contract
+
+The authoritative evidence is the machine-readable certificate produced by the
+g-factor executable and checked by the bulk, QW, and wire verification cases.
+The lecture companion is a hard-stop consumer of that certificate: a failed
+diagonalization, incomplete spectrum, unresolved target, or failed operator
+gate prevents figure generation.
+
+The canonical raw observable is
+
+$$M_\alpha = \hbar v_\alpha = \frac{\partial H}{\partial k_\alpha},
+\qquad [M_\alpha] = \mathrm{eV\,\AA}.$$
+
+The shared seam does not divide by $\hbar$ or apply a g-factor prefactor.
+Physical velocity means the explicit conversion $v_\alpha=M_\alpha/\hbar$;
+“momentum matrix” is reserved for an explicit $m_0v_\alpha$ rescaling.
 
 ### 5.1.2 The 8-band spin matrices
 
@@ -59,21 +74,31 @@ $$
 (\Sigma_z)_{33} = -\tfrac{1}{3}, \quad (\Sigma_z)_{44} = -1.
 $$
 
-The off-diagonal VB--SO elements such as $(\Sigma_z)_{25} = -\frac{2i\sqrt{2}}{3}$ arise from the coupling between the $J=3/2$ and $J=1/2$ manifolds. These off-diagonal elements are essential: they generate the inter-band contributions to $\Delta g$ when the VB and SO states act as intermediate states in the Lowdin partitioning.
+The off-diagonal VB--SO elements such as $(\Sigma_z)_{25} = -\frac{2i\sqrt{2}}{3}$ arise from the coupling between the $J=3/2$ and $J=1/2$ manifolds. These off-diagonal elements are essential: they generate the inter-band contributions to $\Delta g$ when the VB and SO states act as intermediate states in the Löwdin partitioning.
 
-### 5.1.3 Second-order Lowdin partitioning
+### 5.1.3 Second-order Löwdin partitioning
 
 #### Motivation
 
-The 8-band k.p Hamiltonian at a given $\mathbf{k}$ point produces eigenstates that are linear combinations of all 8 basis states. For the g-factor, we are interested in the **Kramers doublet** of the conduction band (or a valence subband) near $\mathbf{k}=0$. Rather than working with the full $8N \times 8N$ problem (for QWs with $N$ finite-difference grid points), we can project the Zeeman interaction onto the $2 \times 2$ subspace of interest using **Lowdin partitioning**.
+The 8-band k.p Hamiltonian at a given $\mathbf{k}$ point produces eigenstates
+that are linear combinations of all 8 basis states. At a time-reversal-invariant
+point, the target is a **two-dimensional Kramers eigensubspace**, not a stable
+spin-up/spin-down pair of vectors. We project onto that pair using **Löwdin
+partitioning**, while retaining the complete certified spectrum needed for its
+orthogonal complement.
 
 #### P and Q subspaces
 
 We partition the Hilbert space into:
 
-- **P subspace** (primary): the Kramers doublet of interest. For the CB, this is the pair of spin-split conduction subbands $\{|\psi_n^+\rangle, |\psi_n^-\rangle\}$ at the band index `bandIdx` (and its Kramers partner at `bandIdx+1`).
+- **P subspace** (primary): the certified Kramers doublet of interest. `which_band = 0`
+  selects CB-leading pairs and `which_band = 1` selects VB-leading pairs.
+  `band_idx` is a one-based physical doublet ordinal: CB pairs are ranked up
+  from the CB edge and VB pairs down from the VB edge.
 
-- **Q subspace** (remote): all other states -- the remaining conduction subbands, all valence subbands, and all split-off subbands.
+- **Q subspace** (complement): every certified eigenpair outside P, including
+  CB, VB, SO, and mixed-character states. A partial energy window is not a
+  complete complement unless an explicit completeness certificate says so.
 
 The effective spin Hamiltonian in the P subspace, to second order in the magnetic perturbation, takes the form
 
@@ -84,17 +109,21 @@ $$
      {E_n - E_l + E_m - E_l},
 $$
 
-where $V_\alpha$ and $V_\beta$ are the momentum perturbation operators corresponding to the two spatial directions transverse to the magnetic field component being computed, and the sum runs over all remote (Q-subspace) intermediate states $|l\rangle$.
+where $M_\alpha$ and $M_\beta$ are the canonical raw operators for the two
+directions transverse to the magnetic-field component being computed. The sum
+runs over the complete Q complement.
 
 #### The effective 2x2 Hamiltonian
 
-After Lowdin partitioning, the problem reduces to a $2 \times 2$ effective Hamiltonian in the P subspace. For each spatial direction $d$, this Hamiltonian encodes the g-factor:
+After Löwdin partitioning, the problem reduces to a $2 \times 2$ effective Hamiltonian in the P subspace. For each spatial direction $d$, this Hamiltonian encodes the g-factor:
 
 $$
 H_{\mathrm{eff}}^{(d)} = \frac{\mu_B B_d}{2}\, g_d \, \sigma_d,
 $$
 
-where $g_d$ is extracted from the $2 \times 2$ tensor $G^{(d)}$ (defined in Section 5.1.4). The $2 \times 2$ structure reflects the Kramers doublet: the two eigenstates correspond to spin-up and spin-down in the effective magnetic field, and the splitting between them is proportional to $g^*$.
+where $g_d$ is extracted from the $2 \times 2$ tensor $G^{(d)}$ (defined in
+Section 5.1.4). The $2 \times 2$ structure is the target eigensubspace; its
+individual basis vectors may rotate without changing the projected observable.
 
 #### Direction mapping
 
@@ -114,18 +143,25 @@ The code computes the $2 \times 2$ g-tensor for each spatial direction $d$ as
 
 $$
 G_{ij}^{(d)} = -\frac{i}{\hbar^2/(2m_0)} \sum_{l \in Q}
-\frac{P_1(n,l) \, P_2(l,m) - P_2(n,l) \, P_1(l,m)}{E_n + E_m - 2E_l}
+    \frac{M_1(n,l) \, M_2(l,m) - M_2(n,l) \, M_1(l,m)}{2}
+    \left[\frac{1}{E_n-E_l}+\frac{1}{E_m-E_l}\right]
 \;-\; \frac{g_0}{2}\, \Sigma^{(d)}_{ij},
 $$
 
 where:
 
-- $n, m \in \{n_0, n_0+1\}$ are the two states of the Kramers doublet (`bandIdx` and `bandIdx+1`),
-- $l$ runs over all Q-subspace intermediate states,
-- $P_1(n,l) = \langle \psi_n | H_{\mathrm{mod}_1} | \psi_l \rangle$ is the momentum matrix element in the first transverse direction,
-- $P_2(l,m) = \langle \psi_l | H_{\mathrm{mod}_2} | \psi_m \rangle$ is the momentum matrix element in the second transverse direction,
+- $n,m$ label vectors in the certified target projector and $l$ runs over its
+  complete orthogonal complement,
+- $M_1(n,l) = \langle \psi_n | M_{\mathrm{mod}_1} | \psi_l \rangle$ and
+  $M_2(l,m) = \langle \psi_l | M_{\mathrm{mod}_2} | \psi_m \rangle$ are raw
+  eV Angstrom matrix elements,
 - $\Sigma^{(d)}_{ij} = \langle \psi_{n_0+i-1} | \Sigma_d | \psi_{n_0+j-1} \rangle$ is the spin matrix element between the doublet states,
 - $\hbar^2/(2m_0) \approx 3.81\;\mathrm{eV\,\AA^2}$ (the constant `hbar2O2m0` in `defs.f90`).
+
+For a degenerate target pair the symmetrized denominator reduces to the common
+target-energy denominator. A near-zero denominator, non-Hermitian response,
+incomplete spectrum, or failed covariance check is a hard error; the code does
+not warn and skip the term.
 
 The effective tensor $G^{(d)}$ is defined such that $G^{(d)} = -\frac{1}{2} g_d \Sigma_d$. To robustly extract the g-factor while mathematically preserving its sign, the code projects the full tensor onto the spin matrix of the doublet using the trace formula:
 
@@ -133,11 +169,13 @@ $$
 g_d = -2 \frac{\mathrm{Re}[\mathrm{Tr}(G^{(d)} \cdot \Sigma^{(d)})]}{\mathrm{Tr}(\Sigma^{(d)} \cdot \Sigma^{(d)})}
 $$
 
-This guarantees that the sign of the g-factor is preserved (e.g., negative for GaAs, positive for free electrons) independent of the numerical basis chosen by the eigensolver.
+This preserves the signed component and is covariant under unitary rotations
+inside the target pair. The g-factor consumer, not the raw-operator seam, owns
+the $\hbar^2/(2m_0)$ normalization and the free-electron term.
 
 ### 5.1.5 The Roth formula: analytical estimate for bulk g-factors
 
-For a bulk semiconductor, the dominant contribution to $\Delta g$ comes from the inter-band coupling between the CB ($s$-like) and the VB ($p$-like) states mediated by the Kane momentum parameter $P$. By keeping only the leading-order terms in the Lowdin partitioning, Roth (1960) derived a compact analytical expression for the conduction-band g-factor:
+For a bulk semiconductor, the dominant contribution to $\Delta g$ comes from the inter-band coupling between the CB ($s$-like) and the VB ($p$-like) states mediated by the Kane momentum parameter $P$. By keeping only the leading-order terms in the Löwdin partitioning, Roth (1960) derived a compact analytical expression for the conduction-band g-factor:
 
 $$
 g^* = g_0 - \frac{2E_P \, \Delta_{\mathrm{SO}}}{3\,E_g(E_g + \Delta_{\mathrm{SO}})},
@@ -151,7 +189,12 @@ where $E_P = 2m_0 P^2/\hbar^2$ is the Kane energy, $E_g$ is the band gap, and $\
 
 3. **Wide-gap limit.** For large $E_g$ (e.g., GaN, ZnO), $\Delta g \to 0$ and $g^* \to g_0 \approx 2$.
 
-The Roth formula is an approximation because it retains only the CB-VB coupling through $P$ and neglects: (a) the intra-band (CB-CB) contributions from remote conduction subbands, (b) corrections from higher-lying bands beyond the 8-band model, and (c) the full Luttinger parameter structure. For the 8-band model, the numerical Lowdin partitioning computed by this code includes all of these effects and typically agrees with the Roth formula to within a few percent for bulk materials.
+The Roth formula is an analytical **bulk reference**, not an exact statement
+about every full 8-band route. It retains the leading CB-VB coupling and omits
+contributions from the complete confined spectrum, remote bands beyond the
+8-band model, and the full Luttinger structure. The certified bulk rows agree
+with this reference within the accepted analytical tolerance; confined values
+need their own operator, target, completeness, and physical evidence.
 
 **Verification for GaAs.** Using Vurgaftman parameters ($E_P = 28.8$ eV, $E_g = 1.519$ eV, $\Delta_{\mathrm{SO}} = 0.341$ eV):
 
@@ -163,7 +206,8 @@ $$
 g^* = 2.002 - 2.317 = -0.315.
 $$
 
-The code computes $g^* = -0.315$ for bulk GaAs (Section 5.3.1), confirming perfect agreement between the Roth formula and the full 8-band Lowdin partitioning for this material.
+The certified full 8-band GaAs row is $g_z \approx -0.315$ (Section 5.3.1),
+consistent with the Roth reference within the accepted tolerance.
 
 **Verification for InAs (Winkler parameters).** With $E_P = 22.2$ eV, $E_g = 0.418$ eV, $\Delta_{\mathrm{SO}} = 0.380$ eV:
 
@@ -175,7 +219,8 @@ $$
 g^* = 2.002 - 16.86 = -14.86.
 $$
 
-The code computes $g^* = -14.858$ for bulk InAsW (Section 5.3.1), again in excellent agreement.
+The certified InAsW row is $g^* \approx -14.858$, again agreeing with Roth
+within the accepted bulk tolerance.
 
 ### 5.1.6 Inter-band and intra-band contributions
 
@@ -197,13 +242,18 @@ $$
 
 which involves subband spacings rather than the band gap. In quantum wells and wires with strong confinement, these spacings can be comparable to $E_g$ for narrow structures, making intra-band corrections significant.
 
-The code explicitly separates these two sums (see the two nested loops over `num_vb` and `num_cb` in `gfactorCalculation`), computing four momentum matrix elements per intermediate state:
+The certified route includes both contributions through the single complete
+complement, computing four raw matrix elements per intermediate state:
 
 $$
-P_1(n,l),\; P_2(l,m),\; P_2(n,l),\; P_1(l,m).
+M_1(n,l),\; M_2(l,m),\; M_2(n,l),\; M_1(l,m).
 $$
 
-The antisymmetric combination $P_1 P_2 - P_2 P_1$ ensures that only the angular-momentum-like part of the coupling contributes (the symmetric part cancels). Contributions with near-zero energy denominators ($|\mathrm{denom}| < 10^{-7}\;\mathrm{eV}$) are skipped with a warning, preventing numerical divergence.
+The antisymmetric combination $M_1 M_2 - M_2 M_1$ ensures that only the
+angular-momentum-like part of the coupling contributes. Contributions with
+near-zero energy denominators are rejected with a diagnostic; they are never
+skipped or regularized into a result that could be mistaken for certified
+evidence.
 
 ### 5.1.7 Bulk vs QW vs wire g-factor: conceptual comparison
 
@@ -213,11 +263,15 @@ The effective g-factor depends strongly on the dimensionality of confinement:
 |---|---|---|---|
 | Confinement | None | 1D ($z$) | 2D ($x$-$y$) |
 | Symmetry | Cubic ($T_d$) | Uniaxial ($C_{\infty v}$) | Reduced |
-| g-tensor | Isotropic: $g_x = g_y = g_z$ | Axial: $g_\parallel = g_z$, $g_\perp = g_x = g_y$ | Fully anisotropic: $g_x \neq g_y \neq g_z$ |
-| Roth formula | Exact (8-band) | Approximate | Not applicable |
-| Typical $|g^*|$ | Largest (no confinement shift) | Reduced (confinement raises CB, increasing denominator) | Further modified |
+| g-tensor | Isotropic for the certified cubic bulk limit | $g_x = g_y$ only when the [001] fixture has the required symmetry | Geometry- and target-dependent; all three components are reported |
+| Roth formula | Analytical bulk reference | Not a universal confined approximation | Not a wire certification oracle |
+| Evidence | Roth plus full-spectrum certification | Complete-spectrum/operator certification plus fixture-specific physics reference | Complete-spectrum/operator certification; finite-field or literature evidence is separate |
 
-The key physical trend is that **quantum confinement generally pushes $|g^*|$ toward $g_0$**. The mechanism is straightforward: confinement raises the CB subband energy and pushes the VB subbands deeper, increasing the effective band gap in the energy denominator of the Lowdin sum. The Roth formula $g^* \approx g_0 - 2E_P\Delta_{\mathrm{SO}}/(3E_g^{\mathrm{eff}}\cdot E_g^{\mathrm{eff}})$ still holds qualitatively if one replaces $E_g$ with an effective gap that includes the confinement energies. For wires, the additional confinement direction further modifies the subband structure and introduces in-plane anisotropy.
+There is no universal confinement direction for $g^*$. Confinement changes the
+target identity, subband spacings, matrix elements, and band alignment together;
+the sign, monotonicity, and anisotropy must be established for the named
+fixture and target. A width sweep without stable target identity and complete
+complement evidence is benchmark-only, not a bulk-limit proof.
 
 ---
 
@@ -225,11 +279,14 @@ The key physical trend is that **quantum confinement generally pushes $|g^*|$ to
 
 ### 5.2.1 Module structure
 
-The g-factor computation is implemented in `src/physics/gfactor_functions.f90` (the `gfactorFunctions` module), with the executable entry point in `src/apps/main_gfactor.f90` (program `gfactor`).
+The g-factor computation is implemented by the shared certification seam and
+the executable entry point in `src/apps/main_gfactor.f90`.
 
 | File | Role |
 |---|---|
-| `src/physics/gfactor_functions.f90` | Spin matrices, $\sigma$ elements, $P_\mathrm{ele}$ calculation, Lowdin sum, tensor assembly. Contains both QW and wire variants. |
+| `src/physics/velocity_observables.f90` | Canonical raw $M_\alpha$ operators, units, adapter provenance, Hermiticity, and representation checks. |
+| `src/physics/gfactor_certification.f90` | Physical Kramers target selection, complete-complement Löwdin response, covariance, and evidence status. |
+| `src/physics/gfactor_functions.f90` | Spin-operator construction and geometry adapters used by the shared route. |
 | `src/apps/main_gfactor.f90` | Reads input, builds/diagonalizes Hamiltonian, calls g-factor routines, writes output. |
 
 Key subroutines:
@@ -237,15 +294,9 @@ Key subroutines:
 | Subroutine | Purpose |
 |---|---|
 | `init_spin_matrices()` | Initializes $8 \times 8$ $\Sigma_x, \Sigma_y, \Sigma_z$ on first call (cached). |
-| `sigmaElem(state1, state2, dir, ...)` | QW/bulk: computes $\langle \psi_1 | \Sigma_\mathrm{dir} | \psi_2 \rangle$ with Simpson integration. |
-| `sigmaElem_2d(state1, state2, dir, grid)` | Wire: same with uniform $dx \cdot dy$ summation over 2D grid. |
-| `set_perturbation_direction(d, smallk)` | Sets a unit wave vector along direction $d \in \{1,2,3\}$. |
-| `pMatrixEleCalc(Pele, d, ...)` | QW/bulk: computes $\langle a | H^{(d)}_\mathrm{pert} | b \rangle$ using dense or sparse Hamiltonian. |
-| `pMatrixEleCalc_2d(Pele, d, ...)` | Wire: applies precomputed velocity CSR matrix for direction $d$ via `csr_spmv`. |
-| `compute_pele(Pele, ...)` | Dispatcher that selects `pMatrixEleCalc` with correct arguments for bulk/QW. |
-| `compute_pele_2d(Pele, ...)` | Dispatcher for wire mode, calling `pMatrixEleCalc_2d`. |
-| `gfactorCalculation(tensor, ...)` | QW/bulk: full Lowdin partitioning, inter-band + intra-band sums, tensor assembly. |
-| `gfactorCalculation_wire(tensor, ...)` | Wire: same algorithm with 2D sparse operators. |
+| `select_certified_*_gfactor_target(...)` | Selects a physical CB-leading or VB-leading Kramers doublet by character and ordinal. |
+| `compute_certified_lowdin_gfactor(...)` | Consumes the target projector and complete complement, then assembles the signed tensor. |
+| `build_velocity_matrices_2d(...)` | Wire: validated x/y CSR commutators plus the free-z `g3` derivative. |
 | `compute_optical_matrix_wire(...)` | Wire: optical transition matrix elements for all CB-VB pairs. |
 
 ### 5.2.2 Program flow
@@ -257,39 +308,35 @@ The g-factor calculation is driven by program `gfactor`. The workflow is:
 3. **Build Hamiltonian** at $\mathbf{k} = 0$ and diagonalize fully:
    - Bulk/QW: dense LAPACK (`zheev`/`zheevd`)
    - Wire: sparse eigensolver via `make_eigensolver(config)` with `method = "FEAST"`
-4. **Sort eigenstates**: VB states stored in descending energy order, CB states in ascending order.
-5. **Select doublet**: the Kramers pair at `bandIdx` and `bandIdx+1`.
-6. **Compute spin matrix** $\Sigma^{(d)}_{ij}$ between doublet states (3 directions).
-7. **Loop over directions** $d = 1,2,3$: for each, select the perturbation pair $(\mathrm{mod}_1, \mathrm{mod}_2)$, build the perturbation Hamiltonians, and accumulate the momentum matrix element sums over all intermediate states.
-8. **Assemble g-tensor** and apply trace projection to each $2 \times 2$ slice to extract $g_x, g_y, g_z$.
-9. **Write output** to `output/gfactor.dat`.
+4. **Certify the spectrum**: verify cardinality, Hermiticity, normalization, and
+   complete-complement provenance.
+5. **Select the target**: rank physical CB-leading or VB-leading doublets by
+   `which_band` and the one-based `band_idx` ordinal; reject ambiguous clusters.
+6. **Validate the Kramers subspace** and build the three spin projections.
+7. **Build canonical raw operators** with the geometry-specific adapter and
+   verify dimensions, units, Hermiticity, and provenance.
+8. **Accumulate the complete Löwdin complement**, project the signed response,
+   and write either `status=certified` or `status=expected-rejection`.
 
-### 5.2.3 Walkthrough of pMatrixEleCalc
+### 5.2.3 Walkthrough of the canonical raw operators
 
-The subroutine `pMatrixEleCalc` computes the matrix element $P_\mathrm{ele} = \langle \psi_a | H^{(d)}_\mathrm{pert} | \psi_b \rangle$, which is the central quantity in the Lowdin sum. Here is how it works step-by-step:
+The shared route evaluates matrix elements of the canonical raw observable
+$M_\alpha = dH/dk_\alpha$, not a pre-divided physical velocity and not an
+unqualified momentum matrix. The consumer performs the explicit
+$\hbar^2/(2m_0)$ normalization when assembling $g$.
 
-1. **Set perturbation direction.** `set_perturbation_direction(d, smallk)` creates a unit wave vector with $k_d = 1$ and all other components zero.
+For bulk and QW g-factors, the x, y, and z adapters use the k-derivative
+construction. Bulk stores an $8\times8$ dense operator; QW may retain its CSR
+representation. Both carry `units=eV Angstrom` and are checked against the
+same Hermitian contract.
 
-2. **Build perturbation Hamiltonian.** For bulk (`nlayers == 1`), the routine calls `ZB8bandBulk(hkp, smallk(1), params(1), g='g')`. The `g='g'` flag instructs the Hamiltonian constructor to retain **only the momentum (inter-band coupling) terms** while zeroing out the intra-band Luttinger parameters ($\gamma_1 = \gamma_2 = \gamma_3 = A = 0$). Only the Kane parameter $P$ is retained. For QW (`nlayers > 1`), `ZB8bandQW` is called with the same flag, producing either a dense or CSR sparse perturbation matrix.
+#### Wire mode: geometry-specific raw operators
 
-3. **Compute matrix element.** The routine evaluates $P_\mathrm{ele} = \psi_a^\dagger \cdot H^{(d)}_\mathrm{pert} \cdot \psi_b$. For bulk, this is a simple $8 \times 8$ BLAS operation (`zgemv` + `zdotc`). For QW, it loops over FD grid points, extracting the $8 \times 8$ block at each point and accumulating via Simpson integration. For sparse mode (CSR), it uses `csr_spmv` followed by `zdotc`.
-
-The momentum matrix elements in the 8-band Hamiltonian appear as linear-k terms:
-
-$$
-P_+ = \frac{P}{\sqrt{2}}(k_x + ik_y), \quad
-P_- = \frac{P}{\sqrt{2}}(k_x - ik_y), \quad
-P_z = P k_z.
-$$
-
-These couple the CB ($s$-like, bands 7--8) to the VB and SO bands ($p$-like, bands 1--6). With `g='g'` and $k_z = 1$, only $P_z$ survives, giving the $z$-direction perturbation. Similarly, $k_x = 1$ activates $P_+$ and $P_-$.
-
-#### Wire mode: commutator-based velocity operator
-
-For quantum wires (`confinement = "wire"`), the velocity operator is computed via the Heisenberg equation of motion:
+For quantum wires (`confinement = "wire"`), the confined-coordinate adapter
+uses the Heisenberg equation of motion:
 
 $$
-v_\alpha = \frac{[r_\alpha, H]}{i\hbar}, \qquad \frac{dH}{dk_\alpha} = -i [r_\alpha, H]
+M_\alpha = \hbar v_\alpha = -i [r_\alpha, H]
 $$
 
 In the CSR representation, this is an element-wise scaling of the wire Hamiltonian:
@@ -298,43 +345,60 @@ $$
 \left(\frac{dH}{dk_\alpha}\right)_{ij} = -i (r_{\alpha,i} - r_{\alpha,j}) H_{ij}
 $$
 
-Key properties:
-- Same-spatial-point entries ($r_i = r_j$): diagonal band offsets give zero velocity (correct)
-- Neighbor entries: scaled by $\pm dx$ or $\pm dy$, capturing the FD stencil velocity
-- $z$-direction: all points share the same $z$, so $[z, H] = 0$. The $g_z$ perturbation uses the existing `g='g3'` mode ($dH/dk_z$ with $k_z$-linear terms PZ + S + SC)
-
-The commutator approach automatically captures all k.p term contributions (PP, PM, Q, T, R, S, SC, A) without requiring separate perturbation modes for each direction.
+The x/y commutator route captures the nonzero confined k.p contributions. The
+free propagation direction z uses the existing `g3` k-derivative; the
+supported perturbation names are `g` and `g3`, with no `g1` or `g2` modes. The
+production path requires a complete spectrum for the Löwdin complement and
+records operator provenance in `output/gfactor_certificate.dat`.
 
 ### 5.2.4 CB vs VB g-factor
 
-The `whichBand` flag selects which band edge to compute:
+The `which_band` flag selects which physical edge to compute:
 
-- `whichBand = 0` (CB): The P subspace is the CB Kramers doublet. Intermediate states are all VB subbands (inter-band) and all other CB subbands excluding the doublet (intra-band).
+- `which_band = 0` (CB): select the CB-leading Kramers doublet.
 
-- `whichBand = 1` (VB): The P subspace is a VB Kramers doublet. Intermediate states are all CB subbands (inter-band) and all other VB subbands excluding the doublet (intra-band).
+- `which_band = 1` (VB): select the VB-leading Kramers doublet.
 
-The logic is symmetric: the two code blocks in `gfactorCalculation` are structurally identical, with CB and VB arrays swapped. The `bandIdx` parameter selects which subband doublet to target (1 = ground state, 2 = first excited, etc.).
+`band_idx` is a one-based physical doublet ordinal, ranked independently from
+the CB and VB edges. It is never an eigenvector position, a global-gap guess,
+or a largest-gap fallback. Mixed character is recorded; ambiguous identity or
+a cluster larger than two states is rejected.
 
 ### 5.2.5 Sparse mode for quantum wells
 
-For multi-layer QW structures, the Hamiltonian is large ($8N \times 8N$ with $N = \mathtt{grid\%npoints()}$). The code builds the perturbation Hamiltonians in CSR sparse format via `ZB8bandQW(..., sparse=.True., HT_csr=..., g='g')`. The momentum matrix elements are then computed with CSR sparse matrix-vector multiplication (`csr_spmv`), avoiding the need to store dense $8N \times 8N$ perturbation matrices. The two perturbation CSR matrices (`HT_csr_mod1` and `HT_csr_mod2`) are built once per direction $d$ and reused across all intermediate states.
+For multi-layer QW structures, the Hamiltonian is large ($8N \times 8N$ with
+$N = \mathtt{grid\%npoints()}$). The route may retain the raw k-derivative
+operators in CSR and apply them with `csr_spmv`; matrix representation and
+eigensolver backend remain independent of the physical contract.
 
 ### 5.2.6 Wire mode g-factor
 
-For wire mode (`confinement = "wire"`), the program follows a different branch in `main_gfactor.f90`:
+For wire mode (`confinement = "wire"`), the program follows a certified branch in `main_gfactor.f90`:
 
 1. Build the 2D sparse k.p terms via `confinementInitialization_2d`.
 2. Optionally compute and apply strain via `compute_strain` + `compute_bir_pikus_blocks`.
 3. Build the full wire Hamiltonian at $k_z = 0$ with `ZB8bandGeneralized`.
-4. Solve via the unified eigensolver (`method = "FEAST"`) with auto-computed energy window.
-5. Extract CB/VB states from sorted eigenvalues.
-6. Call `gfactorCalculation_wire`, which uses `sigmaElem_2d` for spin integration (uniform $dx \cdot dy$ summation over the 2D grid) and `pMatrixEleCalc_2d` for momentum matrix elements (builds per-direction CSR perturbation matrices with `g1`/`g2`/`g3` flags).
+4. Solve via the unified eigensolver with a complete spectrum or a certified
+   full-envelope FEAST window.
+5. Select the physical CB/VB target from the sorted eigenvalues and verify
+   the complete complement.
+6. Select the physical Kramers doublet and verify the complete Löwdin
+   complement, then apply the shared certified core to the validated CSR
+   x/y commutators and `g3` z derivative; no positional or largest-gap
+   fallback is permitted.
 
-The wire g-factor computes all three spatial directions ($g_x$, $g_y$, $g_z$) in a single run, reflecting the full anisotropy of the wire cross-section. For a cylindrical wire, $g_x = g_y$ by symmetry; for a rectangular wire, all three components can differ.
+The wire g-factor computes all three spatial directions ($g_x$, $g_y$, $g_z$)
+in a single run, reflecting the anisotropy of the cross-section. For a
+symmetric cross-section, $g_x = g_y$; for a rectangular wire, the transverse
+components can differ. The current cross-geometry evidence validates the
+7×7 GaAs wire-axis result with an independent finite-field oracle and checks
+DENSE/FEAST parity. Its width ladder is a confinement trend only; the 200 Å
+point is under-resolved and is not claimed as a bulk limit.
 
 ### 5.2.7 Tensor assembly
 
-After the momentum matrix element sums and spin terms are computed, the code assembles the full g-tensor in two steps (lines 637--638 of `gfactor_functions.f90`):
+After the raw-operator sums and spin terms are computed, the consumer applies
+the g-factor normalization and free-electron contribution:
 
 ```fortran
 tensor(:,:,:) = -cmplx(0, 1, dp) * tensor(:,:,:) / hbar2O2m0
@@ -377,7 +441,7 @@ band_idx = 1
 [wave_vector]
 mode = "k0"
 max = 0.0
-nsteps = 1
+nsteps = 0
 
 [bands]
 num_cb = 2
@@ -407,7 +471,9 @@ The output to `output/gfactor.dat` reads:
  -0.31500390136823286      -0.31500390136823286      -0.31500390136822709
 ```
 
-All three components are equal ($g_x = g_y = g_z = -0.315$), confirming cubic isotropy. The Roth formula prediction (Section 5.1.5) gives $g^* = -0.315$, in exact agreement.
+All three components are equal ($g_x = g_y = g_z \approx -0.315$), as expected
+for the certified cubic bulk limit. The Roth value is the analytical reference,
+not the definition of the full 8-band result.
 
 The breakdown into contributions is:
 
@@ -429,113 +495,98 @@ cp tests/regression/configs/gfactor_bulk_inasw_cb.toml input.toml
 
 The result is $g_x = g_y = g_z = -14.858$, a dramatically larger value due to the narrow band gap ($E_g = 0.418$ eV). The Roth formula gives $-14.86$, again in excellent agreement.
 
-### 5.3.2 QW conduction band g-factor: InAs/GaSb/AlSb type-II system
+### 5.3.2 Certified QW conduction-band g-factor: GaAs/AlGaAs
 
-A more interesting case is the quantum well configuration (`gfactor_qw_cb.toml`):
+The accepted physical QW anchor is the complete-spectrum fixture
+`tests/regression/configs/gfactor_qw_gaas_algaas_20nm_161.toml`: a 20 nm
+GaAs well in Al$_{0.3}$Ga$_{0.7}$As, 161 grid points, `band_idx = 1`, and a
+CB-leading target. The g-factor route uses the canonical k-derivative on all
+three axes; the QW optical z-commutator is a separate ISBT route.
 
-```toml
-confinement = "qw"
-FDorder = 2
-fd_step = 101
-which_band = 0
-band_idx = 1
+The certified result is
 
-[wave_vector]
-mode = "k0"
-max = 0.0
-nsteps = 1
+| Status | $g_x$ | $g_y$ | $g_z$ |
+|---|---:|---:|---:|
+| numerically certified, physically validated | -0.2041 | -0.2041 | -0.2404 |
 
-[bands]
-num_cb = 32
-num_vb = 32
+The in-plane value is compared with the Snelling et al. GaAs/AlGaAs result and
+the growth-axis value with the published fit evaluated at the independently
+computed optical transition energy. These are fixture-specific references;
+they do not establish a universal confinement trend.
 
-[[material]]
-name = "AlSbW"
-z_min = -250
-z_max = 250
-
-[[material]]
-name = "GaSbW"
-z_min = -135
-z_max = 135
-
-[[material]]
-name = "InAsW"
-z_min = -35
-z_max = 35
-```
-
-This defines an InAs/GaSb broken-gap quantum well with AlSb barriers:
-- 101 FD grid points, second-order finite differences.
-- Three material layers with Winkler parameters (the `W` suffix selects the Winkler parameter set).
-- `num_cb = 32` and `num_vb = 32` are multiplied by `grid%npoints()` internally to give 202 CB and 606 VB states for the full $808 \times 808$ QW Hamiltonian.
-
-Run:
-
-```bash
-cp tests/regression/configs/gfactor_qw_cb.toml input.toml
-./build/src/gfactorCalculation
-```
-
-The output to `output/gfactor.dat` reads:
-
-```
- -17.570555826126597      -17.570555826126594      -13.361628879187892
-```
-
-This gives $g_x = g_y \approx -17.57$ and $g_z \approx -13.36$. The anisotropy is pronounced: the in-plane g-factor is approximately 31% larger in magnitude than the growth-direction component.
-
-**Comparison with bulk InAsW.** The bulk InAsW g-factor is $-14.858$ (isotropic). In the QW:
-
-| Component | Value | vs bulk |
-|---|---|---|
-| $g_x = g_y$ (in-plane) | -17.57 | Enhanced by 18.3% |
-| $g_z$ (growth) | -13.36 | Reduced by 10.1% |
-
-The in-plane g-factor is *larger* than bulk because the QW confinement in this broken-gap system (InAs/GaSb) pushes VB states down, reducing the effective gap for in-plane momentum components. The growth-direction g-factor is *smaller* because the confinement-induced VB mixing couples less strongly to $P_z$ perturbations. This anisotropy is a hallmark of quantum-confined structures and cannot be captured by the isotropic Roth formula.
+The broken-gap `gfactor_qw_cb.toml` case remains a useful repository
+**benchmark-only** example. Its values must not be presented as a literature
+oracle or used to infer the sign or monotonicity of another QW stack.
 
 The terminal output also shows the intermediate quantities:
 
-1. **Sigma matrix** -- the spin Zeeman contribution ($2 \times 2$ for each direction). The norm $\mathrm{Tr}(\Sigma^\dagger \Sigma) < 2$ reflects the mixed CB/VB character of the QW ground state (values ~0.924 in-plane, ~0.849 along $z$). The trace projection formula automatically accounts for this non-unit norm.
+1. **Spin projection** -- the spin Zeeman contribution in the target
+   subspace. Its norm records mixed CB/VB character and is part of the
+   certificate; a zero or unresolved projection is rejected.
 2. **Tensor** -- the full orbital contribution before normalization ($2 \times 2$ complex for each direction).
 3. **g-factor** extracted via $g_d = -2\,\mathrm{Re}[\mathrm{Tr}(G^{(d)}\Sigma^{(d)\dagger})] / \mathrm{Tr}(\Sigma^{(d)}\Sigma^{(d)\dagger})$ for each direction.
 
 ### 5.3.3 QW g-factor vs well width
 
-The dependence of $g^*$ on the quantum well width $L_w$ provides direct insight into how confinement modifies the effective g-factor. For the InAsW/GaSbW/AlSbW broken-gap system, we sweep the InAsW well half-width from 10 to 40 A (total widths 20 to 80 A) while keeping the GaSbW layer wide enough to always surround the well by at least 50 A. The `band_idx = 1` parameter selects the ground-state CB Kramers doublet.
-
-![QW g-factor vs well width](../figures/qw_gfactor_vs_width.png)
-
-**Figure 5.3:** Conduction-band g-factor components $g_x = g_y$ (in-plane) and $g_z$ (growth direction) as a function of well width $L_w$ for the InAsW/GaSbW/AlSbW broken-gap quantum well. The dashed line marks the bulk InAsW value $g^* = -14.858$.
+Width sweeps are convergence evidence only when the physical target remains
+stable and every run has a complete Löwdin complement. The historical
+InAsW/GaSbW/AlSbW width plot is not embedded here: its source/configuration
+provenance is not part of the accepted matrix, so it cannot serve as a physical
+oracle.
 
 The figure reveals several important physical trends:
 
-1. **Narrow-well limit ($L_w \to 0$).** As the well narrows, both $g_x$ and $g_z$ move toward more negative values. The tighter confinement compresses the electron wave function, increasing the overlap with the GaSbW valence-band states in this broken-gap system. This enhanced inter-band coupling amplifies $\Delta g$, driving $g^*$ further from $g_0$. The anisotropy between in-plane and growth-direction components also grows because the $P_z$ and $P_\pm$ momentum matrix elements are affected differently by the one-dimensional confinement.
+1. **Narrow-well limit ($L_w \to 0$).** Confinement changes the subband
+energies, wave-function mixing, and Löwdin denominators. The sign and
+monotonicity of the resulting tensor are stack-dependent; this historical
+plot is not sufficient evidence for a universal direction of change.
 
-2. **Wide-well limit ($L_w \to \infty$).** For wide wells, the electron wave function is predominantly confined within the InAsW layer and the effective gap approaches the bulk InAsW value. Both g-factor components converge toward the bulk InAsW value of $-14.858$, with $g_z$ approaching this limit faster than $g_x = g_y$. The residual anisotropy at large $L_w$ is due to the finite penetration of the wave function into the GaSbW barriers, which breaks the cubic symmetry even for wide wells.
+2. **Wide-well limit ($L_w \to \infty$).** A bulk limit is a hypothesis that
+requires a resolved fixed-spacing convergence ladder and a stable target
+doublet. It is not established by the historical figure or by a single wide
+grid.
 
-3. **In-plane vs growth-direction anisotropy.** The in-plane component $g_x = g_y$ is always more negative than $g_z$, reflecting the axial symmetry of the QW ($C_{\infty v}$). The perturbation operators $P_x$ and $P_y$ (in-plane) couple the CB state to VB states via $P_\pm = P(k_x \pm ik_y)/\sqrt{2}$, while $P_z$ couples via the axial term $P_z = Pk_z$. The one-dimensional confinement along $z$ breaks the equivalence between these coupling channels, producing a g-tensor anisotropy that is absent in bulk zincblende.
+3. **In-plane vs growth-direction anisotropy.** The [001] symmetry enforces
+   $g_x = g_y$ on the symmetric fixture, but it does not determine the sign
+   or relative magnitude of that pair versus $g_z$. Those values depend on
+   the subband spectrum and matrix elements and must be benchmarked for the
+   specific layer stack.
 
-These results are consistent with the general discussion in Section 5.4.3 and confirm that the 8-band Lowdin partitioning correctly captures the smooth crossover from bulk to strong-confinement regimes.
+These results are useful as a repository benchmark for this exact stack. They
+do not by themselves confirm a bulk-to-confinement crossover; that claim needs
+the resolved, fixed-spacing convergence evidence described in Issue 12.
 
 ### 5.3.4 Wire g-factor: all three spatial directions
 
-For a quantum wire with confinement in the $x$-$y$ plane and free propagation along $z$, the g-factor is generally anisotropic in all three directions. The wire computation uses `gfactorCalculation_wire`, which:
+For a quantum wire with confinement in the $x$-$y$ plane and free propagation
+along $z$, the g-factor is generally anisotropic in all three directions. The
+certified wire computation:
 
-1. Solves the wire Hamiltonian at $k_z = 0$ using the unified eigensolver (`method = "FEAST"`).
-2. Computes `sigmaElem_2d` over the full 2D grid ($nx \times ny$ points).
-3. Computes the velocity operator via the commutator formula $v_\alpha = -i [r_\alpha, H]$, element-wise in CSR: $(dH/dk_\alpha)_{ij} = -i (r_{\alpha,i} - r_{\alpha,j}) H_{ij}$. For $z$, the existing $dH/dk_z$ perturbation (`g='g3'`) is used since $[z, H] = 0$ in the wire geometry (all points share the same $z$).
-4. Sums the Lowdin contributions over VB and CB intermediates.
+1. Solves the wire Hamiltonian at $k_z = 0$ and certifies the complete
+   complement required by Löwdin partitioning.
+2. Builds the x/y CSR commutators element-wise,
+   $(dH/dk_\alpha)_{ij} = -i(r_{\alpha,i}-r_{\alpha,j})H_{ij}$.
+3. Uses the existing `g3` k-derivative for z because all wire points share
+   the same propagation coordinate.
+4. Applies the shared certified Kramers/Löwdin core and records provenance.
 
-The three g-factor components $g_x$, $g_y$, $g_z$ reflect the broken rotational symmetry: $g_x \neq g_y$ for a rectangular wire, while $g_x = g_y$ is recovered for a circular cross-section. The $g_z$ component (along the free wire axis) is typically closest to the QW limit because the wave function is unconfined in this direction.
+The three g-factor components $g_x$, $g_y$, $g_z$ reflect the broken
+rotational symmetry: $g_x \neq g_y$ for a rectangular wire, while
+$g_x = g_y$ is recovered for a symmetric cross-section. The current matrix
+has an independent finite-field check for the 7×7 GaAs wire-axis result and
+DENSE/FEAST parity. It also includes a fixed-width 140 Å resolution sweep
+(11×11 through 17×17, all full-spectrum FEAST). The refinement trend is
+stable, but the finest result remains benchmark-only; the 200 Å point in the
+separate width ladder is under-resolved and neither is claimed as a bulk
+limit.
 
 The detailed wire g-factor calculation is presented in Chapter 8 (Quantum Wires), which includes full config files, convergence analysis, and cross-section geometry effects.
 
-![Wire g-factor vs cross-section size (InSbW)](../figures/wire_gfactor_vs_size.png)
-
-**Figure 5.4:** Wire g-factor components $g_x$, $g_y$, $g_z$ as a function of square cross-section width for an InSbW wire. The bulk value ($g^* \approx -51$, dashed line) is approached for larger cross-sections, while tight confinement pushes $|g^*|$ toward $g_0 \approx 2$.
-
-![g-factor components for different confinement geometries](../figures/gfactor_components.png)
+The historical wire-size and cross-geometry plots are omitted because their
+source/configuration provenance is not part of the accepted matrix. The
+certified replacement is the generated
+`figures/lecture_05_wire_gfactor.png`, tied to the complete 7x7 GaAs fixture;
+the finite-field check covers only its $g_z$ component.
 
 ---
 
@@ -543,15 +594,21 @@ The detailed wire g-factor calculation is presented in Chapter 8 (Quantum Wires)
 
 ### 5.4.1 Physical interpretation
 
-The effective g-factor is a probe of the **band mixing** in the target doublet. Several physical trends emerge from the Lowdin formula:
+The effective g-factor is a probe of the **band mixing** in the target doublet. Several physical trends emerge from the Löwdin formula:
 
 1. **Band gap dependence.** The dominant inter-band contribution scales as $\Delta g \propto -E_P / E_g$. Narrow-gap semiconductors (InSb, InAs) have large negative g-factors; wide-gap materials (GaN, ZnO) have g-factors close to $g_0 \approx 2$.
 
-2. **Confinement effects.** In a quantum well, the quantized subband energies change the effective energy denominators in the Lowdin sum. The ground-state CB subband is pushed up in energy, increasing $E_n - E_l$ for VB intermediates. Whether this increases or decreases $|g^*|$ depends on the specific band alignment: for type-I wells (e.g., GaAs/AlGaAs), confinement typically reduces $|g^*|$; for type-II broken-gap systems (InAs/GaSb), the situation can be reversed due to the complex VB mixing.
+2. **Confinement effects.** Quantized subband energies change the denominators,
+   target character, and matrix elements together. The sign and magnitude of
+   the change are stack- and target-dependent: the certified GaAs/AlGaAs anchor
+   is one result, while the broken-gap InAs/GaSb case remains benchmark-only.
 
 3. **Spin-orbit coupling.** The SO band (bands 5--6) contributes to $\Delta g$ through the split-off energy $\Delta_{\mathrm{SO}}$ in the denominator. Materials with small $\Delta_{\mathrm{SO}}$ (InSb) have enhanced SO contributions.
 
-4. **Anisotropy.** Bulk zincblende has cubic symmetry, giving $g_x = g_y = g_z$. Quantum wells break this to $C_{\infty v}$ (or lower), splitting $g_\parallel = g_z$ from $g_\perp = g_x = g_y$. Quantum wires can further split $g_x \neq g_y$, producing a fully anisotropic g-tensor.
+4. **Anisotropy.** Cubic bulk symmetry gives equal components in the certified
+   bulk limit. A symmetric [001] QW enforces $g_x=g_y$, while a wire reports
+   all three laboratory components; equality or inequality follows from the
+   named cross-section and target, not from geometry labels alone.
 
 ### 5.4.2 8-band vs 14-band g-factor accuracy
 
@@ -561,7 +618,11 @@ A 14-band model (adding the $p$-like conduction bands and $s$-like valence bands
 
 ### 5.4.3 g-factor vs well width trend
 
-A systematic study of $g^*$ vs quantum well width $L$ reveals a smooth crossover from the bulk value ($L \to \infty$) to the strong-confinement limit ($L \to 0$). In the Roth framework, this can be understood as replacing $E_g \to E_g + E_1^{CB} + E_1^{VB}$, where $E_1^{CB}$ and $E_1^{VB}$ are the confinement energies of the first CB and VB subbands. Since $E_1 \propto 1/L^2$ for an infinite square well, the effective gap grows quadratically for narrow wells, driving $g^*$ toward $g_0$. For GaAs/AlGaAs QWs, this trend has been confirmed experimentally by measurements of the electron g-factor as a function of well width, with $g^*$ varying from $-0.44$ (bulk GaAs) to nearly $+1$ for very narrow wells (a few nm).
+Width sweeps are evidence about a specified stack only after the target ordinal,
+Kramers closure, complete complement, and operator provenance remain stable.
+The accepted matrix includes a homogeneous-QW bulk-limit check and a resolved
+20 nm GaAs/AlGaAs anchor; it does not justify a universal monotonic trend or a
+claim that every confined value moves toward $g_0$.
 
 ### 5.4.4 Parameter sensitivity
 
@@ -580,45 +641,63 @@ The Vurgaftman and Winkler parameter sets can give slightly different g-factors 
 ### 5.4.5 Tips for accurate g-factor calculations
 
 - **Always start from bulk.** Verify that your bulk g-factor matches the Roth formula prediction before moving to confined structures. This validates the material parameters.
-- **Use enough grid points.** The g-factor is sensitive to the wave function shape. For QW calculations, at least 80--100 FD points across the well is recommended.
-- **Check convergence in `num_cb`/`num_vb`.** Double the number of subbands and verify that $g$ changes by less than 1%.
-- **Monitor warnings.** More than a few "near-zero denominator" warnings suggests that the Lowdin partitioning is not well-separated and results may be unreliable.
+- **Use enough grid points.** The g-factor is sensitive to the wave function shape. For QW calculations, at least 80--100 FD points across the well is recommended; the resolved 20 nm GaAs/AlGaAs anchor uses approximately 80 points across the well and is checked against both literature and a homogeneous-QW bulk limit.
+- **Require completeness.** Use a full-spectrum solve or an explicit accepted
+  completeness certificate; a truncated window is rejected before Löwdin
+  evaluation.
+- **Treat near-zero denominators as failures.** The certified route does not
+  warn and skip them, regularize them, or emit a plausible tensor.
 - **For wires, use sufficient grid resolution** in both $x$ and $y$. The g-factor anisotropy $g_x - g_y$ is sensitive to the wire cross-section shape, which is resolved by the 2D grid.
 - **The `g_free` constant** in `defs.f90` is set to the CODATA value 2.00231. If comparing with older literature that uses $g_0 = 2.0$, the difference of 0.0023 may be significant for materials with $|g| \approx 0$.
 
 ### 5.4.6 Connection to other chapters
 
-- The momentum matrix elements used in the g-factor computation (this chapter) are the same operators that determine optical transition strengths (Chapter 6). The inter-band coupling that renormalizes $g$ also sets the oscillator strength.
+- The raw operator contract is shared conceptually with optics, but the routes
+  are explicit: QW g-factors use k-derivatives on all axes, while QW ISBT may
+  request a separately labelled z commutator. No optical prefactor is hidden in
+  the g-factor operator.
 - The self-consistent Schrodinger-Poisson solver (Chapter 7) modifies the band profiles and thus the wave functions, which in turn affect the g-factor. For doped structures, running the SP loop before the g-factor calculation is essential.
 - Strain (Chapter 4) changes the band offsets and mixes the VB states, modifying the inter-band contributions to $\Delta g$.
 - The quantum wire g-factor calculation (this chapter, Section 5.3.4) is treated in full detail in Chapter 8, including convergence studies and cross-section geometry effects.
 
 ### 5.4.7 Validation
 
-The computed g-factors have been cross-checked against analytical Roth formula predictions and published literature values. For bulk materials, the 8-band Lowdin partitioning reproduces the Roth formula to within numerical precision (the residual comes from intra-band terms not captured analytically). For confined structures, the comparison is against experimental data and multi-band numerical results from the literature.
+The evidence matrix separates numerical certification from physical validation:
+bulk CB rows have Roth references, the QW CB anchor has fixture-specific
+literature checks, and the wire has an independent finite-field check only for
+$g_z$. A benchmark or illustrative output is not promoted by a passing plot.
 
 **Table 5.1:** g-factor validation summary.
 
-| System | g-factor (published) | g-factor (computed) | Reference |
-|--------|---------------------|---------------------|-----------|
-| Bulk GaAs (CB) | -0.44 (expt.) / -0.32 (8-band) | -0.315 | Roth (1959); Weisbuch & Hermann (1977) |
-| Bulk InAsW (CB) | -14.86 | -14.858 | Winkler (2003) |
-| InAs/GaSb/AlSb QW (CB1) | $g_\perp \approx -16$, $g_\parallel \approx -11$ | $g_x = g_y = -17.57$, $g_z = -13.36$ | Pfeffer & Zawadzki (1999) |
-| InSbW wire (55 Å sq.) | -- | $g_x = g_y = 0.928$, $g_z = 1.941$ | -- |
+| System | Evidence status | g-factor (computed) | Reference |
+|--------|-----------------|---------------------|-----------|
+| Bulk GaAs (CB) | certified + physically validated | $g_x=g_y=g_z=-0.315$ | Roth reference |
+| Bulk InAsW (CB) | certified + physically validated | $g_x=g_y=g_z=-14.858$ | Roth reference |
+| GaAs/AlGaAs 20 nm QW (CB1, 161-point mesh) | certified + physically validated | $g_x=g_y=-0.204$, $g_z=-0.240$ | Snelling et al. (1991) + Yugova et al. (2006) |
+| GaAs wire (7×7, 30 Å sq.) | certified + benchmark-only physical evidence | $g_x=g_y=1.615$, $g_z=5.462$ | DENSE/FEAST parity; finite-field check for $g_z$ |
 
 **Notes:**
 
 1. The bulk GaAs discrepancy between the 8-band value (-0.315) and experiment (-0.44) is well understood: the 14-band correction (adding $p$-like CB states) shifts $g^*$ by approximately +0.1 to +0.2, bringing the total close to the experimental value. For narrow-gap materials where $|\Delta g| \gg 0.1$, the 8-band model is already highly accurate.
 
-2. The QW result uses the broken-gap InAs/GaSb system (Section 5.3.2). The trace-projection extraction correctly normalizes by $\mathrm{Tr}(\Sigma^\dagger\Sigma)$, which differs from unity in a QW doublet with mixed CB/VB character (~0.924 in-plane, ~0.849 along $z$). The published Pfeffer–Zawadzki values are from a similar but not identical structure; the computed values are consistent in trend and magnitude.
+2. The current physical QW anchor is the resolved 161-point 20 nm
+   GaAs/AlGaAs fixture. Its independently computed optical transition energy
+   evaluates the published growth-axis fit; the broken-gap InAs/GaSb values
+   remain a repository benchmark because no same-stack tensor oracle is accepted.
 
-3. The InSb wire g-factor uses the commutator-based velocity operator $v_\alpha = -i [r_\alpha, H]$, which correctly captures all inter-band and intra-band couplings. For a 55-Å wire, the transverse g-factor ($g_x = g_y = 0.928$) reflects strong confinement; for a 105-Å wire it drops to $g_x = g_y = -1.61$, converging toward the bulk value ($g^* \approx -51$). The $g_z$ component (free axis, $\approx 1.94$) is nearly independent of cross-section size.
+3. The wire values are numerical certification results for the stated GaAs
+   mesh and are not bulk or literature values. A direct finite-field calculation
+   checks only $g_z$ on that fixture; the fixed-width sweep demonstrates a
+   refinement trend, while the resolved bulk limit remains a scalability work
+   item.
 
 ---
 
 ## Verification
 
-This lecture's derivations can be verified by running the executable lecture-test pair:
+This lecture's companion is a reproducible teaching runner. It hard-stops on a
+nonzero executable result or a missing/non-certified g-factor certificate, and
+it writes figures only after the required checks pass:
 
 ```bash
 make lecture-05
@@ -632,12 +711,22 @@ python3 scripts/lecture_05_gfactor.py
 
 ### Code-Output Anchors
 
-Running `gfactor_bulk_gaas_cb.toml` produces:
-- **GaAs CB g**: -0.315 (Roth formula within 1%); **InSb |g|** > 40
-- **GaAs Landau levels**: spacing 10.90 meV vs Kane-mass hbar*omega_c=11.55 meV (6% error)
+The primary evidence commands are:
+
+```bash
+ctest --test-dir build -R 'verification_(bulk_gfactor_certification|qw_gfactor_dense_feast|wire_gfactor_certification|cross_geometry_certification_matrix)$' --output-on-failure
+python3 tests/integration/test_lecture_05_certification_gate.py
+```
+
+The companion consumes these stable fixtures and records the following
+provenance in its output: bulk CB Roth rows from
+`verify_bulk_gfactor_certification.py`, the 161-point GaAs/AlGaAs QW anchor
+from `gfactor_qw_gaas_algaas_20nm_161.toml`, and the complete 7x7 GaAs wire
+fixture from `wire_gaas_k0_complete.toml`. The plotted values are regenerated
+by the script; an upstream failure prevents plot generation.
 
 ![Overlay plot](figures/lecture_05_gfactor_comparison.png)
 
 ![QW g-factor](figures/lecture_05_qw_gfactor.png)
 
-![Wire g-factor anisotropy](figures/lecture_05_wire_gfactor.png)
+![Certified wire g-factor](figures/lecture_05_wire_gfactor.png)

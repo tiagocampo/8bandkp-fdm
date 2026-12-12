@@ -14,14 +14,18 @@ module sc_loop
     hbar2O2m0, mu_B, paramStruct, pi_dp, sc_config, simulation_config, &
     spatial_grid, tolerance, wavevector
   use hamiltonianConstructor
-  use hamiltonian_wire, only: wire_coo_cache, ZB8bandGeneralized
+  use hamiltonian_wire, only: wire_coo_cache, wire_workspace, ZB8bandGeneralized
   use charge_density
   use poisson
   use eigensolver, only: eigensolver_config, eigensolver_result, &
     & eigensolver_base, make_eigensolver, eigensolver_result_free, &
-    & EIGEN_MODE_INDEX
+    & EIGEN_MODE_INDEX, select_certified_dense_eigenpairs, &
+    & EIGEN_MODE_ENERGY, EIGEN_PROVENANCE_ENERGY, EIGEN_STATUS_CONVERGED
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use sparse_matrices, only: csr_matrix, csr_clone_structure, csr_free
   use linalg, only: dgesv
+  use utils, only: build_simpson_grid
+  use omp_lib, only: omp_get_max_threads
   implicit none
 
   private
@@ -38,6 +42,24 @@ module sc_loop
   public :: self_consistent_loop_wire
   public :: find_fermi_level_wire
   public :: map_layer_to_grid
+  public :: select_sc_wire_candidates
+
+  ! The SC wire consumer deliberately stores a fixed, charge-density-ready
+  ! twelve-state manifold.  Candidate cardinality is variable only in the
+  ! local ENERGY solve below; these constants are not generic solver policy.
+  integer, parameter, public :: SC_WIRE_SELECTED_CB = 4
+  integer, parameter, public :: SC_WIRE_SELECTED_VB = 8
+  integer, parameter, public :: SC_WIRE_SELECTED_STATES = &
+    SC_WIRE_SELECTED_CB + SC_WIRE_SELECTED_VB
+  real(kind=dp), parameter, public :: SC_WIRE_CANDIDATE_EMIN = -1.75_dp
+  real(kind=dp), parameter, public :: SC_WIRE_CANDIDATE_EMAX = 5.5_dp
+  real(kind=dp), parameter, public :: SC_WIRE_KPAR_MAX = 0.2_dp
+  real(kind=dp), parameter, public :: SC_WIRE_POTENTIAL_MIN = -0.5_dp
+  real(kind=dp), parameter, public :: SC_WIRE_POTENTIAL_MAX = 0.5_dp
+  real(kind=dp), parameter :: SC_WIRE_WEIGHT_MIN = 0.5_dp
+  real(kind=dp), parameter :: SC_WIRE_SEPARATION_MIN = 0.1_dp
+  real(kind=dp), parameter :: SC_WIRE_DEGENERACY_TOL = 1.0e-8_dp
+  integer, parameter :: SC_WIRE_MIN_CAPACITY = 32
 
   ! Unit conversion constants
   real(kind=dp), parameter :: ANGSTROM_TO_NM = 0.1_dp    ! 1 Angstrom = 0.1 nm
@@ -55,7 +77,7 @@ contains
   ! ------------------------------------------------------------------
   subroutine self_consistent_loop(profile, cfg, kpterms, HT, eig, eigv, &
       & smallk, N, il, iuu, n_electron_out, n_hole_out, fermi_level_out, &
-      & converged_out, iterations_out, delta_phi_out)
+      & converged_out, iterations_out, delta_phi_out, phi_out)
 
     real(kind=dp), allocatable, intent(inout) :: profile(:,:)
     type(simulation_config), intent(in) :: cfg
@@ -71,6 +93,7 @@ contains
     logical, intent(out), optional :: converged_out
     integer, intent(out), optional :: iterations_out
     real(kind=dp), intent(out), optional :: delta_phi_out
+    real(kind=dp), allocatable, intent(out), optional :: phi_out(:)
 
     ! SC loop variables
     integer :: iter, niter, info
@@ -83,15 +106,20 @@ contains
     real(kind=dp), allocatable :: n_electron(:), n_hole(:)
 
     ! k_par grid
-    real(kind=dp), allocatable :: kpar_grid(:)
+    real(kind=dp), allocatable :: kpar_grid(:), simpson_w(:)
 
     ! Eigensolver workspace
     real(kind=dp), allocatable :: eig_kpar(:,:)
     complex(kind=dp), allocatable :: eigv_kpar(:,:,:)
-    integer :: M_out, k_idx
+    integer :: k_idx
     type(eigensolver_config) :: sc_cfg
     class(eigensolver_base), allocatable :: sc_solver
     type(eigensolver_result) :: sc_result
+    real(kind=dp), allocatable :: certified_values(:)
+    complex(kind=dp), allocatable :: certified_vectors(:,:)
+    character(len=512) :: certification_diagnostic
+    character(len=128) :: point_context
+    logical :: certification_ok
 
     ! DIIS history
     real(kind=dp), allocatable :: phi_history(:,:), res_history(:,:)
@@ -119,10 +147,6 @@ contains
     num_subbands = iuu - il + 1
     niter = cfg%sc%max_iterations
 
-    ! Build k_par grid (ensure odd for Simpson)
-    nk_actual = cfg%sc%num_kpar
-    if (mod(nk_actual, 2) == 0) nk_actual = nk_actual - 1
-
     ! Auto-determine kpar_max if not set
     kpar_max_val = cfg%sc%kpar_max
     if (kpar_max_val < tolerance) then
@@ -130,11 +154,9 @@ contains
       if (kpar_max_val < tolerance) kpar_max_val = 0.5_dp
     end if
 
-    allocate(kpar_grid(nk_actual))
-    do iz = 1, nk_actual
-      kpar_grid(iz) = real(iz - 1, kind=dp) * kpar_max_val &
-        & / real(nk_actual - 1, kind=dp)
-    end do
+    call build_simpson_grid(cfg%sc%num_kpar, kpar_max_val, kpar_grid, simpson_w)
+    nk_actual = size(kpar_grid)
+    deallocate(simpson_w)
 
     ! Allocate working arrays
     allocate(phi_old(nz), phi_new(nz), phi_poisson(nz))
@@ -212,24 +234,21 @@ contains
         call ZB8bandQW(HT, wv, profile, kpterms, cfg=cfg)
 
         call sc_solver%solve_dense(HT, sc_cfg, sc_result)
-        if (.not. sc_result%converged) then
-          print *, 'Error: eigensolver failed at k_par =', kpar_grid(k_idx)
-          error stop 'eigensolver failed in SC loop'
+        write(point_context, '(A,I0)') 'geometry=qw SC k-point=', k_idx
+        call select_certified_dense_eigenpairs(HT, sc_result, il, iuu, &
+          certified_values, certified_vectors, certification_ok, &
+          certification_diagnostic, context=trim(point_context))
+        if (.not. certification_ok) then
+          print *, 'Error: ' // trim(certification_diagnostic)
+          error stop 'QW eigensolver certification failed in SC loop'
         end if
-
-        ! Clamp the result write to min(found, requested) and zero-fill the
-        ! tail, matching every other dispatch site (band-structure sweep,
-        ! Landau, optics, and the wire SC path below).  In DENSE+INDEX mode
-        ! zheevx returns exactly the requested band count on the valid path
-        ! (so M_out == num_subbands and the tail is empty), but this guard
-        ! keeps the write in bounds if a future config yields fewer states.
-        M_out = min(sc_result%nev_found, num_subbands)
-        eig_kpar(1:M_out, k_idx) = sc_result%eigenvalues(1:M_out)
-        eigv_kpar(:, 1:M_out, k_idx) = sc_result%eigenvectors(:, 1:M_out)
-        if (M_out < num_subbands) then
-          eig_kpar(M_out+1:num_subbands, k_idx) = 0.0_dp
-          eigv_kpar(:, M_out+1:num_subbands, k_idx) = cmplx(0.0_dp, 0.0_dp, kind=dp)
+        if (size(certified_values) /= num_subbands .or. &
+            size(certified_vectors, 2) /= num_subbands) then
+          error stop 'QW SC certified result did not contain the requested states'
         end if
+        eig_kpar(:, k_idx) = certified_values
+        eigv_kpar(:, :, k_idx) = certified_vectors
+        deallocate(certified_values, certified_vectors)
         call eigensolver_result_free(sc_result)
       end do
 
@@ -278,7 +297,10 @@ contains
 
       if (delta_phi < cfg%sc%tolerance) then
         print *, '=== SC loop converged at iteration', iter, '==='
-        phi_old = phi_new
+        ! Keep phi_old: eig_kpar and the charge profiles above were
+        ! evaluated with this potential.  The update is below tolerance,
+        ! so retaining it keeps the exported potential and charge at the
+        ! same fixed-point state.
         sc_converged = .true.
         exit
       end if
@@ -317,6 +339,10 @@ contains
     if (present(converged_out)) converged_out = sc_converged
     if (present(iterations_out)) iterations_out = min(iter, niter)
     if (present(delta_phi_out)) delta_phi_out = delta_phi
+    if (present(phi_out)) then
+      allocate(phi_out(nz))
+      phi_out = phi_old
+    end if
 
     ! --- Cleanup ---
     deallocate(kpar_grid, phi_old, phi_new, phi_poisson)
@@ -417,6 +443,8 @@ contains
     real(kind=dp), intent(in) :: phi_input(N), phi_poisson(N)
 
     integer :: m, j
+
+    if (diis_len <= 0) return
 
     m = min(iter, diis_len)
 
@@ -566,11 +594,346 @@ contains
 
 
   ! ------------------------------------------------------------------
+  ! SC-local wire candidate classification and selection.
+  !
+  ! This is intentionally separate from select_certified_wire_eigenpairs:
+  ! generic wire consumers require an exact ENERGY count, while this one
+  ! consumes a certified variable-cardinality ENERGY result (nev=0).  The
+  ! returned storage is always exactly four CB plus eight VB states.
+  ! ------------------------------------------------------------------
+  subroutine select_sc_wire_candidates(eigenvalues, eigenvectors, selected_values, &
+      & selected_vectors, ok, diagnostic, context, num_cb_out, num_vb_out)
+    real(kind=dp), intent(in) :: eigenvalues(:)
+    complex(kind=dp), intent(in) :: eigenvectors(:,:)
+    real(kind=dp), intent(out) :: selected_values(:)
+    complex(kind=dp), intent(out) :: selected_vectors(:,:)
+    logical, intent(out) :: ok
+    character(len=*), intent(out) :: diagnostic
+    character(len=*), intent(in), optional :: context
+    integer, intent(out), optional :: num_cb_out, num_vb_out
+
+    integer :: n, m, ngrid, i, j, k, pos, num_cb, num_vb
+    integer, allocatable :: order(:), cb_order(:), vb_order(:), selected(:)
+    integer, allocatable :: manifold(:)
+    logical, allocatable :: selected_mask(:)
+    real(kind=dp), allocatable :: cb_weight(:), vb_weight(:), winning_weight(:)
+    character(len=1024) :: message
+    logical :: cluster_ok
+
+    ok = .false.
+    diagnostic = ''
+    if (present(num_cb_out)) num_cb_out = 0
+    if (present(num_vb_out)) num_vb_out = 0
+    num_cb = 0
+    num_vb = 0
+    selected_values = 0.0_dp
+    selected_vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+
+    n = size(eigenvectors, 1)
+    m = size(eigenvalues)
+    if (size(selected_values) /= SC_WIRE_SELECTED_STATES .or. &
+        size(selected_vectors, 1) /= n .or. &
+        size(selected_vectors, 2) /= SC_WIRE_SELECTED_STATES) then
+      call sc_candidate_failure(diagnostic, &
+        'selected SC wire storage must be (4 CB + 8 VB) states', context, m, num_cb, num_vb)
+      return
+    end if
+    if (n <= 0 .or. m <= 0 .or. size(eigenvectors, 2) /= m .or. mod(n, 8) /= 0) then
+      call sc_candidate_failure(diagnostic, &
+        'SC wire ENERGY candidates have incompatible dimensions', context, m, num_cb, num_vb)
+      return
+    end if
+    ngrid = n / 8
+
+    allocate(order(m), cb_order(m), vb_order(m), selected(SC_WIRE_SELECTED_STATES))
+    allocate(manifold(m), selected_mask(m))
+    allocate(cb_weight(m), vb_weight(m), winning_weight(m))
+    selected_mask = .false.
+
+    do i = 1, m
+      if (.not. ieee_is_finite(eigenvalues(i)) .or. &
+          eigenvalues(i) < SC_WIRE_CANDIDATE_EMIN .or. &
+          eigenvalues(i) > SC_WIRE_CANDIDATE_EMAX .or. &
+          .not. all(ieee_is_finite(real(eigenvectors(:, i), kind=dp))) .or. &
+          .not. all(ieee_is_finite(aimag(eigenvectors(:, i))))) then
+        write(message, '(A,I0,A)') 'non-finite or out-of-window SC candidate ordinal=', i, &
+          ' (window=[-1.75,5.5] eV)'
+        call sc_candidate_failure(diagnostic, trim(message), context, m, num_cb, num_vb)
+        return
+      end if
+      if (abs(sum(abs(eigenvectors(:, i))**2) - 1.0_dp) > 2.0e-8_dp) then
+        write(message, '(A,I0,A,ES12.4)') 'SC candidate ordinal=', i, &
+          ' is not normalized; norm error=', sum(abs(eigenvectors(:, i))**2) - 1.0_dp
+        call sc_candidate_failure(diagnostic, trim(message), context, m, num_cb, num_vb)
+        return
+      end if
+
+      cb_weight(i) = sum(abs(eigenvectors(6*ngrid+1:8*ngrid, i))**2)
+      vb_weight(i) = sum(abs(eigenvectors(1:6*ngrid, i))**2)
+      if (cb_weight(i) >= SC_WIRE_WEIGHT_MIN .and. &
+          cb_weight(i) - vb_weight(i) >= SC_WIRE_SEPARATION_MIN) then
+        manifold(i) = 1
+        winning_weight(i) = cb_weight(i)
+      else if (vb_weight(i) >= SC_WIRE_WEIGHT_MIN .and. &
+          vb_weight(i) - cb_weight(i) >= SC_WIRE_SEPARATION_MIN) then
+        manifold(i) = 2
+        winning_weight(i) = vb_weight(i)
+      else
+        write(message, '(A,I0,A,F10.6,A,F10.6,A)') &
+          'ambiguous SC wire candidate ordinal=', i, ': cb_weight=', cb_weight(i), &
+          ', vb_weight=', vb_weight(i), ' (need winning>=0.5 and separation>=0.1)'
+        call sc_candidate_failure(diagnostic, trim(message), context, m, num_cb, num_vb)
+        return
+      end if
+      order(i) = i
+    end do
+
+    ! Stable insertion sort: energy, descending winning weight, ordinal.
+    do i = 2, m
+      pos = i
+      do j = i - 1, 1, -1
+        if (.not. sc_candidate_precedes(order(pos), order(j), eigenvalues, winning_weight)) exit
+        call swap_int(order(pos), order(j))
+        pos = j
+      end do
+    end do
+
+    num_cb = 0
+    num_vb = 0
+    do i = 1, m
+      if (manifold(order(i)) == 1) then
+        num_cb = num_cb + 1
+        cb_order(num_cb) = order(i)
+      else
+        num_vb = num_vb + 1
+        vb_order(num_vb) = order(i)
+      end if
+    end do
+    if (num_cb < SC_WIRE_SELECTED_CB .or. num_vb < SC_WIRE_SELECTED_VB) then
+      write(message, '(A,I0,A,I0,A)') 'missing SC wire manifold: conduction=', num_cb, &
+        ', valence=', num_vb, ' (need 4 and 8)'
+      call sc_candidate_failure(diagnostic, trim(message), context, m, num_cb, num_vb)
+      return
+    end if
+    if (present(num_cb_out)) num_cb_out = num_cb
+    if (present(num_vb_out)) num_vb_out = num_vb
+
+    selected(1:SC_WIRE_SELECTED_CB) = cb_order(1:SC_WIRE_SELECTED_CB)
+    ! Valence selection is a highest-energy selection.  Sort that manifold
+    ! in descending energy (and still descending winning weight for ties) so
+    ! a boundary tie cannot accidentally retain the lower-weight state.
+    do i = 2, num_vb
+      pos = i
+      do j = i - 1, 1, -1
+        if (.not. sc_candidate_valence_precedes(vb_order(pos), vb_order(j), &
+            eigenvalues, winning_weight)) exit
+        call swap_int(vb_order(pos), vb_order(j))
+        pos = j
+      end do
+    end do
+    selected(SC_WIRE_SELECTED_CB+1:SC_WIRE_SELECTED_STATES) = &
+      vb_order(1:SC_WIRE_SELECTED_VB)
+    do i = 1, SC_WIRE_SELECTED_STATES
+      selected_mask(selected(i)) = .true.
+    end do
+
+    ! Near-degenerate candidates are validated as a subspace, not by the
+    ! phase or identity of an individual vector.  A cluster cannot be cut at
+    ! the selected-state boundary; aggregate |psi|^2 is therefore invariant.
+    i = 1
+    do while (i <= m)
+      j = i
+      do while (j < m .and. abs(eigenvalues(order(j+1)) - eigenvalues(order(i))) <= &
+          SC_WIRE_DEGENERACY_TOL)
+        j = j + 1
+      end do
+      if (j > i) then
+        cluster_ok = .true.
+        do pos = i + 1, j
+          if (manifold(order(pos)) /= manifold(order(i))) cluster_ok = .false.
+        end do
+        if (.not. cluster_ok) then
+          write(message, '(A,I0,A,I0,A)') &
+            'near-degenerate SC wire candidate cluster crosses manifolds: ordinals ', &
+            order(i), ' through ', order(j), ' (invariant subspace crosses manifolds)'
+          call sc_candidate_failure(diagnostic, trim(message), context, m, num_cb, num_vb)
+          return
+        end if
+        ! The projector P = V V^H is Hermitian/idempotent when the
+        ! certified cluster vectors are an orthonormal invariant subspace.
+        ! Check its small Gram matrix instead of materializing the N-by-N
+        ! projector; aggregate |psi|^2 is consequently independent of basis
+        ! phases or rotations inside this cluster.
+        do pos = i, j - 1
+          do k = pos + 1, j
+            if (abs(dot_product(eigenvectors(:, order(pos)), &
+                eigenvectors(:, order(k)))) > 2.0e-8_dp) then
+              write(message, '(A,I0,A,I0,A)') &
+                'near-degenerate SC wire candidate projector is invalid: ordinals ', &
+                order(pos), ' and ', order(k), ' are not orthogonal'
+              call sc_candidate_failure(diagnostic, trim(message), context, m, num_cb, num_vb)
+              return
+            end if
+          end do
+        end do
+        do pos = i, j
+          if (selected_mask(order(pos))) then
+            if (.not. all(selected_mask(order(i:j)))) then
+              write(message, '(A,I0,A,I0,A)') &
+                'near-degenerate SC wire candidate cluster is cut at selection boundary: ordinals ', &
+                order(i), ' through ', order(j), ' (compare aggregate charge)'
+              call sc_candidate_failure(diagnostic, trim(message), context, m, num_cb, num_vb)
+              return
+            end if
+            exit
+          end if
+        end do
+      end if
+      i = j + 1
+    end do
+
+    ! Put the selected states in the canonical ascending order for charge
+    ! density.  The source ordinal remains the final tie breaker.
+    do i = 2, SC_WIRE_SELECTED_STATES
+      pos = i
+      do j = i - 1, 1, -1
+        if (.not. sc_candidate_precedes(selected(pos), selected(j), &
+            eigenvalues, winning_weight)) exit
+        call swap_int(selected(pos), selected(j))
+        pos = j
+      end do
+    end do
+    do i = 1, SC_WIRE_SELECTED_STATES
+      selected_values(i) = eigenvalues(selected(i))
+      selected_vectors(:, i) = eigenvectors(:, selected(i))
+    end do
+    ok = .true.
+    call sc_candidate_diagnostic(diagnostic, &
+      'SC wire candidates classified and reduced to exactly 4 conduction + 8 valence states', context)
+    deallocate(order, cb_order, vb_order, selected, manifold, selected_mask, &
+      cb_weight, vb_weight, winning_weight)
+  end subroutine select_sc_wire_candidates
+
+
+  pure logical function sc_candidate_precedes(left, right, energies, winning_weight)
+    integer, intent(in) :: left, right
+    real(kind=dp), intent(in) :: energies(:), winning_weight(:)
+
+    if (energies(left) < energies(right)) then
+      sc_candidate_precedes = .true.
+    else if (energies(left) > energies(right)) then
+      sc_candidate_precedes = .false.
+    else if (winning_weight(left) > winning_weight(right)) then
+      sc_candidate_precedes = .true.
+    else if (winning_weight(left) < winning_weight(right)) then
+      sc_candidate_precedes = .false.
+    else
+      sc_candidate_precedes = left < right
+    end if
+  end function sc_candidate_precedes
+
+
+  pure logical function sc_candidate_valence_precedes(left, right, energies, winning_weight)
+    integer, intent(in) :: left, right
+    real(kind=dp), intent(in) :: energies(:), winning_weight(:)
+
+    if (energies(left) > energies(right)) then
+      sc_candidate_valence_precedes = .true.
+    else if (energies(left) < energies(right)) then
+      sc_candidate_valence_precedes = .false.
+    else if (winning_weight(left) > winning_weight(right)) then
+      sc_candidate_valence_precedes = .true.
+    else if (winning_weight(left) < winning_weight(right)) then
+      sc_candidate_valence_precedes = .false.
+    else
+      sc_candidate_valence_precedes = left < right
+    end if
+  end function sc_candidate_valence_precedes
+
+
+  pure subroutine swap_int(left, right)
+    integer, intent(inout) :: left, right
+    integer :: tmp
+    tmp = left
+    left = right
+    right = tmp
+  end subroutine swap_int
+
+
+  subroutine sc_candidate_diagnostic(diagnostic, message, context)
+    character(len=*), intent(out) :: diagnostic
+    character(len=*), intent(in) :: message
+    character(len=*), intent(in), optional :: context
+
+    diagnostic = ''
+    if (present(context)) then
+      diagnostic = trim(context) // ': ' // trim(message)
+    else
+      diagnostic = trim(message)
+    end if
+  end subroutine sc_candidate_diagnostic
+
+
+  subroutine sc_candidate_failure(diagnostic, message, context, candidate_count, cb_count, vb_count)
+    character(len=*), intent(out) :: diagnostic
+    character(len=*), intent(in) :: message
+    character(len=*), intent(in), optional :: context
+    integer, intent(in) :: candidate_count, cb_count, vb_count
+    character(len=1024) :: decorated
+
+    write(decorated, '(A,A,I0,A,I0,A,I0,A)') trim(message), &
+      ' (candidate_count=', candidate_count, ', classified_cb=', cb_count, &
+      ', classified_vb=', vb_count, ')'
+    call sc_candidate_diagnostic(diagnostic, trim(decorated), context)
+  end subroutine sc_candidate_failure
+
+
+  subroutine make_sc_wire_context(context, backend, grid_size, iteration, k_idx, kpar, &
+      & potential_min, potential_max, window_min, window_max, returned_count, capacity, status)
+    character(len=*), intent(out) :: context
+    character(len=*), intent(in) :: backend, status
+    integer, intent(in) :: grid_size, iteration, k_idx, returned_count, capacity
+    real(kind=dp), intent(in) :: kpar, potential_min, potential_max, window_min, window_max
+
+    write(context, '(A,A,A,I0,A,I0,A,I0,A,ES12.4,A,ES12.4,A,ES12.4,A,ES12.4,A,ES12.4,A,I0,A,I0,A,A)') &
+      'backend=', trim(backend), ', grid=', grid_size, ', iteration=', iteration, &
+      ', k_index=', k_idx, ', kpar=', kpar, ', potential=[', potential_min, ',', potential_max, &
+      '], window=[', window_min, ',', window_max, '], returned_count=', returned_count, &
+      ', capacity=', capacity, ', status=', trim(status)
+  end subroutine make_sc_wire_context
+
+
+  subroutine validate_sc_wire_potential(phi, grid_size, iteration, k_idx, kpar, context)
+    real(kind=dp), intent(in) :: phi(:,:)
+    integer, intent(in) :: grid_size, iteration, k_idx
+    real(kind=dp), intent(in) :: kpar
+    character(len=*), intent(in) :: context
+
+    real(kind=dp) :: minimum, maximum
+    character(len=1024) :: message
+
+    if (.not. all(ieee_is_finite(phi))) then
+      error stop trim(context) // ': non-finite SC wire potential'
+    end if
+    minimum = minval(phi)
+    maximum = maxval(phi)
+    if (minimum < SC_WIRE_POTENTIAL_MIN .or. maximum > SC_WIRE_POTENTIAL_MAX) then
+      write(message, '(A,A,A,I0,A,I0,A,ES12.4,A,A,ES12.4,A,ES12.4,A)') trim(context), &
+        ': SC wire potential bound failure: grid=', grid_size, ', iteration=', iteration, &
+        ', k_index=', k_idx, ', kpar=', kpar, ' A^-1, range=[', minimum, ',', maximum, &
+        '] eV; allowed=[-0.5,0.5] eV'
+      error stop trim(message)
+    end if
+  end subroutine validate_sc_wire_potential
+
+
+  ! ------------------------------------------------------------------
   ! Self-consistent loop for quantum wire (2D confinement)
   ! ------------------------------------------------------------------
   subroutine self_consistent_loop_wire(profile_2d, cfg, kpterms_2d, grid, &
       & coo_cache, eigen_cfg, eig_wire, eigv_wire, phi_out, n_electron_out, &
-      & n_hole_out, converged_out)
+      & n_hole_out, converged_out, fermi_level_out, iterations_out, delta_phi_out, &
+      & candidate_count_max_out)
 
     real(kind=dp), allocatable, intent(inout) :: profile_2d(:,:)
     type(simulation_config), intent(in) :: cfg
@@ -584,6 +947,10 @@ contains
     real(kind=dp), allocatable, intent(out), optional :: n_electron_out(:,:)
     real(kind=dp), allocatable, intent(out), optional :: n_hole_out(:,:)
     logical, intent(out), optional :: converged_out
+    real(kind=dp), intent(out), optional :: fermi_level_out
+    integer, intent(out), optional :: iterations_out
+    real(kind=dp), intent(out), optional :: delta_phi_out
+    integer, intent(out), optional :: candidate_count_max_out
 
     ! SC loop variables
     integer :: iter, niter, k_idx
@@ -599,14 +966,19 @@ contains
     real(kind=dp), allocatable :: n_electron(:), n_hole(:)
 
     ! kx grid for SC charge integration
-    real(kind=dp), allocatable :: kx_grid(:)
+    real(kind=dp), allocatable :: kx_grid(:), simpson_w(:)
 
     ! Eigensolver temporaries
     type(csr_matrix)          :: HT_csr_sc
     class(eigensolver_base), allocatable :: eigen_solver_sc
     type(eigensolver_result)  :: eigen_res_sc
-    integer :: Ngrid, Ntot, nev_sc, i
-    integer :: num_subbands_actual
+    character(len=512) :: certification_diagnostic
+    character(len=512) :: point_context
+    logical :: candidate_ok
+    integer :: Ngrid, Ntot, nev_sc, i, sc_capacity, returned_count, candidate_count_max
+    real(kind=dp) :: selected_values_sc(SC_WIRE_SELECTED_STATES)
+    complex(kind=dp), allocatable :: selected_vectors_sc(:,:)
+    type(eigensolver_config) :: sc_cfg
 
     ! DIIS history (flat arrays)
     real(kind=dp), allocatable :: phi_history(:,:), res_history(:,:)
@@ -622,9 +994,9 @@ contains
 
     ! Grid dimensions
     integer :: nx, ny
-    real(kind=dp) :: dy_val, dx_val, kpar_max_val
+    real(kind=dp) :: dy_val, dx_val, kpar_max_val, potential_min, potential_max
 
-    logical :: sc_converged
+    logical :: sc_converged, parallel_dense_k_sweep
 
     nx = grid%nx
     ny = grid%ny
@@ -632,25 +1004,36 @@ contains
     Ntot = 8 * Ngrid
     dy_val = grid%dy   ! AA
     dx_val = grid%dx   ! AA — x-spacing of confinement plane
-    num_subbands = eigen_cfg%nev
+    if (cfg%bands%num_cb /= SC_WIRE_SELECTED_CB .or. &
+        cfg%bands%num_vb /= SC_WIRE_SELECTED_VB) then
+      error stop 'wire SC candidate contract requires bands%num_cb=4 and bands%num_vb=8'
+    end if
+    if (size(eig_wire, 1) /= SC_WIRE_SELECTED_STATES .or. &
+        size(eigv_wire, 2) /= SC_WIRE_SELECTED_STATES .or. &
+        size(eigv_wire, 1) /= Ntot) then
+      error stop 'wire SC candidate storage must have exactly 12 states per k-point'
+    end if
+    num_subbands = SC_WIRE_SELECTED_STATES
     niter = cfg%sc%max_iterations
-
-    ! Build kx grid (ensure odd for Simpson)
-    nk_actual = cfg%sc%num_kpar
-    if (mod(nk_actual, 2) == 0) nk_actual = nk_actual - 1
 
     ! Auto-determine kpar_max if not set
     kpar_max_val = cfg%sc%kpar_max
-    if (kpar_max_val < tolerance) then
+    if (kpar_max_val == 0.0_dp) then
       kpar_max_val = cfg%wave_vector%max
-      if (kpar_max_val < tolerance) kpar_max_val = 0.5_dp
+      if (kpar_max_val == 0.0_dp) kpar_max_val = 0.5_dp
+    end if
+    if (.not. ieee_is_finite(kpar_max_val) .or. kpar_max_val < 0.0_dp .or. &
+        kpar_max_val > SC_WIRE_KPAR_MAX) then
+      error stop 'wire SC candidate contract requires 0 <= k_parallel <= 0.2 A^-1'
     end if
 
-    allocate(kx_grid(nk_actual))
-    do i = 1, nk_actual
-      kx_grid(i) = real(i - 1, kind=dp) * kpar_max_val &
-        & / real(nk_actual - 1, kind=dp)
-    end do
+    call build_simpson_grid(cfg%sc%num_kpar, kpar_max_val, kx_grid, simpson_w)
+    nk_actual = size(kx_grid)
+    deallocate(simpson_w)
+    if (nk_actual <= 0 .or. .not. all(ieee_is_finite(kx_grid)) .or. &
+        minval(kx_grid) < 0.0_dp .or. maxval(kx_grid) > SC_WIRE_KPAR_MAX) then
+      error stop 'wire SC candidate contract produced k_parallel values outside [0,0.2] A^-1'
+    end if
 
     ! Allocate working arrays
     allocate(phi_old(nx, ny), phi_new(nx, ny), phi_poisson(nx, ny))
@@ -689,6 +1072,7 @@ contains
     phi_old = 0.0_dp
     phi_new = 0.0_dp
     sc_converged = .false.
+    candidate_count_max = 0
 
     ! Fermi level
     if (cfg%sc%fermi_mode == 1) then
@@ -698,7 +1082,24 @@ contains
     end if
 
     ! --- Main SC loop ---
-    eigen_solver_sc = make_eigensolver(eigen_cfg)
+    ! Generic wire consumers retain their exact-cardinality selector.  The
+    ! SC consumer alone requests a broad variable-cardinality ENERGY result.
+    sc_cfg = eigen_cfg
+    sc_cfg%mode = EIGEN_MODE_ENERGY
+    sc_cfg%nev = 0
+    sc_cfg%emin = SC_WIRE_CANDIDATE_EMIN
+    sc_cfg%emax = SC_WIRE_CANDIDATE_EMAX
+    sc_capacity = sc_cfg%m0
+    if (sc_capacity <= 0) then
+      ! DENSE computes the complete matrix spectrum and an omitted m0 has
+      ! no checked-in subspace value, so use the fixed matrix dimension.
+      sc_capacity = Ntot
+    end if
+    sc_capacity = max(SC_WIRE_MIN_CAPACITY, sc_capacity)
+    sc_cfg%m0 = sc_capacity
+    allocate(selected_vectors_sc(Ntot, SC_WIRE_SELECTED_STATES))
+    eigen_solver_sc = make_eigensolver(sc_cfg)
+    parallel_dense_k_sweep = trim(eigen_solver_sc%backend_name()) == 'dense LAPACK' .and. nk_actual > 1
     print *, '=== Wire Self-Consistent Loop Start ==='
     print *, '  max_iterations:', niter
     print *, '  tolerance:', cfg%sc%tolerance
@@ -708,54 +1109,188 @@ contains
     print *, '  kx_max:', kpar_max_val
     print *, '  temperature:', cfg%sc%temperature
     print *, '  grid: nx=', nx, ' ny=', ny, ' Ngrid=', Ngrid
+    if (parallel_dense_k_sweep) then
+      print '(A,I0,A)', '  DENSE SC kx sweep: OpenMP parallel with ', &
+        omp_get_max_threads(), ' thread-local CSR/eigensolver workspaces'
+    end if
     print *, ''
 
     do iter = 1, niter
 
       ! Step 1: Apply current potential to profile
+      potential_min = minval(phi_old)
+      potential_max = maxval(phi_old)
+      call make_sc_wire_context(point_context, eigen_solver_sc%backend_name(), nx, iter, 0, 0.0_dp, &
+        potential_min, potential_max, sc_cfg%emin, sc_cfg%emax, 0, sc_capacity, 'pre-iteration')
+      call validate_sc_wire_potential(phi_old, nx, iter, 0, 0.0_dp, &
+        trim(point_context))
       call apply_potential_to_profile_2d(profile_2d, profile_2d_base, phi_old, nx, ny)
 
-      ! Step 2: Solve eigenproblem at each kx
-      ! Build Hamiltonian at kx=0 (first kx point) — this initializes COO cache
-      call ZB8bandGeneralized(HT_csr_sc, kx_grid(1), profile_2d, &
-        & kpterms_2d, cfg, coo_cache)
+      ! Step 2: Solve eigenproblem at each kx.  DENSE solves are independent
+      ! across kx, but the CSR builder and LAPACK solver own mutable scratch.
+      ! Give each OpenMP worker its own CSR/workspace/solver and keep FEAST on
+      ! the established serial path (its shared contour workspace is not a
+      ! safe parallel object).
+      if (parallel_dense_k_sweep) then
+        block
+          type(csr_matrix) :: ht_csr_local
+          type(wire_workspace) :: wire_ws_local
+          class(eigensolver_base), allocatable :: solver_local
+          type(eigensolver_result) :: result_local
+          real(kind=dp) :: selected_values_local(SC_WIRE_SELECTED_STATES)
+          complex(kind=dp), allocatable :: selected_vectors_local(:,:)
+          character(len=512) :: local_diagnostic
+          character(len=512) :: local_context
+          logical :: local_candidate_ok
+          integer :: local_count
 
-      do k_idx = 1, nk_actual
-        if (k_idx > 1) then
-          ! Rebuild with new kx (COO cache reuses CSR structure)
-          call ZB8bandGeneralized(HT_csr_sc, kx_grid(k_idx), profile_2d, &
-            & kpterms_2d, cfg, coo_cache)
-        end if
+          !$omp parallel private(k_idx, ht_csr_local, wire_ws_local, solver_local, result_local, &
+          !$omp& selected_values_local, selected_vectors_local, local_diagnostic, local_context, &
+          !$omp& local_candidate_ok, local_count) reduction(max:candidate_count_max)
+          ! OpenMP PRIVATE does not reliably apply default initialization to
+          ! derived types with allocatable components on every compiler.
+          ! Explicit constructors prevent a worker from mistaking garbage
+          ! workspace state for an initialized fast path.
+          ht_csr_local = csr_matrix()
+          wire_ws_local = wire_workspace()
+          solver_local = make_eigensolver(sc_cfg)
+          allocate(selected_vectors_local(Ntot, SC_WIRE_SELECTED_STATES))
 
-        call eigen_solver_sc%solve_sparse(HT_csr_sc, eigen_cfg, eigen_res_sc)
+          !$omp do schedule(static)
+          do k_idx = 1, nk_actual
+            call ZB8bandGeneralized(ht_csr_local, kx_grid(k_idx), profile_2d, &
+              & kpterms_2d, cfg, ws=wire_ws_local)
 
-        if (.not. eigen_res_sc%converged) then
-          print *, '  WARNING: ', eigen_solver_sc%backend_name(), &
-            ' did not converge at kx=', kx_grid(k_idx)
-        end if
+            call make_sc_wire_context(local_context, solver_local%backend_name(), nx, iter, k_idx, &
+              kx_grid(k_idx), potential_min, potential_max, sc_cfg%emin, sc_cfg%emax, 0, sc_capacity, &
+              'pre-solve')
+            call validate_sc_wire_potential(phi_old, nx, iter, k_idx, kx_grid(k_idx), &
+              trim(local_context))
+            call solver_local%solve_sparse(ht_csr_local, sc_cfg, result_local)
 
-        num_subbands_actual = min(eigen_res_sc%nev_found, nev_sc)
+            local_count = result_local%nev_found
+            candidate_count_max = max(candidate_count_max, local_count)
+            call make_sc_wire_context(local_context, solver_local%backend_name(), nx, iter, k_idx, &
+              kx_grid(k_idx), potential_min, potential_max, sc_cfg%emin, sc_cfg%emax, local_count, &
+              sc_capacity, 'solver-result')
+            if (result_local%requested_mode /= EIGEN_MODE_ENERGY .or. &
+                result_local%requested_count /= 0 .or. &
+                result_local%returned_count /= local_count .or. &
+                result_local%provenance /= EIGEN_PROVENANCE_ENERGY .or. &
+                .not. result_local%converged .or. &
+                result_local%status_quality /= EIGEN_STATUS_CONVERGED .or. &
+                .not. result_local%selection_complete .or. &
+                .not. result_local%numerically_certified) then
+              write(local_diagnostic, '(A,A,I0,A,I0,A,A)') trim(local_context), &
+                ': SC-local ENERGY result is not certified; returned count=', local_count, &
+                ', capacity=', sc_capacity, '; solver=', trim(result_local%diagnostic)
+              error stop trim(local_diagnostic)
+            end if
+            if (local_count <= 0 .or. local_count >= sc_capacity) then
+              write(local_diagnostic, '(A,A,I0,A,I0,A,ES12.4,A,ES12.4,A)') &
+                trim(local_context), ': returned candidate count=', local_count, &
+                ', capacity=', sc_capacity, ', window=[', sc_cfg%emin, ',', sc_cfg%emax, &
+                '] eV; SC capacity is saturated or empty'
+              error stop trim(local_diagnostic)
+            end if
 
-        ! Store eigenvalues
-        if (num_subbands_actual > 0) then
-          do i = 1, num_subbands_actual
-            eig_wire(i, k_idx) = eigen_res_sc%eigenvalues(i)
+            call select_sc_wire_candidates(result_local%eigenvalues, result_local%eigenvectors, &
+              selected_values_local, selected_vectors_local, local_candidate_ok, local_diagnostic, &
+              context=trim(local_context))
+            if (.not. local_candidate_ok) error stop trim(local_diagnostic)
+
+            eig_wire(:, k_idx) = selected_values_local
+            eigv_wire(:, :, k_idx) = selected_vectors_local
+            call eigensolver_result_free(result_local)
           end do
-          ! Pad with large values if fewer found
-          do i = num_subbands_actual + 1, nev_sc
-            eig_wire(i, k_idx) = 1.0e10_dp
-          end do
-          ! Store eigenvectors
-          eigv_wire(:, 1:num_subbands_actual, k_idx) = &
-            & eigen_res_sc%eigenvectors(:, 1:num_subbands_actual)
-          ! Zero out unused subbands
-          if (num_subbands_actual < nev_sc) then
-            eigv_wire(:, num_subbands_actual+1:nev_sc, k_idx) = cmplx(0.0_dp, 0.0_dp, kind=dp)
+          !$omp end do
+
+          deallocate(selected_vectors_local)
+          if (allocated(solver_local)) deallocate(solver_local)
+          if (allocated(ht_csr_local%values)) call csr_free(ht_csr_local)
+          !$omp end parallel
+        end block
+      else
+        ! FEAST: keep the established single mutable workspace and contour
+        ! solver.  This branch is intentionally unchanged numerically.
+        call ZB8bandGeneralized(HT_csr_sc, kx_grid(1), profile_2d, &
+          & kpterms_2d, cfg, coo_cache)
+
+        do k_idx = 1, nk_actual
+          if (k_idx > 1) then
+            call ZB8bandGeneralized(HT_csr_sc, kx_grid(k_idx), profile_2d, &
+              & kpterms_2d, cfg, coo_cache)
           end if
-        end if
 
-        call eigensolver_result_free(eigen_res_sc)
-      end do
+          call make_sc_wire_context(point_context, eigen_solver_sc%backend_name(), nx, iter, k_idx, &
+            kx_grid(k_idx), potential_min, potential_max, sc_cfg%emin, sc_cfg%emax, 0, sc_capacity, &
+            'pre-solve')
+          call validate_sc_wire_potential(phi_old, nx, iter, k_idx, kx_grid(k_idx), &
+            trim(point_context))
+          call eigen_solver_sc%solve_sparse(HT_csr_sc, sc_cfg, eigen_res_sc)
+
+          returned_count = eigen_res_sc%nev_found
+          candidate_count_max = max(candidate_count_max, returned_count)
+          potential_min = minval(phi_old)
+          potential_max = maxval(phi_old)
+          call make_sc_wire_context(point_context, eigen_solver_sc%backend_name(), nx, iter, k_idx, &
+            kx_grid(k_idx), potential_min, potential_max, sc_cfg%emin, sc_cfg%emax, returned_count, &
+            sc_capacity, 'solver-result')
+          if (eigen_res_sc%requested_mode /= EIGEN_MODE_ENERGY .or. &
+              eigen_res_sc%requested_count /= 0 .or. &
+              eigen_res_sc%returned_count /= returned_count .or. &
+              eigen_res_sc%provenance /= EIGEN_PROVENANCE_ENERGY .or. &
+              .not. eigen_res_sc%converged .or. &
+              eigen_res_sc%status_quality /= EIGEN_STATUS_CONVERGED .or. &
+              .not. eigen_res_sc%selection_complete .or. &
+              .not. eigen_res_sc%numerically_certified) then
+            write(certification_diagnostic, '(A,A,I0,A,I0,A,A)') trim(point_context), &
+              ': SC-local ENERGY result is not certified; returned count=', returned_count, &
+              ', capacity=', sc_capacity, '; solver=', trim(eigen_res_sc%diagnostic)
+            print '(A)', 'ERROR: ' // trim(certification_diagnostic)
+            call eigensolver_result_free(eigen_res_sc)
+            if (allocated(HT_csr_sc%values)) call csr_free(HT_csr_sc)
+            if (allocated(eigen_solver_sc)) deallocate(eigen_solver_sc)
+            error stop trim(certification_diagnostic)
+          end if
+          if (returned_count <= 0 .or. returned_count >= sc_capacity) then
+            write(certification_diagnostic, '(A,A,I0,A,I0,A,ES12.4,A,ES12.4,A)') &
+              trim(point_context), ': returned candidate count=', returned_count, &
+              ', capacity=', sc_capacity, ', window=[', sc_cfg%emin, ',', sc_cfg%emax, &
+              '] eV; SC capacity is saturated or empty'
+            call eigensolver_result_free(eigen_res_sc)
+            if (allocated(HT_csr_sc%values)) call csr_free(HT_csr_sc)
+            if (allocated(eigen_solver_sc)) deallocate(eigen_solver_sc)
+            error stop trim(certification_diagnostic)
+          end if
+          if (trim(eigen_solver_sc%backend_name()) == 'FEAST' .and. &
+              eigen_res_sc%m0_used /= sc_capacity) then
+            write(certification_diagnostic, '(A,A,I0,A,I0,A)') trim(point_context), &
+              ': FEAST m0_used=', eigen_res_sc%m0_used, &
+              ' differs from certified SC capacity=', sc_capacity, '; retry widening is forbidden'
+            call eigensolver_result_free(eigen_res_sc)
+            if (allocated(HT_csr_sc%values)) call csr_free(HT_csr_sc)
+            if (allocated(eigen_solver_sc)) deallocate(eigen_solver_sc)
+            error stop trim(certification_diagnostic)
+          end if
+
+          call select_sc_wire_candidates(eigen_res_sc%eigenvalues, eigen_res_sc%eigenvectors, &
+            selected_values_sc, selected_vectors_sc, candidate_ok, certification_diagnostic, &
+            context=trim(point_context))
+          if (.not. candidate_ok) then
+            print '(A)', 'ERROR: ' // trim(certification_diagnostic)
+            call eigensolver_result_free(eigen_res_sc)
+            if (allocated(HT_csr_sc%values)) call csr_free(HT_csr_sc)
+            if (allocated(eigen_solver_sc)) deallocate(eigen_solver_sc)
+            error stop trim(certification_diagnostic)
+          end if
+
+          eig_wire(:, k_idx) = selected_values_sc
+          eigv_wire(:, :, k_idx) = selected_vectors_sc
+
+          call eigensolver_result_free(eigen_res_sc)
+        end do
+      end if
 
       ! Note: HT_csr_sc is kept alive across SC iterations so the COO cache
       ! can update values in-place.  It is freed after the SC loop completes.
@@ -770,7 +1305,7 @@ contains
       ! Step 4: Compute charge density
       call compute_charge_density_wire(n_electron, n_hole, eigv_wire, &
         & eig_wire, kx_grid, fermi_level, cfg%sc%temperature, &
-        & ny, nx, nev_sc, nk_actual, cfg%bands%num_cb)
+        & ny, nx, nev_sc, nk_actual, SC_WIRE_SELECTED_CB)
       ! Note: compute_charge_density_wire takes (Ny, Nz) but for our wire
       ! grid it's (ny, nx). The flattened array is the same size.
 
@@ -791,6 +1326,12 @@ contains
       call solve_poisson_2d(phi_poisson, rho_2d, epsilon_2d, &
         & dy_val * ANGSTROM_TO_NM, dx_val * ANGSTROM_TO_NM, &
         & nx, ny, cfg%sc%bc_left)
+      potential_min = minval(phi_poisson)
+      potential_max = maxval(phi_poisson)
+      call make_sc_wire_context(point_context, eigen_solver_sc%backend_name(), nx, iter, -1, -1.0_dp, &
+        potential_min, potential_max, sc_cfg%emin, sc_cfg%emax, returned_count, sc_capacity, &
+        'poisson-solved-all-k')
+      call validate_sc_wire_potential(phi_poisson, nx, iter, -1, -1.0_dp, trim(point_context))
 
       ! Step 6: Flatten phi for mixing
       do i = 1, Ngrid
@@ -814,6 +1355,16 @@ contains
 
       ! Step 7: Check convergence
       delta_phi = maxval(abs(phi_new_flat - phi_old_flat))
+      do i = 1, Ngrid
+        phi_new(1 + mod(i-1, nx), 1 + (i-1)/nx) = phi_new_flat(i)
+      end do
+      potential_min = minval(phi_new)
+      potential_max = maxval(phi_new)
+      call make_sc_wire_context(point_context, eigen_solver_sc%backend_name(), nx, iter, 0, 0.0_dp, &
+        potential_min, potential_max, sc_cfg%emin, sc_cfg%emax, returned_count, sc_capacity, &
+        'mixed-potential')
+      call validate_sc_wire_potential(phi_new, nx, iter, 0, 0.0_dp, &
+        trim(point_context))
 
       print '(A, I4, A, ES12.4, A, F10.4, A, ES12.4)', &
         & '  iter:', iter, '  |dPhi|:', delta_phi, &
@@ -839,6 +1390,7 @@ contains
       print *, 'Warning: Wire SC loop did not converge after', niter, 'iterations'
       print *, '  Final |dPhi|:', delta_phi
     end if
+    print *, 'Wire SC maximum returned candidate count:', candidate_count_max
 
     ! Final update: apply converged potential to profile
     do i = 1, Ngrid
@@ -869,10 +1421,15 @@ contains
     end if
 
     if (present(converged_out)) converged_out = sc_converged
+    if (present(fermi_level_out)) fermi_level_out = fermi_level
+    if (present(iterations_out)) iterations_out = min(iter, niter)
+    if (present(delta_phi_out)) delta_phi_out = delta_phi
+    if (present(candidate_count_max_out)) candidate_count_max_out = candidate_count_max
 
     ! --- Cleanup ---
     if (allocated(HT_csr_sc%values)) call csr_free(HT_csr_sc)
     if (allocated(eigen_solver_sc)) deallocate(eigen_solver_sc)
+    if (allocated(selected_vectors_sc)) deallocate(selected_vectors_sc)
     deallocate(kx_grid, phi_old, phi_new, phi_poisson)
     deallocate(phi_old_flat, phi_new_flat, phi_poisson_flat)
     deallocate(rho_2d, rho_2d_flat, epsilon_2d)

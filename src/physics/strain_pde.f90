@@ -19,9 +19,22 @@ module strain_pde
   ! emits at most two warning lines (one per concern) instead of one;
   ! the physics (skip invalid grid points) is unchanged.
   !
-  ! DOF ordering (wire cross-section is the x-y grid):
-  !   comp=1 is u_y (grid x-direction -> PDE y axis)
-  !   comp=2 is u_z (grid y-direction -> PDE z axis)
+  ! Coordinate system and DOF convention (wire cross-section is the x-y grid):
+  !   Physical wire cross-section is in the x-y plane (grid x is physical x,
+  !   grid y is physical y with spacings dx, dy).
+  !   Axial propagation axis is z.
+  !   Degrees of freedom:
+  !     comp=1 is u_x (DOF index ij)
+  !     comp=2 is u_y (DOF index ngrid + ij)
+  !   Prescribed axial strain:
+  !     eps_zz_fixed(ij) = (a0_ref - a0(ij)) / a0(ij)
+  !   6-component strain tensor recovery:
+  !     eps_xx = du_x/dx
+  !     eps_yy = du_y/dy
+  !     eps_zz = eps_zz_fixed
+  !     eps_xy = 0.5 * (du_x/dy + du_y/dx)
+  !     eps_xz = 0.0
+  !     eps_yz = 0.0
   ! ==============================================================================
 
   use definitions, only: dp, paramStruct, spatial_grid, grid_ngrid
@@ -43,24 +56,25 @@ contains
 
   ! ==================================================================
   ! Wire plane-strain PDE: solve Navier-Cauchy elasticity on the 2D
-  ! cross-section for the in-plane displacement (u_y, u_z) under the
-  ! axial lattice-mismatch source, then recover the strain tensor.
+  ! cross-section for the in-plane displacement (u_x, u_y) under the
+  ! prescribed axial lattice-mismatch source eps_zz_fixed, then recover
+  ! the 6-component strain tensor.
   !
   ! Stiffness matrix assembled in COO (real, face-fraction-weighted
   ! averages at material interfaces), converted to CSR, solved with
   ! MKL PARDISO (real unsymmetric, mtype=11 — cross-derivative face
   ! weights make the matrix nonsymmetric at interfaces).
-  !
-  ! Body is byte-for-byte the historical compute_strain_wire in
-  ! strain_solver.f90; only its module home changed.
   ! ==================================================================
-  subroutine compute_strain_wire(grid, params, material_id, a0_ref, strain_out)
+  subroutine compute_strain_wire(grid, params, material_id, a0_ref, strain_out, &
+      eps_composition, periodic_x)
 
     type(spatial_grid), intent(in)  :: grid
     type(paramStruct), intent(in)   :: params(:)
     integer, intent(in)             :: material_id(:)
     real(kind=dp), intent(in)       :: a0_ref
     type(strain_result), intent(inout) :: strain_out
+    real(kind=dp), intent(in), optional :: eps_composition(:)
+    logical, intent(in), optional :: periodic_x
 
     integer :: nx, ny, ngrid, ndof
     integer :: ix, iy, ij, mid, comp, dof
@@ -82,18 +96,18 @@ contains
     integer, allocatable :: ia(:), ja(:)
     real(kind=dp), allocatable :: a_csr(:)
 
-    ! Elastic constants at each grid point
+    ! Elastic constants and fixed axial strain at each grid point
     real(kind=dp), allocatable :: C11(:), C12(:), C44(:)
-    real(kind=dp), allocatable :: eps_xx_fixed(:)
+    real(kind=dp), allocatable :: eps_zz_fixed(:)
 
     ! Face fraction averages for box-integration weighting
     real(kind=dp), allocatable :: ff_x(:), ff_y(:)
 
     ! Working variables for stencil
     real(kind=dp) :: c11_c, c11_e, c11_w, c11_n, c11_s
-    real(kind=dp) :: c12_c, c44_c, c44_n, c44_s
+    real(kind=dp) :: c12_c, c44_c, c44_e, c44_w, c44_n, c44_s
     real(kind=dp) :: c12p44_c, c12p44_n, c12p44_s
-    real(kind=dp) :: rhs_y, rhs_z
+    real(kind=dp) :: rhs_x, rhs_y
     real(kind=dp) :: ffx_c, ffy_c
     real(kind=dp) :: c11_avg_e, c11_avg_w, c11_avg_n, c11_avg_s
     real(kind=dp) :: c44_avg_e, c44_avg_w, c44_avg_n, c44_avg_s
@@ -101,16 +115,81 @@ contains
 
     nx    = grid%nx
     ny    = grid%ny
-    ngrid = nx * ny
-    ndof  = 2 * ngrid   ! two DOFs per grid point: u_y, u_z
+    ngrid = grid%npoints()
+    ndof  = 2 * ngrid   ! two DOFs per grid point: u_x, u_y
     dx    = grid%dx
     dy    = grid%dy
 
+    ! Initialize all 6 arrays in strain_out to length ngrid
+    if (allocated(strain_out%eps_xx)) then
+      if (size(strain_out%eps_xx) /= ngrid) then
+        deallocate(strain_out%eps_xx)
+        allocate(strain_out%eps_xx(ngrid))
+      end if
+    else
+      allocate(strain_out%eps_xx(ngrid))
+    end if
+    if (allocated(strain_out%eps_yy)) then
+      if (size(strain_out%eps_yy) /= ngrid) then
+        deallocate(strain_out%eps_yy)
+        allocate(strain_out%eps_yy(ngrid))
+      end if
+    else
+      allocate(strain_out%eps_yy(ngrid))
+    end if
+    if (allocated(strain_out%eps_zz)) then
+      if (size(strain_out%eps_zz) /= ngrid) then
+        deallocate(strain_out%eps_zz)
+        allocate(strain_out%eps_zz(ngrid))
+      end if
+    else
+      allocate(strain_out%eps_zz(ngrid))
+    end if
+    if (allocated(strain_out%eps_xy)) then
+      if (size(strain_out%eps_xy) /= ngrid) then
+        deallocate(strain_out%eps_xy)
+        allocate(strain_out%eps_xy(ngrid))
+      end if
+    else
+      allocate(strain_out%eps_xy(ngrid))
+    end if
+    if (allocated(strain_out%eps_xz)) then
+      if (size(strain_out%eps_xz) /= ngrid) then
+        deallocate(strain_out%eps_xz)
+        allocate(strain_out%eps_xz(ngrid))
+      end if
+    else
+      allocate(strain_out%eps_xz(ngrid))
+    end if
+    if (allocated(strain_out%eps_yz)) then
+      if (size(strain_out%eps_yz) /= ngrid) then
+        deallocate(strain_out%eps_yz)
+        allocate(strain_out%eps_yz(ngrid))
+      end if
+    else
+      allocate(strain_out%eps_yz(ngrid))
+    end if
+
+    strain_out%eps_xx = 0.0_dp
+    strain_out%eps_yy = 0.0_dp
+    strain_out%eps_zz = 0.0_dp
+    strain_out%eps_xy = 0.0_dp
+    strain_out%eps_xz = 0.0_dp
+    strain_out%eps_yz = 0.0_dp
+
+    if (present(eps_composition) .neqv. present(periodic_x)) &
+      error stop 'compute_strain_wire: eps_composition and periodic_x must be supplied together'
+    if (present(eps_composition)) then
+      call compute_periodic_eigenstrain(grid, params, material_id, &
+        eps_composition, periodic_x, strain_out)
+      return
+    end if
+
     ! Allocate elastic constant arrays
     allocate(C11(ngrid), C12(ngrid), C44(ngrid))
-    allocate(eps_xx_fixed(ngrid))
+    allocate(eps_zz_fixed(ngrid))
     C11 = 0.0_dp; C12 = 0.0_dp; C44 = 0.0_dp
-    eps_xx_fixed = 0.0_dp
+    eps_zz_fixed = 0.0_dp
 
     ! Fill elastic constants and axial strain at each grid point
     do ij = 1, ngrid
@@ -129,12 +208,12 @@ contains
       C44(ij) = params(mid)%C44
 
       if (params(mid)%a0 > 0.0_dp) then
-        eps_xx_fixed(ij) = (a0_ref - params(mid)%a0) / params(mid)%a0
+        eps_zz_fixed(ij) = (a0_ref - params(mid)%a0) / params(mid)%a0
       end if
     end do
 
     ! Set axial strain in output
-    strain_out%eps_xx = eps_xx_fixed
+    strain_out%eps_zz = eps_zz_fixed
 
     ! Allocate face fraction averages
     allocate(ff_x(ngrid), ff_y(ngrid))
@@ -166,7 +245,7 @@ contains
     ! ==================================================================
     ! Assemble stiffness matrix in COO format
     ! ==================================================================
-    ! DOF ordering: comp=1 is u_y, comp=2 is u_z
+    ! DOF ordering: comp=1 is u_x, comp=2 is u_y
     ! DOF index = (comp-1)*ngrid + ij
 
     do iy = 1, ny
@@ -189,18 +268,24 @@ contains
         ! Neighbor elastic constants (use current cell if at boundary)
         if (ix > 1) then
           c11_w = C11(wire_flat_idx(nx, ix-1, iy))
+          c44_w = C44(wire_flat_idx(nx, ix-1, iy))
         else
           c11_w = c11_c
+          c44_w = c44_c
         end if
         if (ix < nx) then
           c11_e = C11(wire_flat_idx(nx, ix+1, iy))
+          c44_e = C44(wire_flat_idx(nx, ix+1, iy))
         else
           c11_e = c11_c
+          c44_e = c44_c
         end if
         if (iy > 1) then
+          c11_s = C11(wire_flat_idx(nx, ix, iy-1))
           c44_s = C44(wire_flat_idx(nx, ix, iy-1))
           c12p44_s = C12(wire_flat_idx(nx, ix, iy-1)) + C44(wire_flat_idx(nx, ix, iy-1))
         else
+          c11_s = c11_c
           c44_s = c44_c
           c12p44_s = c12p44_c
         end if
@@ -215,10 +300,10 @@ contains
         end if
 
         ! Face-fraction-weighted averages for interface elastic constants
-        ! East face average: (C_east + C_center)/2 * ff
+        ! East face average: (C_center + C_east)/2 * ff
         if (ix < nx) then
           c11_avg_e = 0.5_dp * (c11_c + c11_e) * ffx_c
-          c44_avg_e = 0.5_dp * (c44_c + C44(wire_flat_idx(nx, ix+1, iy))) * ffx_c
+          c44_avg_e = 0.5_dp * (c44_c + c44_e) * ffx_c
         else
           c11_avg_e = 0.0_dp  ! boundary: no flux
           c44_avg_e = 0.0_dp
@@ -226,26 +311,26 @@ contains
         ! West face average
         if (ix > 1) then
           c11_avg_w = 0.5_dp * (c11_c + c11_w) * ffx_c
-          c44_avg_w = 0.5_dp * (c44_c + C44(wire_flat_idx(nx, ix-1, iy))) * ffx_c
+          c44_avg_w = 0.5_dp * (c44_c + c44_w) * ffx_c
         else
           c11_avg_w = 0.0_dp
           c44_avg_w = 0.0_dp
         end if
         ! North face average
         if (iy < ny) then
-          c44_avg_n = 0.5_dp * (c44_c + c44_n) * ffy_c
           c11_avg_n = 0.5_dp * (c11_c + c11_n) * ffy_c
+          c44_avg_n = 0.5_dp * (c44_c + c44_n) * ffy_c
         else
-          c44_avg_n = 0.0_dp
           c11_avg_n = 0.0_dp
+          c44_avg_n = 0.0_dp
         end if
         ! South face average
         if (iy > 1) then
+          c11_avg_s = 0.5_dp * (c11_c + c11_s) * ffy_c
           c44_avg_s = 0.5_dp * (c44_c + c44_s) * ffy_c
-          c11_avg_s = 0.5_dp * (c11_c + C11(wire_flat_idx(nx, ix, iy-1))) * ffy_c
         else
-          c44_avg_s = 0.0_dp
           c11_avg_s = 0.0_dp
+          c44_avg_s = 0.0_dp
         end if
 
         ! Cross-derivative coupling (C12+C44) at corners
@@ -275,16 +360,16 @@ contains
         end if
 
         ! ============================================================
-        ! Row for u_y equation (comp=1):
-        !   C11*d2(uy)/dy2 + C44*d2(uy)/dz2 + (C12+C44)*d2(uz)/dydz
-        !   = -dC12/dy * eps_xx  (source from axial mismatch gradient)
+        ! Row for u_x equation (comp=1):
+        !   C11*d2(ux)/dx2 + C44*d2(ux)/dy2 + (C12+C44)*d2(uy)/dxdy
+        !   = -d(C12 * eps_zz)/dx  (source from axial mismatch gradient)
         !
-        ! Grid-to-PDE axis mapping (wire cross-section is the x-y grid):
-        !   grid x-direction (ix) -> y  in PDE
-        !   grid z-direction (iy) -> z  in PDE
+        ! Physical coordinate convention (cross-section in x-y plane, axial z):
+        !   grid x-direction (ix) -> physical x (spacing dx)
+        !   grid y-direction (iy) -> physical y (spacing dy)
         ! ============================================================
 
-        ! --- u_y equation ---
+        ! --- u_x equation ---
         dof = ij  ! comp=1: DOF = ij
 
         ! Diagonal: -(c11_avg_e + c11_avg_w)/dx^2 - (c44_avg_n + c44_avg_s)/dy^2
@@ -292,109 +377,109 @@ contains
           dof, dof, &
           -(c11_avg_e + c11_avg_w) / dx**2 - (c44_avg_n + c44_avg_s) / dy**2)
 
-        ! East neighbor (ix+1): u_y coupling
+        ! East neighbor (ix+1): u_x coupling (C11 in x-direction)
         if (ix < nx) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, wire_flat_idx(nx, ix+1, iy), c11_avg_e / dx**2)
         end if
 
-        ! West neighbor (ix-1): u_y coupling
+        ! West neighbor (ix-1): u_x coupling (C11 in x-direction)
         if (ix > 1) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, wire_flat_idx(nx, ix-1, iy), c11_avg_w / dx**2)
         end if
 
-        ! North neighbor (iy+1): u_y coupling (C44 in z-direction)
+        ! North neighbor (iy+1): u_x coupling (C44 in y-direction)
         if (iy < ny) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, wire_flat_idx(nx, ix, iy+1), c44_avg_n / dy**2)
         end if
 
-        ! South neighbor (iy-1): u_y coupling
+        ! South neighbor (iy-1): u_x coupling (C44 in y-direction)
         if (iy > 1) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, wire_flat_idx(nx, ix, iy-1), c44_avg_s / dy**2)
         end if
 
-        ! Cross-derivative coupling: (C12+C44)/(4*dx*dy) * (uz_{i+1,j+1} - uz_{i+1,j-1}
-        !                                                 - uz_{i-1,j+1} + uz_{i-1,j-1})
-        ! Northeast (ix+1, iy+1): uz coupling (+c12p44/(4*dx*dy))
+        ! Cross-derivative coupling: (C12+C44)/(4*dx*dy) * (uy_{i+1,j+1} - uy_{i+1,j-1}
+        !                                                 - uy_{i-1,j+1} + uy_{i-1,j-1})
+        ! Northeast (ix+1, iy+1): uy coupling (+c12p44/(4*dx*dy))
         if (ix < nx .and. iy < ny) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, ngrid + wire_flat_idx(nx, ix+1, iy+1), &
             c12p44_avg_en / (4.0_dp * dx * dy))
         end if
-        ! Northwest (ix-1, iy+1): uz coupling (-c12p44/(4*dx*dy))
+        ! Northwest (ix-1, iy+1): uy coupling (-c12p44/(4*dx*dy))
         if (ix > 1 .and. iy < ny) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, ngrid + wire_flat_idx(nx, ix-1, iy+1), &
             -c12p44_avg_wn / (4.0_dp * dx * dy))
         end if
-        ! Southeast (ix+1, iy-1): uz coupling (-c12p44/(4*dx*dy))
+        ! Southeast (ix+1, iy-1): uy coupling (-c12p44/(4*dx*dy))
         if (ix < nx .and. iy > 1) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, ngrid + wire_flat_idx(nx, ix+1, iy-1), &
             -c12p44_avg_es / (4.0_dp * dx * dy))
         end if
-        ! Southwest (ix-1, iy-1): uz coupling (+c12p44/(4*dx*dy))
+        ! Southwest (ix-1, iy-1): uy coupling (+c12p44/(4*dx*dy))
         if (ix > 1 .and. iy > 1) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, ngrid + wire_flat_idx(nx, ix-1, iy-1), &
             c12p44_avg_ws / (4.0_dp * dx * dy))
         end if
 
-        ! RHS for u_y equation: source from gradient of C12*eps_xx
-        ! d(C12*eps_xx)/dy approximated by central differences
-        rhs_y = 0.0_dp
+        ! RHS for u_x equation: source from gradient of C12*eps_zz
+        ! -d(C12*eps_zz)/dx approximated by central differences
+        rhs_x = 0.0_dp
         if (ix > 1 .and. ix < nx) then
-          rhs_y = -(0.5_dp * (C12(wire_flat_idx(nx, ix+1, iy)) * eps_xx_fixed(wire_flat_idx(nx, ix+1, iy)) &
-                    - C12(wire_flat_idx(nx, ix-1, iy)) * eps_xx_fixed(wire_flat_idx(nx, ix-1, iy))) / dx)
+          rhs_x = -(0.5_dp * (C12(wire_flat_idx(nx, ix+1, iy)) * eps_zz_fixed(wire_flat_idx(nx, ix+1, iy)) &
+                    - C12(wire_flat_idx(nx, ix-1, iy)) * eps_zz_fixed(wire_flat_idx(nx, ix-1, iy))) / dx)
         else if (ix == 1 .and. nx > 1) then
-          rhs_y = -(C12(wire_flat_idx(nx, ix+1, iy)) * eps_xx_fixed(wire_flat_idx(nx, ix+1, iy)) &
-                    - C12(ij) * eps_xx_fixed(ij)) / dx
+          rhs_x = -(C12(wire_flat_idx(nx, ix+1, iy)) * eps_zz_fixed(wire_flat_idx(nx, ix+1, iy)) &
+                    - C12(ij) * eps_zz_fixed(ij)) / dx
         else if (ix == nx .and. nx > 1) then
-          rhs_y = -(C12(ij) * eps_xx_fixed(ij) &
-                    - C12(wire_flat_idx(nx, ix-1, iy)) * eps_xx_fixed(wire_flat_idx(nx, ix-1, iy))) / dx
+          rhs_x = -(C12(ij) * eps_zz_fixed(ij) &
+                    - C12(wire_flat_idx(nx, ix-1, iy)) * eps_zz_fixed(wire_flat_idx(nx, ix-1, iy))) / dx
         end if
-        rhs(dof) = rhs_y
+        rhs(dof) = rhs_x
 
         ! ============================================================
-        ! Row for u_z equation (comp=2):
-        !   C44*d2(uz)/dy2 + C11*d2(uz)/dz2 + (C12+C44)*d2(uy)/dydz
-        !   = -dC12/dz * eps_xx
+        ! Row for u_y equation (comp=2):
+        !   C44*d2(uy)/dx2 + C11*d2(uy)/dy2 + (C12+C44)*d2(ux)/dxdy
+        !   = -d(C12 * eps_zz)/dy  (source from axial mismatch gradient)
         ! ============================================================
         dof = ngrid + ij
 
-        ! Diagonal
+        ! Diagonal: -(c44_avg_e + c44_avg_w)/dx^2 - (c11_avg_n + c11_avg_s)/dy^2
         call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
           dof, dof, &
           -(c44_avg_e + c44_avg_w) / dx**2 - (c11_avg_n + c11_avg_s) / dy**2)
 
-        ! East neighbor (ix+1): u_z coupling (C44 in x-direction for u_z eq)
+        ! East neighbor (ix+1): u_y coupling (C44 in x-direction)
         if (ix < nx) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, ngrid + wire_flat_idx(nx, ix+1, iy), c44_avg_e / dx**2)
         end if
 
-        ! West neighbor (ix-1): u_z coupling
+        ! West neighbor (ix-1): u_y coupling (C44 in x-direction)
         if (ix > 1) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, ngrid + wire_flat_idx(nx, ix-1, iy), c44_avg_w / dx**2)
         end if
 
-        ! North neighbor (iy+1): u_z coupling (C11 in z-direction)
+        ! North neighbor (iy+1): u_y coupling (C11 in y-direction)
         if (iy < ny) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, ngrid + wire_flat_idx(nx, ix, iy+1), c11_avg_n / dy**2)
         end if
 
-        ! South neighbor (iy-1): u_z coupling
+        ! South neighbor (iy-1): u_y coupling (C11 in y-direction)
         if (iy > 1) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
             dof, ngrid + wire_flat_idx(nx, ix, iy-1), c11_avg_s / dy**2)
         end if
 
-        ! Cross-derivative coupling: same corners but coupling to u_y
+        ! Cross-derivative coupling: same corners but coupling to u_x
         ! Northeast (ix+1, iy+1)
         if (ix < nx .and. iy < ny) then
           call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, &
@@ -420,19 +505,19 @@ contains
             c12p44_avg_ws / (4.0_dp * dx * dy))
         end if
 
-        ! RHS for u_z equation: -d(C12*eps_xx)/dz
-        rhs_z = 0.0_dp
+        ! RHS for u_y equation: -d(C12*eps_zz)/dy
+        rhs_y = 0.0_dp
         if (iy > 1 .and. iy < ny) then
-          rhs_z = -(0.5_dp * (C12(wire_flat_idx(nx, ix, iy+1)) * eps_xx_fixed(wire_flat_idx(nx, ix, iy+1)) &
-                    - C12(wire_flat_idx(nx, ix, iy-1)) * eps_xx_fixed(wire_flat_idx(nx, ix, iy-1))) / dy)
+          rhs_y = -(0.5_dp * (C12(wire_flat_idx(nx, ix, iy+1)) * eps_zz_fixed(wire_flat_idx(nx, ix, iy+1)) &
+                    - C12(wire_flat_idx(nx, ix, iy-1)) * eps_zz_fixed(wire_flat_idx(nx, ix, iy-1))) / dy)
         else if (iy == 1 .and. ny > 1) then
-          rhs_z = -(C12(wire_flat_idx(nx, ix, iy+1)) * eps_xx_fixed(wire_flat_idx(nx, ix, iy+1)) &
-                    - C12(ij) * eps_xx_fixed(ij)) / dy
+          rhs_y = -(C12(wire_flat_idx(nx, ix, iy+1)) * eps_zz_fixed(wire_flat_idx(nx, ix, iy+1)) &
+                    - C12(ij) * eps_zz_fixed(ij)) / dy
         else if (iy == ny .and. ny > 1) then
-          rhs_z = -(C12(ij) * eps_xx_fixed(ij) &
-                    - C12(wire_flat_idx(nx, ix, iy-1)) * eps_xx_fixed(wire_flat_idx(nx, ix, iy-1))) / dy
+          rhs_y = -(C12(ij) * eps_zz_fixed(ij) &
+                    - C12(wire_flat_idx(nx, ix, iy-1)) * eps_zz_fixed(wire_flat_idx(nx, ix, iy-1))) / dy
         end if
-        rhs(dof) = rhs_z
+        rhs(dof) = rhs_y
 
       end do
     end do
@@ -444,7 +529,7 @@ contains
       ia, ja, a_csr)
 
     deallocate(coo_rows, coo_cols, coo_vals)
-    deallocate(C11, C12, C44, eps_xx_fixed)
+    deallocate(C11, C12, C44, eps_zz_fixed)
     deallocate(ff_x, ff_y)
 
     ! ==================================================================
@@ -479,7 +564,7 @@ contains
 
     allocate(perm(ndof))
 
-    ! Phase 11: Analysis + Factorization + Solve
+    ! Phase 13: Analysis + Factorization + Solve
     phase = 13
     call pardiso_real(pt, maxfct, mnum, mtype, phase, ndof, a_csr, ia, ja, &
       perm, nrhs, iparm, msglvl, rhs, sol, error)
@@ -504,8 +589,10 @@ contains
     ! ==================================================================
     ! Compute strain from displacement solution
     ! ==================================================================
-    ! eps_yy = du_y/dy,  eps_zz = du_z/dz,
-    ! eps_yz = 0.5*(du_y/dz + du_z/dy)
+    ! eps_xx = du_x/dx,  eps_yy = du_y/dy,
+    ! eps_zz = eps_zz_fixed (already set),
+    ! eps_xy = 0.5*(du_x/dy + du_y/dx),
+    ! eps_xz = 0.0, eps_yz = 0.0.
     ! Using first-order forward/backward FD (central where possible).
     do iy = 1, ny
       do ix = 1, nx
@@ -516,58 +603,62 @@ contains
           if (grid%cell_volume(ij) < 0.5_dp) cycle
         end if
 
-        ! eps_yy = du_y/dx (y-direction is grid x)
+        ! eps_xx = du_x/dx (from sol(1..ngrid))
         if (ix > 1 .and. ix < nx) then
-          strain_out%eps_yy(ij) = &
+          strain_out%eps_xx(ij) = &
             (sol(wire_flat_idx(nx, ix+1, iy)) - sol(wire_flat_idx(nx, ix-1, iy))) / (2.0_dp * dx)
         else if (ix == 1 .and. nx > 1) then
-          strain_out%eps_yy(ij) = &
+          strain_out%eps_xx(ij) = &
             (sol(wire_flat_idx(nx, ix+1, iy)) - sol(ij)) / dx
         else if (ix == nx .and. nx > 1) then
-          strain_out%eps_yy(ij) = &
+          strain_out%eps_xx(ij) = &
             (sol(ij) - sol(wire_flat_idx(nx, ix-1, iy))) / dx
         end if
 
-        ! eps_zz = du_z/dz (z-direction is grid z/y)
+        ! eps_yy = du_y/dy (from sol(ngrid+1..2*ngrid))
         if (iy > 1 .and. iy < ny) then
-          strain_out%eps_zz(ij) = &
+          strain_out%eps_yy(ij) = &
             (sol(ngrid + wire_flat_idx(nx, ix, iy+1)) - sol(ngrid + wire_flat_idx(nx, ix, iy-1))) / (2.0_dp * dy)
         else if (iy == 1 .and. ny > 1) then
-          strain_out%eps_zz(ij) = &
+          strain_out%eps_yy(ij) = &
             (sol(ngrid + wire_flat_idx(nx, ix, iy+1)) - sol(ngrid + ij)) / dy
         else if (iy == ny .and. ny > 1) then
-          strain_out%eps_zz(ij) = &
+          strain_out%eps_yy(ij) = &
             (sol(ngrid + ij) - sol(ngrid + wire_flat_idx(nx, ix, iy-1))) / dy
         end if
 
-        ! eps_yz = 0.5*(du_y/dz + du_z/dy)
-        strain_out%eps_yz(ij) = 0.0_dp
+        ! eps_xy = 0.5*(du_x/dy + du_y/dx)
+        strain_out%eps_xy(ij) = 0.0_dp
 
-        ! du_y/dz contribution
+        ! du_x/dy contribution
         if (iy > 1 .and. iy < ny) then
-          strain_out%eps_yz(ij) = strain_out%eps_yz(ij) + &
+          strain_out%eps_xy(ij) = strain_out%eps_xy(ij) + &
             (sol(wire_flat_idx(nx, ix, iy+1)) - sol(wire_flat_idx(nx, ix, iy-1))) / (2.0_dp * dy)
         else if (iy == 1 .and. ny > 1) then
-          strain_out%eps_yz(ij) = strain_out%eps_yz(ij) + &
+          strain_out%eps_xy(ij) = strain_out%eps_xy(ij) + &
             (sol(wire_flat_idx(nx, ix, iy+1)) - sol(ij)) / dy
         else if (iy == ny .and. ny > 1) then
-          strain_out%eps_yz(ij) = strain_out%eps_yz(ij) + &
+          strain_out%eps_xy(ij) = strain_out%eps_xy(ij) + &
             (sol(ij) - sol(wire_flat_idx(nx, ix, iy-1))) / dy
         end if
 
-        ! du_z/dy contribution
+        ! du_y/dx contribution
         if (ix > 1 .and. ix < nx) then
-          strain_out%eps_yz(ij) = strain_out%eps_yz(ij) + &
+          strain_out%eps_xy(ij) = strain_out%eps_xy(ij) + &
             (sol(ngrid + wire_flat_idx(nx, ix+1, iy)) - sol(ngrid + wire_flat_idx(nx, ix-1, iy))) / (2.0_dp * dx)
         else if (ix == 1 .and. nx > 1) then
-          strain_out%eps_yz(ij) = strain_out%eps_yz(ij) + &
+          strain_out%eps_xy(ij) = strain_out%eps_xy(ij) + &
             (sol(ngrid + wire_flat_idx(nx, ix+1, iy)) - sol(ngrid + ij)) / dx
         else if (ix == nx .and. nx > 1) then
-          strain_out%eps_yz(ij) = strain_out%eps_yz(ij) + &
+          strain_out%eps_xy(ij) = strain_out%eps_xy(ij) + &
             (sol(ngrid + ij) - sol(ngrid + wire_flat_idx(nx, ix-1, iy))) / dx
         end if
 
-        strain_out%eps_yz(ij) = 0.5_dp * strain_out%eps_yz(ij)
+        strain_out%eps_xy(ij) = 0.5_dp * strain_out%eps_xy(ij)
+
+        ! eps_xz and eps_yz are zero for plane strain
+        strain_out%eps_xz(ij) = 0.0_dp
+        strain_out%eps_yz(ij) = 0.0_dp
 
       end do
     end do
@@ -575,6 +666,202 @@ contains
     deallocate(sol)
 
   end subroutine compute_strain_wire
+
+  subroutine compute_periodic_eigenstrain(grid, params, material_id, composition, &
+      periodic_x, strain_out)
+    type(spatial_grid), intent(in) :: grid
+    type(paramStruct), intent(in) :: params(:)
+    integer, intent(in) :: material_id(:)
+    real(kind=dp), intent(in) :: composition(:)
+    logical, intent(in) :: periodic_x
+    type(strain_result), intent(inout) :: strain_out
+
+    integer :: nx, ny, ngrid, ndof, nelements, nnz_est, coo_idx
+    integer :: ix, iy, ix2, ij, node(4), a, b, qa, qb, comp_a, comp_b, row, col
+    integer :: pin_ij, pin_x, pin_y, mid, error
+    integer, allocatable :: coo_rows(:), coo_cols(:), ia(:), ja(:), perm(:)
+    real(kind=dp), allocatable :: coo_vals(:), a_csr(:), rhs(:), sol(:)
+    real(kind=dp) :: xi, eta, weight, det_j, mean_c, scale_c, tol
+    real(kind=dp) :: shape(4), dndx(4), dndy(4), c_q, c11_q, c12_q, c44_q
+    real(kind=dp) :: ba(3), bb(3), db(3), sigma0(3), value
+    integer(kind=c_intptr_t) :: pt(64)
+    integer :: iparm(64), maxfct, mnum, mtype, phase, nrhs, msglvl
+
+    nx = grid%nx
+    ny = grid%ny
+    ngrid = grid%npoints()
+    ndof = 2 * ngrid
+
+    if (.not. periodic_x) error stop 'compute_strain_wire: periodic_x must be true'
+    if (size(composition) /= ngrid) &
+      error stop 'compute_strain_wire: eps_composition size must equal grid%npoints()'
+    if (size(material_id) /= ngrid) &
+      error stop 'compute_strain_wire: material_id size must equal grid%npoints()'
+    if (nx < 3 .or. ny < 2 .or. ngrid /= nx * ny) &
+      error stop 'compute_strain_wire: periodic strip requires nx >= 3 and a rectangular 2-D grid'
+    if (allocated(grid%cell_volume)) then
+      if (size(grid%cell_volume) /= ngrid .or. &
+          any(abs(grid%cell_volume - 1.0_dp) > 100.0_dp * epsilon(1.0_dp))) &
+        error stop 'compute_strain_wire: periodic strip requires fully active cells without cut cells'
+    end if
+
+    mean_c = sum(composition) / real(ngrid, dp)
+    scale_c = max(1.0_dp, maxval(abs(composition)))
+    tol = 100.0_dp * epsilon(1.0_dp) * scale_c
+    if (abs(mean_c) > tol) &
+      error stop 'compute_strain_wire: eps_composition must have zero cell-weighted mean'
+
+    nelements = nx * (ny - 1)
+    nnz_est = 256 * nelements + 2
+    allocate(coo_rows(nnz_est), coo_cols(nnz_est), coo_vals(nnz_est))
+    allocate(rhs(ndof), sol(ndof))
+    rhs = 0.0_dp
+    sol = 0.0_dp
+    coo_idx = 0
+
+    pin_ij = wire_flat_idx(nx, (nx + 1) / 2, (ny + 1) / 2)
+    pin_x = pin_ij
+    pin_y = ngrid + pin_ij
+    det_j = grid%dx * grid%dy / 4.0_dp
+
+    do iy = 1, ny - 1
+      do ix = 1, nx
+        ix2 = modulo(ix, nx) + 1
+        node = [wire_flat_idx(nx, ix, iy), wire_flat_idx(nx, ix2, iy), &
+                wire_flat_idx(nx, ix2, iy + 1), wire_flat_idx(nx, ix, iy + 1)]
+
+        do qa = 1, 2
+          xi = merge(-1.0_dp, 1.0_dp, qa == 1) / sqrt(3.0_dp)
+          do qb = 1, 2
+            eta = merge(-1.0_dp, 1.0_dp, qb == 1) / sqrt(3.0_dp)
+            weight = det_j
+            shape = 0.25_dp * [ (1.0_dp-xi)*(1.0_dp-eta), &
+              (1.0_dp+xi)*(1.0_dp-eta), (1.0_dp+xi)*(1.0_dp+eta), &
+              (1.0_dp-xi)*(1.0_dp+eta) ]
+            dndx = 0.5_dp / grid%dx * [-(1.0_dp-eta), (1.0_dp-eta), &
+              (1.0_dp+eta), -(1.0_dp+eta)]
+            dndy = 0.5_dp / grid%dy * [-(1.0_dp-xi), -(1.0_dp+xi), &
+              (1.0_dp+xi), (1.0_dp-xi)]
+
+            c_q = 0.0_dp
+            c11_q = 0.0_dp
+            c12_q = 0.0_dp
+            c44_q = 0.0_dp
+            do a = 1, 4
+              mid = material_id(node(a))
+              if (mid < 1 .or. mid > size(params)) &
+                error stop 'compute_strain_wire: invalid material_id in periodic strip'
+              c_q = c_q + shape(a) * composition(node(a))
+              c11_q = c11_q + shape(a) * params(mid)%C11
+              c12_q = c12_q + shape(a) * params(mid)%C12
+              c44_q = c44_q + shape(a) * params(mid)%C44
+            end do
+            sigma0 = [(c11_q + c12_q) * c_q, (c11_q + c12_q) * c_q, 0.0_dp]
+
+            do a = 1, 4
+              do comp_a = 1, 2
+                row = (comp_a - 1) * ngrid + node(a)
+                if (row == pin_x .or. row == pin_y) cycle
+                if (comp_a == 1) then
+                  ba = [dndx(a), 0.0_dp, dndy(a)]
+                else
+                  ba = [0.0_dp, dndy(a), dndx(a)]
+                end if
+                rhs(row) = rhs(row) - weight * dot_product(ba, sigma0)
+
+                do b = 1, 4
+                  do comp_b = 1, 2
+                    col = (comp_b - 1) * ngrid + node(b)
+                    if (comp_b == 1) then
+                      bb = [dndx(b), 0.0_dp, dndy(b)]
+                    else
+                      bb = [0.0_dp, dndy(b), dndx(b)]
+                    end if
+                    db = [c11_q * bb(1) + c12_q * bb(2), &
+                          c12_q * bb(1) + c11_q * bb(2), c44_q * bb(3)]
+                    value = weight * dot_product(ba, db)
+                    call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, &
+                      coo_idx, row, col, value)
+                  end do
+                end do
+              end do
+            end do
+          end do
+        end do
+      end do
+    end do
+
+    call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, pin_x, pin_x, 1.0_dp)
+    call add_coo_entry(coo_rows, coo_cols, coo_vals, nnz_est, coo_idx, pin_y, pin_y, 1.0_dp)
+    call coo_to_csr_real(ndof, ndof, coo_idx, coo_rows, coo_cols, coo_vals, ia, ja, a_csr)
+    deallocate(coo_rows, coo_cols, coo_vals)
+
+    pt = 0
+    iparm = 0
+    maxfct = 1
+    mnum = 1
+    mtype = 11
+    nrhs = 1
+    msglvl = 0
+    iparm(1) = 1
+    iparm(2) = 2
+    iparm(8) = 10
+    iparm(10) = 13
+    iparm(11) = 1
+    iparm(13) = 1
+    iparm(21) = 1
+    iparm(24) = 2
+    iparm(25) = 0
+    allocate(perm(ndof))
+    phase = 13
+    call pardiso_real(pt, maxfct, mnum, mtype, phase, ndof, a_csr, ia, ja, &
+      perm, nrhs, iparm, msglvl, rhs, sol, error)
+    if (error /= 0) then
+      phase = -1
+      call pardiso_real(pt, maxfct, mnum, mtype, phase, ndof, a_csr, ia, ja, &
+        perm, nrhs, iparm, msglvl, rhs, sol, error)
+      error stop 'compute_strain_wire: periodic eigenstrain solve failed'
+    end if
+    phase = -1
+    call pardiso_real(pt, maxfct, mnum, mtype, phase, ndof, a_csr, ia, ja, &
+      perm, nrhs, iparm, msglvl, rhs, sol, error)
+    deallocate(ia, ja, a_csr, rhs, perm)
+
+    strain_out%eps_zz = -composition
+    do iy = 1, ny
+      do ix = 1, nx
+        ij = wire_flat_idx(nx, ix, iy)
+        strain_out%eps_xx(ij) = &
+          (sol(wire_flat_idx(nx, modulo(ix, nx) + 1, iy)) - &
+           sol(wire_flat_idx(nx, modulo(ix - 2, nx) + 1, iy))) / (2.0_dp * grid%dx)
+        if (iy == 1) then
+          strain_out%eps_yy(ij) = &
+            (sol(ngrid + wire_flat_idx(nx, ix, 2)) - sol(ngrid + ij)) / grid%dy
+        else if (iy == ny) then
+          strain_out%eps_yy(ij) = &
+            (sol(ngrid + ij) - sol(ngrid + wire_flat_idx(nx, ix, ny - 1))) / grid%dy
+        else
+          strain_out%eps_yy(ij) = &
+            (sol(ngrid + wire_flat_idx(nx, ix, iy + 1)) - &
+             sol(ngrid + wire_flat_idx(nx, ix, iy - 1))) / (2.0_dp * grid%dy)
+        end if
+
+        if (iy == 1) then
+          value = (sol(wire_flat_idx(nx, ix, 2)) - sol(ij)) / grid%dy
+        else if (iy == ny) then
+          value = (sol(ij) - sol(wire_flat_idx(nx, ix, ny - 1))) / grid%dy
+        else
+          value = (sol(wire_flat_idx(nx, ix, iy + 1)) - &
+                   sol(wire_flat_idx(nx, ix, iy - 1))) / (2.0_dp * grid%dy)
+        end if
+        strain_out%eps_xy(ij) = 0.5_dp * (value + &
+          (sol(ngrid + wire_flat_idx(nx, modulo(ix, nx) + 1, iy)) - &
+           sol(ngrid + wire_flat_idx(nx, modulo(ix - 2, nx) + 1, iy))) / &
+          (2.0_dp * grid%dx))
+      end do
+    end do
+    deallocate(sol)
+  end subroutine compute_periodic_eigenstrain
 
   ! ==================================================================
   ! Private helpers (moved verbatim from strain_solver.f90)

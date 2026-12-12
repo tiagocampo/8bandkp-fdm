@@ -8,6 +8,7 @@ EXE="$1"
 CONFIG="$2"
 REF_DIR="$3"
 COMPARE="$4"
+EXPECTED_STATES=24
 
 WORKDIR=$(mktemp -d)
 trap "rm -rf $WORKDIR" EXIT
@@ -32,13 +33,17 @@ if [ ! -f "$WORKDIR/output/eigenvalues.dat" ]; then
     exit 1
 fi
 
-# Extract only the first data line (k=1, deterministic) for comparison.
-# FEAST non-convergence at k>1 makes those eigenvalues non-deterministic.
-# Use awk to avoid SIGPIPE with pipefail from grep|head.
-awk '/^[^#]/{print; exit}' "$WORKDIR/output/eigenvalues.dat" > "$WORKDIR/output/eig_k1.dat"
-awk '/^[^#]/{print; exit}' "$REF_DIR/eigenvalues.dat" > "$WORKDIR/ref_k1.dat"
+# The physics-facing fixture is deliberately k=0-only. Require exactly one
+# row and the exact 16 VB + 8 CB public state count before comparing values.
+DATA_ROWS=$(awk '$1 ~ /^[-+0-9]/ {count++} END {print count + 0}' "$WORKDIR/output/eigenvalues.dat")
+DATA_COLS=$(awk '$1 ~ /^[-+0-9]/ {print NF; exit}' "$WORKDIR/output/eigenvalues.dat")
+if [ "$DATA_ROWS" -ne 1 ] || [ "$DATA_COLS" -ne $((EXPECTED_STATES + 1)) ]; then
+    echo "FAIL: expected one k=0 row with $EXPECTED_STATES states, got rows=$DATA_ROWS columns=$DATA_COLS"
+    cat test_output.log
+    exit 1
+fi
 
-python3 "$COMPARE" "$WORKDIR/ref_k1.dat" "$WORKDIR/output/eig_k1.dat" --tolerance 1e-8
+python3 "$COMPARE" "$REF_DIR/eigenvalues.dat" "$WORKDIR/output/eigenvalues.dat" --tolerance 1e-8
 
 # Check parts.dat exists and has correct dimensions (nev rows x 8 columns)
 if [ ! -f "$WORKDIR/output/parts.dat" ]; then
@@ -52,15 +57,17 @@ if [ "$PARTS_COLS" -ne 8 ]; then
     echo "FAIL: parts.dat has $PARTS_COLS columns, expected 8"
     exit 1
 fi
-if [ "$PARTS_ROWS" -lt 1 ]; then
-    echo "FAIL: parts.dat has no data rows"
+if [ "$PARTS_ROWS" -ne "$EXPECTED_STATES" ]; then
+    echo "FAIL: parts.dat has $PARTS_ROWS rows, expected $EXPECTED_STATES"
     exit 1
 fi
 echo "PASS: parts.dat has $PARTS_ROWS rows x $PARTS_COLS columns"
 
 # Check eigenfunctions files use new naming convention
-if ! ls "$WORKDIR/output/eigenfunctions_k_00001_ev_"*".dat" 1>/dev/null 2>&1; then
-    echo "FAIL: eigenfunctions_k_00001_ev_*.dat files not found"
+EIGENFUNCTION_COUNT=$(find "$WORKDIR/output" -maxdepth 1 -type f \
+    -name 'eigenfunctions_k_00001_ev_*.dat' | wc -l)
+if [ "$EIGENFUNCTION_COUNT" -ne "$EXPECTED_STATES" ]; then
+    echo "FAIL: found $EIGENFUNCTION_COUNT eigenfunction files, expected $EXPECTED_STATES"
     exit 1
 fi
-echo "PASS: eigenfunctions files use correct naming convention"
+echo "PASS: eigenfunctions files use correct naming convention and count"

@@ -22,6 +22,7 @@ Generates:
   - Overlay plot: subband energies with and without field
   - Saved to docs/lecture/figures/lecture_10_stark_shift.png
 """
+EVIDENCE_IDS = ("A10-QCSE", "A10-FIELD-CHECK", "A10-LOW-FIELD")
 import os
 import sys
 import tempfile

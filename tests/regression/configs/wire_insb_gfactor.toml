@@ -33,6 +33,7 @@ outer = 100.0
 [solver]
 method = "FEAST"
 mode = "ENERGY"
-emin = -3.0
-emax = 6.0
+# Exact 12-state near-gap window: 8 VB + 4 CB for the 11x11 InSbW wire.
+emin = -0.5
+emax = 4.7
 m0 = 768

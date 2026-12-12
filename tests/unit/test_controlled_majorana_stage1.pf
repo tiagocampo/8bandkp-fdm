@@ -1,0 +1,2202 @@
+module test_controlled_majorana_stage1
+  use funit
+  use definitions
+  use input_parser
+  use controlled_majorana_wire
+  use outward_intervals, only: real_interval_t
+  use omp_lib, only: omp_get_dynamic, omp_get_max_threads, omp_set_dynamic, omp_set_num_threads
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan, ieee_positive_inf
+  use tomlf, only: toml_table, toml_error, toml_load, get_value
+  implicit none
+
+contains
+
+  ! ------------------------------------------------------------------
+  ! Test default values of controlled_wire_config_t
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_controlled_wire_defaults()
+    type(controlled_wire_config_t) :: cw_cfg
+
+    cw_cfg = controlled_wire_config_t()
+
+    @assertFalse(cw_cfg%enabled)
+    @assertFalse(cw_cfg%orbital_enabled)
+    @assertEqual('DENSE', cw_cfg%finite_solver)
+    @assertEqual(20000.0_dp, cw_cfg%length_z, tolerance=1.0e-9_dp)
+    @assertEqual(100.0_dp, cw_cfg%a_z, tolerance=1.0e-9_dp)
+    @assertEqual(2, cw_cfg%num_modes)
+    @assertEqual(0.20_dp, cw_cfg%alpha_rashba, tolerance=1.0e-9_dp)
+    @assertEqual(0.20_dp, cw_cfg%delta_zero, tolerance=1.0e-9_dp)
+    @assertEqual(0.50_dp, cw_cfg%chemical_potential_offset, tolerance=1.0e-9_dp)
+    @assertEqual(15.0_dp, cw_cfg%g_star, tolerance=1.0e-9_dp)
+    @assertEqual(0.0_dp, cw_cfg%b_x_start, tolerance=1.0e-9_dp)
+    @assertEqual(1.5_dp, cw_cfg%b_x_end, tolerance=1.0e-9_dp)
+    @assertEqual(31, cw_cfg%b_x_points)
+    @assertEqual(0.90_dp, cw_cfg%tolerance_purity, tolerance=1.0e-9_dp)
+    @assertEqual(1.0e-6_dp, cw_cfg%tolerance_zero_energy, tolerance=1.0e-12_dp)
+  end subroutine test_controlled_wire_defaults
+
+  ! ------------------------------------------------------------------
+  ! Test analytical critical field calculation: Bc = sqrt(dmu^2 + D0^2) / (g* mu_B)
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_analytical_bc()
+    type(controlled_wire_config_t) :: cw_cfg
+    real(dp) :: bc
+
+    cw_cfg = controlled_wire_config_t()
+    ! Default: delta_mu = 0.50 meV, delta_0 = 0.20 meV, g_star = 15.0
+    ! sqrt(0.29)*10^-3 / (15.0 * 5.7883818012e-5) = 0.620227 T
+    bc = compute_analytical_bc(cw_cfg)
+    @assertEqual(0.620227_dp, bc, tolerance=1.0e-4_dp)
+
+    ! Edge case: zero delta_mu
+    cw_cfg%chemical_potential_offset = 0.0_dp
+    cw_cfg%delta_zero = 0.20_dp
+    ! 0.20*10^-3 / (15.0 * 5.7883818012e-5) = 0.230349 T
+    bc = compute_analytical_bc(cw_cfg)
+    @assertEqual(0.230349_dp, bc, tolerance=1.0e-4_dp)
+  end subroutine test_analytical_bc
+
+  ! ------------------------------------------------------------------
+  ! Helper to initialize clean baseline config for preflight tests
+  ! ------------------------------------------------------------------
+  subroutine init_clean_preflight_configs(cfg, cw_cfg)
+    type(simulation_config), intent(out) :: cfg
+    type(controlled_wire_config_t), intent(out) :: cw_cfg
+
+    cfg%bdg%enabled = .false.
+    cfg%bdg%B_vec = [0.0_dp, 0.0_dp, 0.0_dp]
+    cfg%b_field%components = [0.0_dp, 0.0_dp, 0.0_dp]
+    cfg%strain%enabled = .false.
+    cfg%sc%enabled = 0
+    cfg%external_field%value = 0.0_dp
+
+    cw_cfg = controlled_wire_config_t()
+    cw_cfg%enabled = .true.
+    cw_cfg%orbital_enabled = .false.
+  end subroutine init_clean_preflight_configs
+
+  ! ------------------------------------------------------------------
+  ! Test preflight validation: passing baseline
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_preflight_baseline_passes()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    integer :: err_stat
+    character(len=256) :: err_msg
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+  end subroutine test_preflight_baseline_passes
+
+  ! ------------------------------------------------------------------
+  ! Test Gate 1: Orbital magnetic coupling forbidden
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_preflight_gate1_orbital_forbidden()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    integer :: err_stat
+    character(len=256) :: err_msg
+
+    ! 1a. orbital_enabled = true
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%orbital_enabled = .true.
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(1, err_stat)
+
+    ! 1b. legacy bdg B_vec activates Peierls orbital coupling
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%bdg%enabled = .true.
+    cfg%bdg%B_vec(1) = 0.5_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(1, err_stat)
+
+    ! Non-finite legacy magnetic-field input must fail closed as well.
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%bdg%enabled = .true.
+    cfg%bdg%B_vec(1) = ieee_value(0.0_dp, ieee_quiet_nan)
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(1, err_stat)
+  end subroutine test_preflight_gate1_orbital_forbidden
+
+  ! ------------------------------------------------------------------
+  ! Test Gate 2: Non-transverse field forbidden (By /= 0 or Bz /= 0)
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_preflight_gate2_non_transverse_forbidden()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    integer :: err_stat
+    character(len=256) :: err_msg
+
+    ! By /= 0 in b_field
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%b_field%components(2) = 0.5_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(2, err_stat)
+
+    ! Bz /= 0 in b_field
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%b_field%components(3) = 0.5_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(2, err_stat)
+
+    ! By /= 0 in bdg B_vec
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%bdg%B_vec(2) = 0.5_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(2, err_stat)
+
+    ! A non-finite primary field alias must not bypass the transverse-field gate.
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%b_field%components(1) = ieee_value(0.0_dp, ieee_quiet_nan)
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(2, err_stat)
+  end subroutine test_preflight_gate2_non_transverse_forbidden
+
+  ! ------------------------------------------------------------------
+  ! Test Gate 3: Strain forbidden
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_preflight_gate3_strain_forbidden()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    integer :: err_stat
+    character(len=256) :: err_msg
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%strain%enabled = .true.
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(3, err_stat)
+  end subroutine test_preflight_gate3_strain_forbidden
+
+  ! ------------------------------------------------------------------
+  ! Test Gate 4: Electrostatic gates / Poisson forbidden
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_preflight_gate4_electrostatic_forbidden()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    integer :: err_stat
+    character(len=256) :: err_msg
+
+    ! Poisson self-consistency
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%sc%enabled = 1
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(4, err_stat)
+
+    ! External field
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cfg%external_field%value = 1.0e-3_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(4, err_stat)
+  end subroutine test_preflight_gate4_electrostatic_forbidden
+
+  ! ------------------------------------------------------------------
+  ! Test Gate 5: Parameter bounds
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_preflight_gate5_parameter_bounds()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    integer :: err_stat
+    character(len=256) :: err_msg
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%length_z = -10.0_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(5, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%num_modes = 0
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(5, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%tolerance_purity = 1.2_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(5, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%alpha_rashba = -1.0_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(5, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%delta_zero = 0.0_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(5, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%chemical_potential_offset = ieee_value(0.0_dp, ieee_quiet_nan)
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(5, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%finite_solver = 'AUTO'
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(5, err_stat)
+  end subroutine test_preflight_gate5_parameter_bounds
+
+  ! ------------------------------------------------------------------
+  ! Test Gate 6: Critical field bracketing
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_preflight_gate6_bc_bracketing()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    integer :: err_stat
+    character(len=256) :: err_msg
+
+    ! Bc ~ 0.6202 T, so [0.0, 0.5] does not bracket Bc
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%b_x_end = 0.5_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(6, err_stat)
+
+    ! [1.0, 2.0] does not bracket Bc
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%b_x_start = 1.0_dp
+    cw_cfg%b_x_end = 2.0_dp
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(6, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%b_x_points = 10
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(6, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%b_x_start = ieee_value(0.0_dp, ieee_quiet_nan)
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(6, err_stat)
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    cw_cfg%b_x_end = ieee_value(0.0_dp, ieee_quiet_nan)
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(6, err_stat)
+  end subroutine test_preflight_gate6_bc_bracketing
+
+  ! ------------------------------------------------------------------
+  ! Test TOML parser integration with [topology.controlled_wire]
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_parse_controlled_wire_toml()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+
+    open(unit=99, file='input.toml', status='replace', action='write')
+    write(99, '(A)') 'confinement = "wire"'
+    write(99, '(A)') 'FDorder = 2'
+    write(99, '(A)') 'fd_step = 1'
+    write(99, '(A)') ''
+    write(99, '(A)') '[wave_vector]'
+    write(99, '(A)') 'mode = "k0"'
+    write(99, '(A)') 'max = 0.01'
+    write(99, '(A)') 'nsteps = 1'
+    write(99, '(A)') ''
+    write(99, '(A)') '[bands]'
+    write(99, '(A)') 'num_cb = 4'
+    write(99, '(A)') 'num_vb = 8'
+    write(99, '(A)') ''
+    write(99, '(A)') '[wire]'
+    write(99, '(A)') 'nx = 11'
+    write(99, '(A)') 'ny = 11'
+    write(99, '(A)') 'dx = 5.0'
+    write(99, '(A)') 'dy = 5.0'
+    write(99, '(A)') ''
+    write(99, '(A)') '[wire.geometry]'
+    write(99, '(A)') 'shape = "rectangle"'
+    write(99, '(A)') 'width = 55.0'
+    write(99, '(A)') 'height = 55.0'
+    write(99, '(A)') ''
+    write(99, '(A)') '[[region]]'
+    write(99, '(A)') 'material = "InAs"'
+    write(99, '(A)') 'inner = 0.0'
+    write(99, '(A)') 'outer = 100.0'
+    write(99, '(A)') ''
+    write(99, '(A)') '[solver]'
+    write(99, '(A)') 'method = "DENSE"'
+    write(99, '(A)') 'mode = "ENERGY"'
+    write(99, '(A)') 'emin = -0.93'
+    write(99, '(A)') 'emax = 2.30'
+    write(99, '(A)') ''
+    write(99, '(A)') '[bdg]'
+    write(99, '(A)') 'mu = 0.0'
+    write(99, '(A)') 'delta_0 = 0.0002'
+    write(99, '(A)') 'kz = 0.0'
+    write(99, '(A)') 'B_vec = [0.0, 0.0, 0.0]'
+    write(99, '(A)') 'g_factor = 15.0'
+    write(99, '(A)') ''
+    write(99, '(A)') '[topology]'
+    write(99, '(A)') 'mode = "bdg"'
+    write(99, '(A)') ''
+    write(99, '(A)') '[topology.controlled_wire]'
+    write(99, '(A)') 'length_z = 25000.0'
+    write(99, '(A)') 'a_z = 12.5'
+    write(99, '(A)') 'num_modes = 4'
+    write(99, '(A)') 'alpha_rashba = 0.25'
+    write(99, '(A)') 'delta_zero = 0.30'
+    write(99, '(A)') 'chemical_potential_offset = 0.60'
+    write(99, '(A)') 'g_star = 16.0'
+    write(99, '(A)') 'b_x_start = 0.1'
+    write(99, '(A)') 'b_x_end = 2.0'
+    write(99, '(A)') 'b_x_points = 201'
+    write(99, '(A)') 'tolerance_purity = 0.95'
+    write(99, '(A)') 'tolerance_zero_energy = 2.0e-6'
+    write(99, '(A)') 'finite_solver = "FEAST"'
+    close(99)
+
+    call read_config(cfg)
+    cw_cfg = get_controlled_wire_config()
+
+    @assertTrue(cw_cfg%enabled)
+    @assertFalse(cw_cfg%orbital_enabled)
+    @assertEqual(25000.0_dp, cw_cfg%length_z, tolerance=1.0e-9_dp)
+    @assertEqual(12.5_dp, cw_cfg%a_z, tolerance=1.0e-9_dp)
+    @assertEqual(4, cw_cfg%num_modes)
+    @assertEqual(0.25_dp, cw_cfg%alpha_rashba, tolerance=1.0e-9_dp)
+    @assertEqual(0.30_dp, cw_cfg%delta_zero, tolerance=1.0e-9_dp)
+    @assertEqual(0.60_dp, cw_cfg%chemical_potential_offset, tolerance=1.0e-9_dp)
+    @assertEqual(16.0_dp, cw_cfg%g_star, tolerance=1.0e-9_dp)
+    @assertEqual(0.1_dp, cw_cfg%b_x_start, tolerance=1.0e-9_dp)
+    @assertEqual(2.0_dp, cw_cfg%b_x_end, tolerance=1.0e-9_dp)
+    @assertEqual(201, cw_cfg%b_x_points)
+    @assertEqual(0.95_dp, cw_cfg%tolerance_purity, tolerance=1.0e-9_dp)
+    @assertEqual(2.0e-6_dp, cw_cfg%tolerance_zero_energy, tolerance=1.0e-12_dp)
+    @assertEqual('FEAST', cw_cfg%finite_solver)
+
+    close(unit=99, status='delete')
+  end subroutine test_parse_controlled_wire_toml
+
+  ! ------------------------------------------------------------------
+  ! The documented spelling must reach the fail-closed orbital gate.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_documented_orbital_enabled_true_is_rejected()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(toml_table), allocatable :: table
+    type(toml_table), pointer :: topo_tbl => null(), cw_tbl => null()
+    type(toml_error), allocatable :: parse_error
+    integer :: stat, err_stat
+    character(len=256) :: err_msg
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+
+    open(unit=99, file='input.toml', status='replace', action='write')
+    write(99, '(A)') '[topology.controlled_wire]'
+    write(99, '(A)') 'orbital_enabled = true'
+    close(99)
+
+    call toml_load(table, 'input.toml', error=parse_error)
+    @assertFalse(allocated(parse_error))
+    call get_value(table, 'topology', topo_tbl, requested=.true., stat=stat)
+    @assertEqual(0, stat)
+    call get_value(topo_tbl, 'controlled_wire', cw_tbl, requested=.true., stat=stat)
+    @assertEqual(0, stat)
+    call parse_controlled_wire_table(cw_tbl, cw_cfg)
+    @assertTrue(cw_cfg%orbital_enabled)
+
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(1, err_stat)
+
+    close(unit=99, status='delete')
+  end subroutine test_documented_orbital_enabled_true_is_rejected
+
+  ! ------------------------------------------------------------------
+  ! The legacy alias must be subject to the same fail-closed gate.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_legacy_orbital_true_is_rejected()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(toml_table), allocatable :: table
+    type(toml_table), pointer :: topo_tbl => null(), cw_tbl => null()
+    type(toml_error), allocatable :: parse_error
+    integer :: stat, err_stat
+    character(len=256) :: err_msg
+
+    call init_clean_preflight_configs(cfg, cw_cfg)
+    open(unit=99, file='input.toml', status='replace', action='write')
+    write(99, '(A)') '[topology.controlled_wire]'
+    write(99, '(A)') 'orbital = true'
+    close(99)
+
+    call toml_load(table, 'input.toml', error=parse_error)
+    @assertFalse(allocated(parse_error))
+    call get_value(table, 'topology', topo_tbl, requested=.true., stat=stat)
+    @assertEqual(0, stat)
+    call get_value(topo_tbl, 'controlled_wire', cw_tbl, requested=.true., stat=stat)
+    @assertEqual(0, stat)
+    call parse_controlled_wire_table(cw_tbl, cw_cfg)
+    @assertTrue(cw_cfg%orbital_enabled)
+    call validate_controlled_wire_preflight(cfg, cw_cfg, err_stat, err_msg)
+    @assertEqual(1, err_stat)
+
+    close(unit=99, status='delete')
+  end subroutine test_legacy_orbital_true_is_rejected
+
+  ! ------------------------------------------------------------------
+  ! Test reading the checked-in baseline regression config
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_parse_checked_in_baseline_config()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    character(len=512) :: line, cfg_path
+    integer :: io_stat
+    logical :: file_exists
+
+    cfg_path = 'tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
+    inquire(file=trim(cfg_path), exist=file_exists)
+    if (.not. file_exists) then
+      cfg_path = '../../tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
+    end if
+
+    ! Copy checked-in baseline config to input.toml
+    open(unit=98, file=trim(cfg_path), status='old', action='read')
+    open(unit=99, file='input.toml', status='replace', action='write')
+    do
+      read(98, '(A)', iostat=io_stat) line
+      if (io_stat /= 0) exit
+      write(99, '(A)') trim(line)
+    end do
+    close(98)
+    close(99)
+
+    call read_config(cfg)
+    cw_cfg = get_controlled_wire_config()
+
+    @assertTrue(cw_cfg%enabled)
+    @assertFalse(cw_cfg%orbital_enabled)
+    @assertEqual(20000.0_dp, cw_cfg%length_z, tolerance=1.0e-9_dp)
+    @assertEqual(100.0_dp, cw_cfg%a_z, tolerance=1.0e-9_dp)
+    @assertEqual(2, cw_cfg%num_modes)
+    @assertEqual(0.20_dp, cw_cfg%alpha_rashba, tolerance=1.0e-9_dp)
+    @assertEqual(0.20_dp, cw_cfg%delta_zero, tolerance=1.0e-9_dp)
+    @assertEqual(0.50_dp, cw_cfg%chemical_potential_offset, tolerance=1.0e-9_dp)
+    @assertEqual(15.0_dp, cw_cfg%g_star, tolerance=1.0e-9_dp)
+    @assertEqual(0.0_dp, cw_cfg%b_x_start, tolerance=1.0e-9_dp)
+    @assertEqual(1.5_dp, cw_cfg%b_x_end, tolerance=1.0e-9_dp)
+    @assertEqual(151, cw_cfg%b_x_points)
+    @assertEqual(0.90_dp, cw_cfg%tolerance_purity, tolerance=1.0e-9_dp)
+    @assertEqual(1.0e-6_dp, cw_cfg%tolerance_zero_energy, tolerance=1.0e-12_dp)
+    @assertEqual(-0.5_dp, cfg%solver%emin, tolerance=1.0e-12_dp)
+    @assertEqual(0.5_dp, cfg%solver%emax, tolerance=1.0e-12_dp)
+    call validate_semantic(cfg, 'topologicalAnalysis')
+
+    close(unit=99, status='delete')
+  end subroutine test_parse_checked_in_baseline_config
+
+  @test
+  subroutine test_controlled_config_resets_when_table_absent()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    character(len=512) :: line, cfg_path
+    integer :: io_stat
+    logical :: file_exists
+
+    call load_baseline_config(cfg, cw_cfg)
+    @assertTrue(cw_cfg%enabled)
+
+    cfg_path = 'tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
+    inquire(file=trim(cfg_path), exist=file_exists)
+    if (.not. file_exists) then
+      cfg_path = '../../tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
+    end if
+
+    open(unit=98, file=trim(cfg_path), status='old', action='read')
+    open(unit=99, file='input.toml', status='replace', action='write')
+    do
+      read(98, '(A)', iostat=io_stat) line
+      if (io_stat /= 0 .or. trim(line) == '[topology.controlled_wire]') exit
+      write(99, '(A)') trim(line)
+    end do
+    close(98)
+    close(99)
+
+    call read_config(cfg)
+    cw_cfg = get_controlled_wire_config()
+    @assertFalse(cw_cfg%enabled)
+
+    close(unit=99, status='delete')
+  end subroutine test_controlled_config_resets_when_table_absent
+
+  ! ------------------------------------------------------------------
+  ! Helper to load checked-in baseline config
+  ! ------------------------------------------------------------------
+  subroutine load_baseline_config(cfg, cw_cfg)
+    type(simulation_config), intent(out) :: cfg
+    type(controlled_wire_config_t), intent(out) :: cw_cfg
+    character(len=512) :: line, cfg_path
+    integer :: io_stat
+    logical :: file_exists
+
+    cfg_path = 'tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
+    inquire(file=trim(cfg_path), exist=file_exists)
+    if (.not. file_exists) then
+      cfg_path = '../../tests/regression/configs/wire_inas_controlled_majorana_stage1.toml'
+    end if
+
+    open(unit=98, file=trim(cfg_path), status='old', action='read')
+    open(unit=99, file='input.toml', status='replace', action='write')
+    do
+      read(98, '(A)', iostat=io_stat) line
+      if (io_stat /= 0) exit
+      write(99, '(A)') trim(line)
+    end do
+    close(98)
+    close(99)
+
+    call read_config(cfg)
+    cw_cfg = get_controlled_wire_config()
+    close(unit=99, status='delete')
+  end subroutine load_baseline_config
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 02: Transverse mode basis construction (Hermiticity,
+  ! Kramers degeneracy, CB purity, orthonormality, M0 diagonal)
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_mode_projection_basis_baseline()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, i, j
+    character(len=256) :: err_msg
+    complex(kind=dp) :: overlap
+
+    call load_baseline_config(cfg, cw_cfg)
+
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    if (err_stat /= 0) print *, 'DEBUG err_msg: ', trim(err_msg)
+    @assertEqual(0, err_stat)
+    @assertEqual(2, basis%num_modes)
+    @assertEqual(8 * 121, basis%ntot)
+
+    ! Tier 1 Gate 1: Hermiticity < 1.0e-12 eV
+    @assertLessThan(basis%hermiticity_residual, 1.0e-12_dp)
+
+    ! Tier 1 Gate 2: Kramers degeneracy < 1.0e-6 eV
+    @assertLessThan(basis%kramers_residual, 1.0e-6_dp)
+
+    ! Tier 1 Gate 3: CB purity >= 90%
+    @assertGreaterThan(basis%min_purity, 0.90_dp)
+
+    ! Check basis orthonormality: Phi^\dagger Phi = I_4
+    do j = 1, 2 * basis%num_modes
+      do i = 1, 2 * basis%num_modes
+        overlap = dot_product(basis%phi(:, i), basis%phi(:, j))
+        if (i == j) then
+          @assertEqual(1.0_dp, real(overlap, dp), tolerance=1.0e-12_dp)
+          @assertEqual(0.0_dp, aimag(overlap), tolerance=1.0e-12_dp)
+        else
+          @assertLessThan(abs(overlap), 1.0e-12_dp)
+        end if
+      end do
+    end do
+
+    ! Check M0 diagonal form: M0_ij = E_i * delta_ij
+    do j = 1, 2 * basis%num_modes
+      do i = 1, 2 * basis%num_modes
+        if (i == j) then
+          @assertEqual(basis%subband_energies(i), real(basis%m0(i, i), dp), tolerance=1.0e-12_dp)
+        else
+          @assertLessThan(abs(basis%m0(i, j)), 1.0e-12_dp)
+        end if
+      end do
+    end do
+
+    call free_mode_projection_basis(basis)
+  end subroutine test_mode_projection_basis_baseline
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 02: Synthetic Rashba splitting and Zeeman helical gap opening
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_projected_rashba_and_zeeman()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat
+    character(len=256) :: err_msg
+    real(kind=dp) :: evals(4), expected_gap, actual_gap
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    ! 1. Transverse Zeeman: Bx = 0.5 T, kz = 0 -> helical gap Delta_Z = 2 * g_star * mu_B * Bx
+    call solve_projected_normal_wire(basis, cw_cfg, 0.0_dp, 0.5_dp, evals)
+    expected_gap = 2.0_dp * cw_cfg%g_star * mu_B * 0.5_dp
+    actual_gap = evals(2) - evals(1)
+    @assertEqual(expected_gap, actual_gap, tolerance=1.0e-10_dp)
+
+    ! 2. Projected 1D Rashba: kz = 0.01 1/A, Bx = 0.0 T -> splitting 2 * alpha_R * kz
+    call solve_projected_normal_wire(basis, cw_cfg, 0.01_dp, 0.0_dp, evals)
+    expected_gap = 2.0_dp * cw_cfg%alpha_rashba * 0.01_dp
+    actual_gap = evals(2) - evals(1)
+    @assertEqual(expected_gap, actual_gap, tolerance=1.0e-10_dp)
+
+    call free_mode_projection_basis(basis)
+  end subroutine test_projected_rashba_and_zeeman
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 02: Mode-space normal dispersion matches full 8-band wire
+  ! within 0.10 meV over core |kz| <= 0.015 1/Angstrom and 0.50 meV over |kz| <= 0.02 1/Angstrom
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_mode_dispersion_agreement_with_full_8band()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat
+    character(len=256) :: err_msg
+    real(kind=dp) :: max_diff, max_diff_core
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    ! 1. Core wavevector range |kz| <= 0.015 1/A: agreement is within 0.10 meV = 1.0e-4 eV
+    call verify_mode_dispersion_agreement(cfg, cw_cfg, basis, max_diff_core, max_kz=0.015_dp, nkz=5)
+    @assertLessThan(max_diff_core, 1.0e-4_dp)
+
+    ! 2. Extended window |kz| <= 0.02 1/A: agreement is within 0.50 meV (bounded by Kane non-parabolicity)
+    call verify_mode_dispersion_agreement(cfg, cw_cfg, basis, max_diff, max_kz=0.02_dp, nkz=5)
+    @assertLessThan(max_diff, 5.0e-4_dp)
+
+    call free_mode_projection_basis(basis)
+  end subroutine test_mode_dispersion_agreement_with_full_8band
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 02: Mode refinement M = 4 doublets (8 states)
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_mode_projection_refinement_m4()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, m
+    character(len=256) :: err_msg
+
+    call load_baseline_config(cfg, cw_cfg)
+    cw_cfg%num_modes = 4
+
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    @assertEqual(4, basis%num_modes)
+
+    @assertLessThan(basis%hermiticity_residual, 1.0e-12_dp)
+    @assertLessThan(basis%kramers_residual, 1.0e-6_dp)
+    @assertGreaterThan(basis%min_purity, 0.90_dp)
+
+    ! Verify all 4 doublets are Kramers degenerate
+    do m = 1, 4
+      @assertLessThan(abs(basis%subband_energies(2*m - 1) - basis%subband_energies(2*m)), 1.0e-6_dp)
+    end do
+
+    call free_mode_projection_basis(basis)
+  end subroutine test_mode_projection_refinement_m4
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 03: Projected pairing operator fermionic antisymmetry,
+  ! zero diagonal, CB purity projection, and inter-doublet decoupling
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_projected_pairing_operator()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, i, dim_m
+    character(len=256) :: err_msg
+    real(kind=dp) :: delta_0
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    if (err_stat /= 0) print *, 'DEBUG pairing err: ', trim(err_msg)
+    @assertEqual(0, err_stat)
+
+    dim_m = 2 * basis%num_modes
+    delta_0 = cw_cfg%delta_zero * 1.0e-3_dp
+
+    ! 1. Fermionic antisymmetry ||Delta + Delta^T||_inf < 1.0e-12 eV
+    @assertLessThan(basis%pairing_antisym_residual, 1.0e-12_dp)
+
+    ! 2. Zero diagonal elements
+    do i = 1, dim_m
+      @assertLessThan(abs(basis%delta_mode(i, i)), 1.0e-12_dp)
+    end do
+
+    ! 3. Closed Kramers pairs preserve the declared full eight-band kernel.
+    ! CB-only purity does not reduce the amplitude of this full kernel.
+    do i=1,dim_m,2
+      @assertEqual(delta_0, abs(basis%delta_mode(i,i+1)), tolerance=1.0e-12_dp)
+    end do
+
+    ! 4. Negligible interband mixing between doublets (< 1.0e-4 * Delta0)
+    @assertLessThan(basis%max_interband_mixing, 1.0e-4_dp * delta_0)
+
+    call free_mode_projection_basis(basis)
+  end subroutine test_projected_pairing_operator
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 03: Nambu BdG assembly, exact trace cancellation,
+  ! and Hermiticity across k_z
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_bdg_hamiltonian_assembly_and_trace()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, dim_bdg, i, j
+    character(len=256) :: err_msg
+    real(kind=dp) :: trace_res, max_herm
+    complex(kind=dp), allocatable :: H_bdg(:,:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    dim_bdg = 4 * basis%num_modes
+    allocate(H_bdg(dim_bdg, dim_bdg))
+
+    ! Assemble at kz = 0.01 1/A, Bx = 0.4 T
+    call assemble_bulk_bdg_hamiltonian(basis, cw_cfg, 0.01_dp, 0.4_dp, H_bdg, trace_res)
+
+    ! 1. Trace cancellation |Tr(H_BdG)| < 1.0e-12 eV
+    @assertLessThan(trace_res, 1.0e-12_dp)
+
+    ! 2. Hermiticity ||H - H^dag||_inf < 1.0e-12 eV
+    max_herm = 0.0_dp
+    do j = 1, dim_bdg
+      do i = 1, dim_bdg
+        max_herm = max(max_herm, abs(H_bdg(i, j) - conjg(H_bdg(j, i))))
+      end do
+    end do
+    @assertLessThan(max_herm, 1.0e-12_dp)
+
+    deallocate(H_bdg)
+    call free_mode_projection_basis(basis)
+  end subroutine test_bdg_hamiltonian_assembly_and_trace
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 03: Cross-momenta PHS relation |E_n(kz) + E_{dim-n+1}(-kz)| < 1.0e-12 eV
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_bulk_bdg_cross_momenta_phs()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, nkz, dim_bdg, k
+    character(len=256) :: err_msg
+    real(kind=dp) :: phs_res
+    real(kind=dp), allocatable :: kz_grid(:), evals_out(:,:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    nkz = 21
+    dim_bdg = 4 * basis%num_modes
+    allocate(kz_grid(nkz), evals_out(nkz, dim_bdg))
+    do k = 1, nkz
+      kz_grid(k) = -0.02_dp + real(k - 1, dp) * (0.04_dp / real(nkz - 1, dp))
+    end do
+
+    call solve_bulk_bdg_dispersion(basis, cw_cfg, 0.4_dp, kz_grid, evals_out, phs_res=phs_res)
+
+    ! Assert cross-momenta PHS symmetry < 1.0e-12 eV
+    @assertLessThan(phs_res, 1.0e-12_dp)
+
+    deallocate(kz_grid, evals_out)
+    call free_mode_projection_basis(basis)
+  end subroutine test_bulk_bdg_cross_momenta_phs
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 03: Gamma-point gap closure at B_c = sqrt(dmu^2 + D0^2) / (g* mu_B)
+  ! and gap re-opening for B > B_c
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_bulk_bdg_analytical_bc_gap_closure()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, nkz, dim_bdg
+    character(len=256) :: err_msg
+    real(kind=dp) :: bc, gap_gamma_zero, gap_gamma_bc, gap_gamma_above
+    real(kind=dp) :: e_min_above, kz_star_above
+    real(kind=dp), allocatable :: kz_grid(:), evals_out(:,:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    bc = compute_analytical_bc(cw_cfg)  ! ~ 0.620227 T
+
+    nkz = 31
+    dim_bdg = 4 * basis%num_modes
+    allocate(kz_grid(nkz), evals_out(nkz, dim_bdg))
+    do err_stat = 1, nkz
+      kz_grid(err_stat) = -0.02_dp + real(err_stat - 1, dp) * (0.04_dp / real(nkz - 1, dp))
+    end do
+
+    ! 1. At Bx = 0: gap is open ~ 2 * sqrt(dmu^2 + D0^2) ~ 1.077 meV = 1.077e-3 eV
+    call solve_bulk_bdg_dispersion(basis, cw_cfg, 0.0_dp, kz_grid, evals_out, e_gap_gamma=gap_gamma_zero)
+    @assertGreaterThan(gap_gamma_zero, 1.0e-3_dp)
+
+    ! 2. At nominal Bc: Gamma-point gap closes to < 5.0e-6 eV (bounded by Kane CB-purity reduction)
+    call solve_bulk_bdg_dispersion(basis, cw_cfg, bc, kz_grid, evals_out, e_gap_gamma=gap_gamma_bc)
+    @assertLessThan(gap_gamma_bc, 5.0e-6_dp)
+
+    ! At exact mode Bc: gap closes to machine precision < 1.0e-10 eV
+    call solve_bulk_bdg_dispersion(basis, cw_cfg, &
+      sqrt((cw_cfg%chemical_potential_offset * 1.0e-3_dp)**2 + abs(basis%delta_mode(1, 2))**2) / (cw_cfg%g_star * mu_B), &
+      kz_grid, evals_out, e_gap_gamma=gap_gamma_bc)
+    @assertLessThan(gap_gamma_bc, 1.0e-10_dp)
+
+    ! 3. At Bx = 1.0 T (> Bc): Gamma-point gap reopens, and global minimum gap migrates to finite kz*
+    call solve_bulk_bdg_dispersion(basis, cw_cfg, 1.0_dp, kz_grid, evals_out, &
+                                   e_gap_gamma=gap_gamma_above, e_bulk_min=e_min_above, kz_star=kz_star_above)
+    @assertGreaterThan(gap_gamma_above, 2.0e-4_dp)
+    @assertGreaterThan(kz_star_above, 1.0e-4_dp)
+
+    deallocate(kz_grid, evals_out)
+    call free_mode_projection_basis(basis)
+  end subroutine test_bulk_bdg_analytical_bc_gap_closure
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 03: Emission of bulk_bdg_dispersion.dat and bulk_bdg_spectral.dat
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_bulk_bdg_artifact_emission()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, nkz, dim_bdg, k
+    character(len=256) :: err_msg
+    logical :: disp_exists, spec_exists
+    real(kind=dp), allocatable :: kz_grid(:), evals_out(:,:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    nkz = 11
+    dim_bdg = 4 * basis%num_modes
+    allocate(kz_grid(nkz), evals_out(nkz, dim_bdg))
+    do k = 1, nkz
+      kz_grid(k) = -0.01_dp + real(k - 1, dp) * (0.02_dp / real(nkz - 1, dp))
+    end do
+
+    call solve_bulk_bdg_dispersion(basis, cw_cfg, 0.4_dp, kz_grid, evals_out)
+
+    call write_bulk_bdg_dispersion_file('output/bulk_bdg_dispersion.dat', kz_grid, evals_out, cw_cfg)
+    call write_bulk_bdg_spectral_file('output/bulk_bdg_spectral.dat', kz_grid, evals_out, cw_cfg, &
+                                      e_min=-0.001_dp, e_max=0.001_dp, de=0.0002_dp)
+
+    inquire(file='output/bulk_bdg_dispersion.dat', exist=disp_exists)
+    inquire(file='output/bulk_bdg_spectral.dat', exist=spec_exists)
+
+    @assertTrue(disp_exists)
+    @assertTrue(spec_exists)
+
+    deallocate(kz_grid, evals_out)
+    call free_mode_projection_basis(basis)
+  end subroutine test_bulk_bdg_artifact_emission
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 04: Unitary Majorana basis transformation and exact
+  ! skew-symmetrization of H_Maj at TRIM
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_majorana_transformation_skew_symmetry()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, dim_bdg, dim_m, i, j
+    character(len=256) :: err_msg
+    real(kind=dp) :: max_asym, max_real_part, max_herm, diff_block
+    complex(kind=dp), allocatable :: H_bdg(:,:), H_maj(:,:), H_e(:,:)
+    real(kind=dp), allocatable :: A_maj(:,:), A_block(:,:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    dim_m = 2 * basis%num_modes
+    dim_bdg = 2 * dim_m
+    allocate(H_bdg(dim_bdg, dim_bdg), H_maj(dim_bdg, dim_bdg), A_maj(dim_bdg, dim_bdg))
+    allocate(H_e(dim_m, dim_m), A_block(dim_bdg, dim_bdg))
+
+    ! Assemble at kz = 0.0, Bx = 0.4 T
+    call assemble_bulk_bdg_hamiltonian(basis, cw_cfg, 0.0_dp, 0.4_dp, H_bdg)
+
+    ! Unitary transformation to Majorana basis
+    call transform_to_majorana_basis(H_bdg, H_maj, A_maj)
+
+    ! 1. Hermiticity of H_maj
+    max_herm = 0.0_dp
+    do j = 1, dim_bdg
+      do i = 1, dim_bdg
+        max_herm = max(max_herm, abs(H_maj(i, j) - conjg(H_maj(j, i))))
+      end do
+    end do
+    @assertLessThan(max_herm, 1.0e-12_dp)
+
+    ! 2. Purely imaginary H_maj at TRIM: ||Re(H_maj)||_inf < 1.0e-12 eV
+    max_real_part = maxval(abs(real(H_maj, dp)))
+    @assertLessThan(max_real_part, 1.0e-12_dp)
+
+    ! 3. Exact skew-symmetry of A_maj: ||A_maj + A_maj^T||_inf < 1.0e-12 eV
+    max_asym = maxval(abs(A_maj + transpose(A_maj)))
+    @assertLessThan(max_asym, 1.0e-12_dp)
+
+    ! 4. Zero diagonal elements
+    do i = 1, dim_bdg
+      @assertLessThan(abs(A_maj(i, i)), 1.0e-12_dp)
+    end do
+
+    ! 5. Direct block formula matches unitary transformation
+    H_e = H_bdg(1:dim_m, 1:dim_m)
+    call construct_skew_majorana_matrix(H_e, basis%delta_mode, A_block)
+    diff_block = maxval(abs(A_maj - A_block))
+    @assertLessThan(diff_block, 1.0e-12_dp)
+
+    deallocate(H_bdg, H_maj, A_maj, H_e, A_block)
+    call free_mode_projection_basis(basis)
+  end subroutine test_majorana_transformation_skew_symmetry
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 04: Full-space class-D Pfaffian invariant M = sgn[Pf(0)*Pf(pi/a_z)]
+  ! flips precisely across analytical critical field B_c
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_class_d_pfaffian_invariant_flip()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, m_inv
+    character(len=256) :: err_msg
+    real(kind=dp) :: bc, pf_0, pf_pi
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    bc = compute_analytical_bc(cw_cfg)  ! ~ 0.620227 T
+
+    ! 1. Sub-critical regime Bx = 0.2 T < Bc -> Trivial phase M = +1
+    m_inv = compute_class_d_pfaffian(basis, cw_cfg, 0.2_dp, pf_0_out=pf_0, pf_pi_out=pf_pi)
+    @assertEqual(1, m_inv)
+    @assertGreaterThan(pf_0 * pf_pi, 0.0_dp)
+
+    ! 2. Deep topological regime Bx = 1.0 T > Bc -> Topological phase M = -1
+    m_inv = compute_class_d_pfaffian(basis, cw_cfg, 1.0_dp, pf_0_out=pf_0, pf_pi_out=pf_pi)
+    @assertEqual(-1, m_inv)
+    @assertLessThan(pf_0 * pf_pi, 0.0_dp)
+
+    ! 3. Sharp transition bracket [0.60 T, 0.64 T] across Bc ~ 0.6202 T
+    m_inv = compute_class_d_pfaffian(basis, cw_cfg, 0.60_dp)
+    @assertEqual(1, m_inv)
+
+    m_inv = compute_class_d_pfaffian(basis, cw_cfg, 0.64_dp)
+    @assertEqual(-1, m_inv)
+
+    call free_mode_projection_basis(basis)
+  end subroutine test_class_d_pfaffian_invariant_flip
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 04: Continuous minigap tracking and migration to finite
+  ! k_z^\star > 0 for B > B_c in sweep
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_bulk_bdg_minigap_sweep_and_migration()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, nb, ib
+    character(len=256) :: err_msg
+    logical :: file_exists
+    real(kind=dp) :: bc
+    real(kind=dp), allocatable :: b_arr(:), egap0_arr(:), emin_arr(:), kzstar_arr(:)
+    integer, allocatable :: m_arr(:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    bc = compute_analytical_bc(cw_cfg)
+
+    nb = 11
+    allocate(b_arr(nb), egap0_arr(nb), emin_arr(nb), kzstar_arr(nb), m_arr(nb))
+
+    call sweep_bulk_bdg_minigap(basis, cw_cfg, 'output/bulk_bdg_minigap_sweep.dat', &
+                                b_start=0.0_dp, b_end=1.2_dp, n_b=nb, nkz=31, &
+                                b_arr=b_arr, egap0_arr=egap0_arr, emin_arr=emin_arr, &
+                                kzstar_arr=kzstar_arr, m_arr=m_arr)
+
+    inquire(file='output/bulk_bdg_minigap_sweep.dat', exist=file_exists)
+    @assertTrue(file_exists)
+
+    ! Verify topological invariant and minigap behavior across the sweep:
+    ! 1. Trivial phase M = +1 for B < Bc; Topological phase M = -1 for B > Bc
+    do ib = 1, nb
+      if (b_arr(ib) < bc - 0.05_dp) then
+        @assertEqual(1, m_arr(ib))
+      else if (b_arr(ib) > bc + 0.05_dp) then
+        @assertEqual(-1, m_arr(ib))
+      end if
+    end do
+
+    ! 2. Near Bc (B ~ 0.48 - 0.60 T), the gap closing is centered at Gamma: kz* == 0.0
+    do ib = 1, nb
+      if (abs(b_arr(ib) - bc) < 0.15_dp .and. b_arr(ib) <= bc) then
+        @assertEqual(0.0_dp, kzstar_arr(ib), tolerance=1.0e-8_dp)
+      end if
+    end do
+
+    ! 3. Deep in topological regime (B >= 0.96 T), minigap migrates to finite kz* > 0.002 1/A
+    do ib = 1, nb
+      if (b_arr(ib) >= 0.95_dp) then
+        @assertGreaterThan(kzstar_arr(ib), 0.002_dp)
+      end if
+    end do
+
+    ! 4. The global minigap achieves its sharp minimum across the sweep near Bc
+    @assertLessThan(minval(emin_arr), 5.0e-5_dp)
+
+    deallocate(b_arr, egap0_arr, emin_arr, kzstar_arr, m_arr)
+    call free_mode_projection_basis(basis)
+  end subroutine test_bulk_bdg_minigap_sweep_and_migration
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 05: Block-tridiagonal finite wire assembly, exact Hermiticity,
+  ! exact particle-hole antisymmetry, and sparsity structure
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_finite_wire_contact_ldos_regions_and_rejection()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    type(real_interval_t) :: left_ldos,center_ldos,right_ldos,bad_ldos
+    real(dp), allocatable :: energies(:),ref_left(:),ref_center(:),ref_right(:)
+    integer :: err_stat,status,ie
+    character(len=256) :: err_msg
+
+    call load_baseline_config(cfg,cw_cfg)
+    call build_mode_projection_basis(cfg,cw_cfg,basis,err_stat,err_msg)
+    @assertEqual(0,err_stat)
+    call build_projected_pairing(basis,cw_cfg,err_stat,err_msg)
+    @assertEqual(0,err_stat)
+    cw_cfg%finite_solver='FEAST'
+    energies=[-1.0e-4_dp,0.0_dp,1.0e-4_dp]
+    call compute_finite_wire_ldos(basis,cw_cfg,0.631_dp,energies,ref_left,ref_center,ref_right, &
+      broadening=1.0e-5_dp,n_z_in=41,a_z_in=100.0_dp)
+    do ie=1,size(energies)
+      call diagnose_finite_wire_contact_ldos(basis,cw_cfg,0.631_dp,100.0_dp,41,energies(ie), &
+        1.0e-5_dp,'left',left_ldos,status)
+      @assertEqual(0,status)
+      @assertTrue(left_ldos%lo<=ref_left(ie).and.ref_left(ie)<=left_ldos%hi)
+      call diagnose_finite_wire_contact_ldos(basis,cw_cfg,0.631_dp,100.0_dp,41,energies(ie), &
+        1.0e-5_dp,'center',center_ldos,status)
+      @assertEqual(0,status)
+      @assertTrue(center_ldos%lo<=ref_center(ie).and.ref_center(ie)<=center_ldos%hi)
+      call diagnose_finite_wire_contact_ldos(basis,cw_cfg,0.631_dp,100.0_dp,41,energies(ie), &
+        1.0e-5_dp,'right',right_ldos,status)
+      @assertEqual(0,status)
+      @assertTrue(right_ldos%lo<=ref_right(ie).and.ref_right(ie)<=right_ldos%hi)
+    end do
+    call diagnose_finite_wire_contact_ldos(basis,cw_cfg,0.631_dp,100.0_dp,41,1.0e-4_dp, &
+      1.0e-5_dp,'bad',bad_ldos,status)
+    @assertNotEqual(0,status)
+    @assertFalse(bad_ldos%lo<=bad_ldos%hi)
+    call diagnose_finite_wire_contact_ldos(basis,cw_cfg,0.631_dp,100.0_dp,41,1.0e-4_dp, &
+      0.0_dp,'left',bad_ldos,status)
+    @assertNotEqual(0,status)
+    @assertFalse(bad_ldos%lo<=bad_ldos%hi)
+  end subroutine test_finite_wire_contact_ldos_regions_and_rejection
+
+  @test
+  subroutine test_finite_wire_default_grid_matches_declared_geometry()
+    type(controlled_wire_config_t) :: cw_cfg
+    integer :: nz
+    real(kind=dp) :: az
+
+    cw_cfg = controlled_wire_config_t()
+    cw_cfg%length_z = 20000.0_dp
+    ! This resolver check avoids allocating the nominal dense matrix while
+    ! pinning the production default geometry.
+    call resolve_finite_wire_grid(cw_cfg, n_z_out=nz, a_z_out=az)
+    @assertEqual(200, nz)
+    @assertEqual(100.0_dp, az, tolerance=1.0e-12_dp)
+  end subroutine test_finite_wire_default_grid_matches_declared_geometry
+
+  ! Direct tests of the selected-field witness predicate.
+  @test
+  subroutine test_selected_field_lattice_witness_valid_exact()
+    type(real_interval_t) :: gap
+    gap = real_interval_t(lo=0.01_dp, hi=0.02_dp)
+    call check_lattice_witness_valid(.true., -1, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    call check_lattice_witness_valid(.false., 0, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    call check_lattice_witness_valid(.false., 1, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    call check_lattice_witness_valid(.false., -1, 1, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 1, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    gap = real_interval_t(lo=0.0_dp, hi=0.02_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    gap = real_interval_t(lo=-0.01_dp, hi=0.02_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    gap = real_interval_t(lo=0.02_dp, hi=0.01_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    gap = real_interval_t(lo=ieee_value(0.0_dp, ieee_quiet_nan), hi=0.02_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    gap = real_interval_t(lo=0.01_dp, hi=ieee_value(0.0_dp, ieee_positive_inf))
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, 100.0_dp)
+    gap = real_interval_t(lo=0.01_dp, hi=0.02_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, ieee_value(0.0_dp, ieee_quiet_nan), &
+      100.0_dp, 0.631_dp, 100.0_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, &
+      ieee_value(0.0_dp, ieee_positive_inf), 0.631_dp, 100.0_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 100.0_dp, &
+      ieee_value(0.0_dp, ieee_positive_inf), 100.0_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 100.0_dp, &
+      0.631_dp, ieee_value(0.0_dp, ieee_quiet_nan))
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 0.0_dp, 0.631_dp, 100.0_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, 100.0_dp, 0.631_dp, -100.0_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, nearest(0.631_dp, 1.0_dp), &
+      100.0_dp, 0.631_dp, 100.0_dp)
+    call check_lattice_witness_valid(.false., -1, 0, 0, gap, 0.631_dp, nearest(100.0_dp, 1.0_dp), &
+      0.631_dp, 100.0_dp)
+  end subroutine test_selected_field_lattice_witness_valid_exact
+
+  @test
+  subroutine test_selected_lattice_ldos_half_window_contract()
+    integer, parameter :: q = selected_real_kind(30)
+    type(real_interval_t) :: gap
+    real(dp) :: window_a, window_b
+    logical :: valid
+
+    gap = real_interval_t(lo=1.0e-4_dp, hi=2.0e-4_dp)
+    call selected_lattice_ldos_half_window(gap, 0, window_a, valid)
+    @assertTrue(valid)
+    @assertTrue(real(window_a, q) >= real(gap%hi, q) * 0.5_q)
+    gap%lo = 1.5e-4_dp
+    call selected_lattice_ldos_half_window(gap, 0, window_b, valid)
+    @assertTrue(valid)
+    @assertEqual(window_a, window_b)
+
+    gap = real_interval_t(lo=0.01_dp, hi=0.01_dp)
+    call selected_lattice_ldos_half_window(gap, 0, window_a, valid)
+    @assertTrue(valid)
+    @assertEqual(5.0e-4_dp, window_a)
+    gap = real_interval_t(lo=tiny(1.0_dp), hi=tiny(1.0_dp))
+    gap%lo = nearest(0.0_dp, 1.0_dp)
+    gap%hi = nearest(0.0_dp, 1.0_dp)
+    call selected_lattice_ldos_half_window(gap, 0, window_a, valid)
+    @assertTrue(valid)
+    @assertTrue(window_a > 0.0_dp)
+
+    call selected_lattice_ldos_half_window(gap, 1, window_a, valid)
+    @assertFalse(valid)
+    @assertEqual(0.0_dp, window_a)
+    gap = real_interval_t(lo=0.02_dp, hi=0.01_dp)
+    call selected_lattice_ldos_half_window(gap, 0, window_a, valid)
+    @assertFalse(valid)
+    @assertEqual(0.0_dp, window_a)
+    gap = real_interval_t(lo=0.0_dp, hi=0.01_dp)
+    call selected_lattice_ldos_half_window(gap, 0, window_a, valid)
+    @assertFalse(valid)
+    @assertEqual(0.0_dp, window_a)
+    gap = real_interval_t(lo=ieee_value(0.0_dp, ieee_quiet_nan), hi=0.01_dp)
+    call selected_lattice_ldos_half_window(gap, 0, window_a, valid)
+    @assertFalse(valid)
+    @assertEqual(0.0_dp, window_a)
+    gap = real_interval_t(lo=0.01_dp, hi=ieee_value(0.0_dp, ieee_positive_inf))
+    call selected_lattice_ldos_half_window(gap, 0, window_a, valid)
+    @assertFalse(valid)
+    @assertEqual(0.0_dp, window_a)
+  end subroutine test_selected_lattice_ldos_half_window_contract
+
+  subroutine check_lattice_witness_valid(expected, candidate, trim_status, gap_status, gap, &
+      witness_bx, witness_az, target_bx, target_az)
+    logical, intent(in) :: expected
+    integer, intent(in) :: candidate, trim_status, gap_status
+    type(real_interval_t), intent(in) :: gap
+    real(dp), intent(in) :: witness_bx, witness_az, target_bx, target_az
+    logical :: actual
+    actual = selected_field_lattice_witness_valid(candidate, trim_status, gap_status, gap, &
+      witness_bx, witness_az, target_bx, target_az)
+    @assertEqual(expected, actual)
+  end subroutine check_lattice_witness_valid
+
+  ! Adapter coverage uses the unchanged physical two-site FEAST block extractor.
+  @test
+  subroutine test_selected_field_lattice_diagnostic_uses_physical_blocks()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    type(real_interval_t) :: gap_a, gap_b
+    integer :: err_stat, candidate_a, candidate_b, trim_a, trim_b, gap_status_a, gap_status_b
+    integer :: evals_a, evals_b
+    character(len=256) :: err_msg
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call diagnose_selected_field_lattice(basis, cw_cfg, 0.45_dp, 200.0_dp, candidate_a, gap_a, &
+      evals_a, trim_a, gap_status_a)
+    call diagnose_selected_field_lattice(basis, cw_cfg, 0.631_dp, 100.0_dp, candidate_b, gap_b, &
+      evals_b, trim_b, gap_status_b)
+    @assertEqual(0, trim_a)
+    @assertEqual(0, trim_b)
+    @assertTrue(abs(candidate_a) == 1)
+    @assertTrue(abs(candidate_b) == 1)
+    @assertEqual(0, gap_status_a)
+    @assertEqual(0, gap_status_b)
+    @assertTrue(gap_a%lo > 0.0_dp .and. gap_a%lo <= gap_a%hi)
+    @assertTrue(gap_b%lo > 0.0_dp .and. gap_b%lo <= gap_b%hi)
+    @assertTrue(evals_a > 0 .and. evals_a <= 4097)
+    @assertTrue(evals_b > 0 .and. evals_b <= 4097)
+  end subroutine test_selected_field_lattice_diagnostic_uses_physical_blocks
+
+  @test
+  subroutine test_selected_field_lattice_diagnostic_budget_fails_closed()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    type(real_interval_t) :: gap
+    integer :: err_stat, candidate, trim_status, gap_status, evaluations
+    character(len=256) :: err_msg
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call diagnose_selected_field_lattice(basis, cw_cfg, 0.631_dp, 100.0_dp, candidate, gap, &
+      evaluations, trim_status, gap_status, max_evaluations=3)
+    @assertEqual(0, trim_status)
+    @assertTrue(abs(candidate) == 1)
+    @assertEqual(3, gap_status)
+    @assertEqual(3, evaluations)
+    @assertFalse(gap%lo > 0.0_dp .and. gap%lo <= gap%hi)
+  end subroutine test_selected_field_lattice_diagnostic_budget_fails_closed
+
+  @test
+  subroutine test_selected_field_lattice_witness_roundtrips_binary64()
+    type(real_interval_t) :: gap
+    real(dp) :: bx, az, lo, hi, got
+    integer :: u, ios, candidate, evals, trim_status, gap_status, eq
+    logical :: saw_lower, saw_upper, saw_field, saw_pitch
+    character(len=256) :: line
+
+    bx = nearest(0.631_dp, 1.0_dp)
+    az = nearest(100.0_dp, -1.0_dp)
+    lo = nearest(1.0e-300_dp, 1.0_dp)
+    hi = nearest(lo, 1.0_dp)
+    gap = real_interval_t(lo=lo, hi=hi)
+    call write_selected_field_lattice_witness('selected_lattice_roundtrip.tmp', bx, az, 1, gap, 7, 0, 0)
+    open(newunit=u, file='selected_lattice_roundtrip.tmp', status='old', action='read')
+    saw_field = .false.
+    saw_pitch = .false.
+    saw_lower = .false.
+    saw_upper = .false.
+    do
+      read(u, '(A)', iostat=ios) line
+      if (ios /= 0) exit
+      eq = index(line, '=')
+      if (eq == 0) cycle
+      select case (trim(line(:eq-1)))
+      case ('selected_field_T')
+        read(line(eq+1:), *, iostat=ios) got
+        @assertEqual(0, ios)
+        @assertTrue(got == bx)
+        saw_field = .true.
+      case ('pitch_A')
+        read(line(eq+1:), *, iostat=ios) got
+        @assertEqual(0, ios)
+        @assertTrue(got == az)
+        saw_pitch = .true.
+      case ('gap_lower_eV')
+        read(line(eq+1:), *, iostat=ios) got
+        @assertEqual(0, ios)
+        @assertTrue(got == lo)
+        saw_lower = .true.
+      case ('gap_upper_eV')
+        read(line(eq+1:), *, iostat=ios) got
+        @assertEqual(0, ios)
+        @assertTrue(got == hi)
+        saw_upper = .true.
+      case ('trim_candidate')
+        @assertTrue(trim(line(eq+1:)) == ' 1')
+      case ('trim_status')
+        @assertTrue(trim(line(eq+1:)) == ' 0')
+      case ('gap_valid')
+        @assertTrue(trim(line(eq+1:)) == ' T')
+      case ('gap_status')
+        @assertTrue(trim(line(eq+1:)) == ' 0')
+      case ('evaluation_count')
+        @assertTrue(trim(line(eq+1:)) == ' 7')
+      end select
+    end do
+    close(u, status='delete')
+    @assertTrue(saw_field .and. saw_pitch .and. saw_lower .and. saw_upper)
+
+    gap = real_interval_t()
+    call write_selected_field_lattice_witness('selected_lattice_roundtrip.tmp', bx, az, -1, gap, 3, 0, 3)
+    open(newunit=u, file='selected_lattice_roundtrip.tmp', status='old', action='read')
+    read(u, '(A)') line
+    @assertTrue(index(line, 'selected_field_T = ') == 1)
+    read(u, '(A)') line
+    @assertTrue(index(line, 'pitch_A = ') == 1)
+    read(u, '(A)') line
+    @assertTrue(trim(line) == 'trim_candidate = -1')
+    read(u, '(A)') line
+    @assertTrue(trim(line) == 'trim_status = 0')
+    read(u, '(A)') line
+    @assertTrue(trim(line) == 'gap_valid = F')
+    read(u, '(A)') line
+    @assertTrue(trim(line) == 'gap_status = 3')
+    read(u, '(A)') line
+    @assertTrue(trim(line) == 'gap_lower_eV = inconclusive')
+    read(u, '(A)') line
+    @assertTrue(trim(line) == 'gap_upper_eV = inconclusive')
+    close(u, status='delete')
+  end subroutine test_selected_field_lattice_witness_roundtrips_binary64
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 05: Certified nominal-geometry operating point at Bx=0.631 T.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_finite_wire_nominal_certified_operating_point()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, nz, dim_m, dim_bdg, j, k, r1
+    character(len=256) :: err_msg
+    real(kind=dp) :: az, e_zero, isolation, loc_l, loc_r, eh_bal, pol_m
+    real(kind=dp) :: xi_res_l, xi_res_r, xi_res_state, pivot_l, pivot_r, pivot_score
+    complex(kind=dp), allocatable :: gamma_l(:), gamma_r(:), xi_gamma(:)
+    complex(kind=dp), allocatable :: gamma_l_flipped(:), gamma_r_flipped(:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call resolve_finite_wire_grid(cw_cfg, n_z_out=nz, a_z_out=az)
+    @assertEqual(200, nz)
+    @assertEqual(100.0_dp, az, tolerance=1.0e-12_dp)
+    dim_m = 2 * basis%num_modes
+    dim_bdg = 2 * dim_m
+
+    call solve_finite_wire_majorana(basis, cw_cfg, Bx=0.631_dp, &
+                                    gamma_L_out=gamma_l, gamma_R_out=gamma_r, &
+                                    e_zero_max=e_zero, gap_isolation=isolation, &
+                                    loc_left=loc_l, loc_right=loc_r, &
+                                    eh_balance_max=eh_bal, pol_m_half=pol_m, xi_residual_max=xi_res_state, &
+                                    out_spectrum=.false., &
+                                    out_profiles=.false.)
+    allocate(xi_gamma(size(gamma_l)))
+    do j = 1, nz
+      r1 = (j - 1) * dim_bdg + 1
+      xi_gamma(r1:r1 + dim_m - 1) = conjg(gamma_l(r1 + dim_m:j * dim_bdg))
+      xi_gamma(r1 + dim_m:j * dim_bdg) = conjg(gamma_l(r1:r1 + dim_m - 1))
+    end do
+    xi_res_l = maxval(abs(xi_gamma - gamma_l))
+    @assertLessThan(xi_res_state, 1.0e-12_dp)
+    @assertEqual(xi_res_state, xi_res_l, tolerance=1.0e-14_dp)
+    do j = 1, nz
+      r1 = (j - 1) * dim_bdg + 1
+      xi_gamma(r1:r1 + dim_m - 1) = conjg(gamma_r(r1 + dim_m:j * dim_bdg))
+      xi_gamma(r1 + dim_m:j * dim_bdg) = conjg(gamma_r(r1:r1 + dim_m - 1))
+    end do
+    xi_res_r = maxval(abs(xi_gamma - gamma_r))
+
+    ! The canonical sign convention chooses the largest electron-sector
+    ! real/imaginary quadrature and requires its signed value to be positive.
+    pivot_l = 0.0_dp
+    pivot_r = 0.0_dp
+    pivot_score = -1.0_dp
+    do j = 1, nz
+      r1 = (j - 1) * dim_bdg + 1
+      do k = 0, dim_m - 1
+        if (abs(real(gamma_l(r1 + k), dp)) > pivot_score) then
+          pivot_score = abs(real(gamma_l(r1 + k), dp))
+          pivot_l = real(gamma_l(r1 + k), dp)
+        end if
+        if (abs(aimag(gamma_l(r1 + k))) > pivot_score) then
+          pivot_score = abs(aimag(gamma_l(r1 + k)))
+          pivot_l = aimag(gamma_l(r1 + k))
+        end if
+      end do
+    end do
+    pivot_score = -1.0_dp
+    do j = 1, nz
+      r1 = (j - 1) * dim_bdg + 1
+      do k = 0, dim_m - 1
+        if (abs(real(gamma_r(r1 + k), dp)) > pivot_score) then
+          pivot_score = abs(real(gamma_r(r1 + k), dp))
+          pivot_r = real(gamma_r(r1 + k), dp)
+        end if
+        if (abs(aimag(gamma_r(r1 + k))) > pivot_score) then
+          pivot_score = abs(aimag(gamma_r(r1 + k)))
+          pivot_r = aimag(gamma_r(r1 + k))
+        end if
+      end do
+    end do
+
+    ! Certified nominal operating point: Bx=0.631 T.
+    @assertLessThan(e_zero, 1.0e-6_dp)
+    @assertGreaterThan(isolation, 100.0_dp)
+    @assertGreaterThan(loc_l, 0.95_dp)
+    @assertGreaterThan(loc_r, 0.95_dp)
+    @assertLessThan(eh_bal, 1.0e-12_dp)
+    @assertLessThan(xi_res_l, 1.0e-12_dp)
+    @assertLessThan(xi_res_r, 1.0e-12_dp)
+    @assertGreaterThan(pivot_l, 0.0_dp)
+    @assertGreaterThan(pivot_r, 0.0_dp)
+
+    ! Inject the only gauge change that preserves Xi-self-conjugacy: gamma -> -gamma.
+    allocate(gamma_l_flipped(size(gamma_l)), gamma_r_flipped(size(gamma_r)))
+    gamma_l_flipped = -gamma_l
+    gamma_r_flipped = -gamma_r
+    call canonicalize_majorana_sign(gamma_l_flipped, dim_m)
+    call canonicalize_majorana_sign(gamma_r_flipped, dim_m)
+    @assertEqual(0.0_dp, maxval(abs(gamma_l_flipped - gamma_l)), tolerance=1.0e-12_dp)
+    @assertEqual(0.0_dp, maxval(abs(gamma_r_flipped - gamma_r)), tolerance=1.0e-12_dp)
+
+    deallocate(gamma_l, gamma_r, xi_gamma, gamma_l_flipped, gamma_r_flipped)
+    call free_mode_projection_basis(basis)
+  end subroutine test_finite_wire_nominal_certified_operating_point
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 05: Block-tridiagonal finite wire assembly, exact Hermiticity,
+  ! exact particle-hole antisymmetry, and sparsity structure
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_finite_wire_assembly_hermiticity_and_phs()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, nz, dim_m, dim_bdg, n_wire
+    character(len=256) :: err_msg
+    real(kind=dp) :: herm_res, phs_res, herm_small, direct_herm_small
+    complex(kind=dp), allocatable :: H_wire(:,:), H_small(:,:), H_small_no_res(:,:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    ! Nominal finite-wire geometry: length_z=20000 A, a_z=100 A, n_z=200.
+    nz = 200
+    dim_m = 2 * basis%num_modes
+    dim_bdg = 2 * dim_m
+    n_wire = nz * dim_bdg
+
+    call assemble_finite_wire_hamiltonian(basis, cw_cfg, Bx=1.0_dp, H_wire=H_wire, &
+                                          n_z_in=nz, hermiticity_res=herm_res, phs_res=phs_res)
+
+    ! 1. Dimension is 4*num_modes*n_z = 1600 x 1600 for this fixture
+    @assertEqual(n_wire, size(H_wire, 1))
+    @assertEqual(n_wire, size(H_wire, 2))
+
+    ! 2. Exact Hermiticity to machine precision (< 1.0e-12 eV)
+    @assertLessThan(herm_res, 1.0e-12_dp)
+
+    ! 3. Exact Particle-Hole Symmetry: C * H * C^-1 = -H (< 1.0e-12 eV)
+    @assertLessThan(phs_res, 1.0e-12_dp)
+
+    ! 4. Sparsity check: terminal elements outside tridiagonal blocks must be zero
+    @assertEqual(0.0_dp, abs(H_wire(1, 2 * dim_bdg + 1)), tolerance=1.0e-15_dp)
+    @assertEqual(0.0_dp, abs(H_wire(n_wire, n_wire - 2 * dim_bdg)), tolerance=1.0e-15_dp)
+
+    ! The optional residual must retain its value when requested, while the
+    ! sweep-style caller that omits it must receive the same Hamiltonian.
+    call assemble_finite_wire_hamiltonian(basis, cw_cfg, Bx=1.0_dp, H_wire=H_small, &
+                                          n_z_in=4, hermiticity_res=herm_small)
+    call assemble_finite_wire_hamiltonian(basis, cw_cfg, Bx=1.0_dp, H_wire=H_small_no_res, n_z_in=4)
+    direct_herm_small = maxval(abs(H_small - conjg(transpose(H_small))))
+    @assertEqual(herm_small, direct_herm_small, tolerance=1.0e-14_dp)
+    @assertEqual(0.0_dp, maxval(abs(H_small - H_small_no_res)), tolerance=1.0e-14_dp)
+
+    deallocate(H_wire, H_small, H_small_no_res)
+    call free_mode_projection_basis(basis)
+  end subroutine test_finite_wire_assembly_hermiticity_and_phs
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 05: Zero-mode emergence (|E_1| < 1.0e-6 eV) and bulk gap isolation
+  ! (E_2 / |E_1| > 100) for B > Bc vs gapped spectrum for B < Bc
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_finite_wire_zero_mode_emergence_and_isolation()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, nz
+    character(len=256) :: err_msg
+    real(kind=dp) :: bc, e1_triv, e2_triv, iso_triv
+    real(kind=dp) :: e1_topo, e2_topo, iso_topo
+    real(kind=dp), allocatable :: evals_topo(:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    bc = compute_analytical_bc(cw_cfg)
+    ! Reduced runtime fixture: n_z=200, a_z=200 A (effective L_z=40000 A),
+    ! intentionally distinct from the nominal 20000 A / 100 A production grid.
+    nz = 200
+
+    ! 1. Trivial regime (B = 0.0 T < Bc): wire is fully gapped, no zero mode
+    call solve_finite_wire_majorana(basis, cw_cfg, Bx=0.0_dp, n_z_in=nz, a_z_in=200.0_dp, &
+                                    e_zero_max=e1_triv, gap_isolation=iso_triv)
+    ! At B = 0, E_1 is the pairing gap ~ 0.20 meV >> 1.0e-6 eV
+    @assertGreaterThan(e1_triv, 1.0e-4_dp)
+    ! No isolation between subbands at B = 0 (iso ~ 1.0)
+    @assertLessThan(iso_triv, 5.0_dp)
+
+    ! 2. Topological regime (B = 1.0 T > Bc): near-zero pair emerges inside bulk gap
+    call solve_finite_wire_majorana(basis, cw_cfg, Bx=1.0_dp, n_z_in=nz, a_z_in=200.0_dp, &
+                                    evals_wire=evals_topo, &
+                                    e_zero_max=e1_topo, gap_isolation=iso_topo)
+
+    ! Gate 1: Near-zero energy pair |E_{pm 1}| < 1.0e-6 eV
+    @assertLessThan(e1_topo, 1.0e-6_dp)
+
+    ! Gate 2: Bulk gap isolation ratio E_2 / |E_1| > 100
+    @assertGreaterThan(iso_topo, 100.0_dp)
+
+    ! Exact particle-hole anti-symmetry of zero mode pair: |E_-1 + E_+1| < 1.0e-12 eV
+    @assertLessThan(abs(evals_topo(size(evals_topo)/2) + evals_topo(size(evals_topo)/2 + 1)), 1.0e-12_dp)
+
+    deallocate(evals_topo)
+    call free_mode_projection_basis(basis)
+  end subroutine test_finite_wire_zero_mode_emergence_and_isolation
+
+  ! ------------------------------------------------------------------
+  ! Test Ticket 05: Deterministic Z-rotation, opposite-end localization > 95%,
+  ! exact electron-hole balance, Majorana polarization > 0.90, and artifacts
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_finite_wire_z_rotation_localization_balance_and_artifacts()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, nz
+    character(len=256) :: err_msg
+    real(kind=dp) :: loc_l, loc_r, over_lr, eh_bal, pol_m, xi
+    logical :: file_spec_exists, file_prof_exists
+    complex(kind=dp), allocatable :: gamma_L1(:), gamma_L2(:), gamma_R(:), xi_gamma(:)
+    integer :: j, dim_m, dim_bdg, r1
+    real(kind=dp) :: xi_res_l, xi_res_r
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    ! Reduced runtime fixture: n_z=200, a_z=200 A (effective L_z=40000 A),
+    ! intentionally distinct from the nominal 20000 A / 100 A production grid.
+    nz = 200
+
+    ! Solve and emit profiles artifact
+    call solve_finite_wire_majorana(basis, cw_cfg, Bx=1.0_dp, n_z_in=nz, a_z_in=200.0_dp, &
+                                    gamma_L_out=gamma_L1, gamma_R_out=gamma_R, &
+                                    loc_left=loc_l, loc_right=loc_r, overlap_lr=over_lr, &
+                                    eh_balance_max=eh_bal, pol_m_half=pol_m, xi_m=xi, &
+                                    out_spectrum=.false., out_profiles=.true.)
+
+    ! Phase fixing must produce self-conjugate Majoranas under Xi=tau_x K,
+    ! not merely a Hamiltonian-level PHS or +/- energy pairing witness.
+    dim_m = 2 * basis%num_modes
+    dim_bdg = 2 * dim_m
+    allocate(xi_gamma(size(gamma_L1)))
+    do j = 1, nz
+      r1 = (j - 1) * dim_bdg + 1
+      xi_gamma(r1:r1 + dim_m - 1) = conjg(gamma_L1(r1 + dim_m:j * dim_bdg))
+      xi_gamma(r1 + dim_m:j * dim_bdg) = conjg(gamma_L1(r1:r1 + dim_m - 1))
+    end do
+    xi_res_l = maxval(abs(xi_gamma - gamma_L1))
+    @assertLessThan(xi_res_l, 1.0e-12_dp)
+    do j = 1, nz
+      r1 = (j - 1) * dim_bdg + 1
+      xi_gamma(r1:r1 + dim_m - 1) = conjg(gamma_R(r1 + dim_m:j * dim_bdg))
+      xi_gamma(r1 + dim_m:j * dim_bdg) = conjg(gamma_R(r1:r1 + dim_m - 1))
+    end do
+    xi_res_r = maxval(abs(xi_gamma - gamma_R))
+    @assertLessThan(xi_res_r, 1.0e-12_dp)
+
+    ! Fast spectrum sweep artifact
+    call sweep_finite_wire_spectrum(basis, cw_cfg, 'output/finite_wire_spectrum.dat', &
+                                    n_b=5, n_z_in=nz, a_z_in=200.0_dp)
+
+    ! 1. Opposite-end localization > 95% on respective half-wires
+    @assertGreaterThan(loc_l, 0.95_dp)
+    @assertGreaterThan(loc_r, 0.95_dp)
+
+    ! 2. Spatial overlap between left and right Majoranas < 0.10
+    @assertLessThan(over_lr, 0.10_dp)
+
+    ! 3. Exact electron-hole balance ||u||^2 - ||v||^2| < 1.0e-12
+    @assertLessThan(eh_bal, 1.0e-12_dp)
+
+    ! 4. Signed integrated half-wire Majorana polarization |P_M^half| > 0.90
+    @assertGreaterThan(abs(pol_m), 0.90_dp)
+
+    ! 5. Finite exponential coherence length extracted from interior decay
+    @assertGreaterThan(xi, 500.0_dp)
+
+    ! 6. Determinism: re-run solve and verify identical rotation
+    call solve_finite_wire_majorana(basis, cw_cfg, Bx=1.0_dp, n_z_in=nz, a_z_in=200.0_dp, &
+                                    gamma_L_out=gamma_L2)
+    @assertEqual(0.0_dp, maxval(abs(gamma_L1 - gamma_L2)), tolerance=1.0e-14_dp)
+
+    ! 7. Verify artifacts exist on disk
+    inquire(file='output/finite_wire_spectrum.dat', exist=file_spec_exists)
+    @assertTrue(file_spec_exists)
+
+    inquire(file='output/finite_wire_majorana_profiles.dat', exist=file_prof_exists)
+    @assertTrue(file_prof_exists)
+
+    deallocate(gamma_L1, gamma_L2, gamma_R, xi_gamma)
+    call free_mode_projection_basis(basis)
+  end subroutine test_finite_wire_z_rotation_localization_balance_and_artifacts
+
+  ! ------------------------------------------------------------------
+  ! Canonical Xi=tau_x K tests: complex spin amplitudes remain fully
+  ! self-conjugate when v=conjg(u); a relative electron-hole phase can cancel
+  ! the signed overlap and must not be hidden by abs() before summing.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_ticket06_equal_real_xi_self_conjugate_polarization()
+    integer, parameter :: n_sites = 1
+    complex(dp) :: gamma(4)
+    real(dp) :: profile(1), half_pol
+
+    gamma = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    gamma(1) = 0.5_dp
+    gamma(2) = 0.5_dp
+    gamma(3) = 0.5_dp
+    gamma(4) = 0.5_dp
+    call compute_signed_majorana_polarization(gamma, n_sites, profile, half_pol)
+    @assertEqual(1.0_dp, profile(1), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp, half_pol, tolerance=1.0e-14_dp)
+
+  end subroutine test_ticket06_equal_real_xi_self_conjugate_polarization
+
+  ! A relative electron-hole phase breaks Xi self-conjugacy and cancels the
+  ! signed overlap; keep it distinct from the canonical Xi-positive cases.
+  @test
+  subroutine test_ticket06_relative_electron_hole_phase_cancels()
+    integer, parameter :: n_sites = 1
+    complex(kind=dp) :: gamma(4)
+    real(kind=dp) :: profile(1), half_pol
+
+    gamma = cmplx(0.5_dp, 0.0_dp, kind=dp)
+    gamma(4) = -0.5_dp
+    call compute_signed_majorana_polarization(gamma, n_sites, profile, half_pol)
+    @assertEqual(0.0_dp, profile(1), tolerance=1.0e-14_dp)
+    @assertEqual(0.0_dp, half_pol, tolerance=1.0e-14_dp)
+  end subroutine test_ticket06_relative_electron_hole_phase_cancels
+
+  ! ------------------------------------------------------------------
+  ! Arbitrary complex internal phases do not reduce polarization for a
+  ! normalized state self-conjugate under Xi=tau_x K (v=conjg(u)).
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_ticket06_complex_xi_self_conjugate_polarization()
+    integer, parameter :: n_sites = 1
+    complex(kind=dp) :: gamma(4)
+    real(kind=dp) :: profile(1), half_pol
+
+    ! u=(1/2, (1+i)/(2*sqrt(2))), v=conjg(u), so ||gamma||=1 and
+    ! Xi gamma=gamma despite the relative complex phase between spin parts.
+    gamma(1) = cmplx(0.5_dp, 0.0_dp, kind=dp)
+    gamma(2) = cmplx(1.0_dp, 1.0_dp, kind=dp) * (0.5_dp / sqrt(2.0_dp))
+    gamma(3:4) = conjg(gamma(1:2))
+    call compute_signed_majorana_polarization(gamma, n_sites, profile, half_pol)
+    @assertEqual(1.0_dp, profile(1), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp, half_pol, tolerance=1.0e-14_dp)
+  end subroutine test_ticket06_complex_xi_self_conjugate_polarization
+
+  ! ------------------------------------------------------------------
+  ! Ticket 06 follow-up: an oscillation witness requires multiple turning
+  ! points and a decreasing envelope, not one accidental extremum.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_ticket06_damped_splitting_witness()
+    real(dp) :: lengths(7), splitting(7)
+    integer :: turns
+    logical :: ok
+
+    lengths = [5000.0_dp, 9000.0_dp, 13000.0_dp, 17000.0_dp, 21000.0_dp, 25000.0_dp, 29000.0_dp]
+    splitting = [1.0_dp, 0.40_dp, 0.70_dp, 0.25_dp, 0.50_dp, 0.10_dp, 0.20_dp]
+    call check_damped_oscillatory_splitting(lengths, splitting, turns, ok)
+    @assertTrue(ok)
+    @assertGreaterThan(turns, 2)
+
+    splitting = [1.0_dp, 0.8_dp, 0.6_dp, 0.4_dp, 0.2_dp, 0.1_dp, 0.05_dp]
+    call check_damped_oscillatory_splitting(lengths, splitting, turns, ok)
+    @assertFalse(ok)
+  end subroutine test_ticket06_damped_splitting_witness
+
+  ! ------------------------------------------------------------------
+  ! Ticket 06: non-vacuous observables seams.  The decay fixture includes
+  ! underflow-safe zeros after the physical tail and must still recover xi.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_ticket06_decay_fit_and_ldos_artifact_schema()
+    integer, parameter :: n = 21
+    integer :: i, u, ios, n_data, n_cols
+    real(dp) :: z(n), density(n), xi, residual
+    real(dp) :: e(3), rho_l(3), rho_c(3), rho_r(3)
+    integer :: n_used
+    logical :: ok, exists
+    character(len=512) :: line
+
+    do i = 1, n
+      z(i) = real(i - 1, dp) * 100.0_dp
+      density(i) = exp(-2.0_dp * z(i) / 1200.0_dp)
+    end do
+    ! A zero and a non-finite-sized tail must not make the fit vacuous.
+    density(n) = 0.0_dp
+
+    call fit_majorana_exponential_decay(z, density, xi, residual, n_used, ok)
+    @assertTrue(ok)
+    @assertEqual(1200.0_dp, xi, tolerance=1.0e-8_dp)
+    @assertGreaterThan(n_used, 5)
+    @assertLessThan(residual, 1.0e-12_dp)
+
+    e = [-5.0e-4_dp, 0.0_dp, 5.0e-4_dp]
+    rho_l = [1.0_dp, 10.0_dp, 1.0_dp]
+    rho_c = [0.0_dp, 0.0_dp, 0.0_dp]
+    rho_r = [1.0_dp, 10.0_dp, 1.0_dp]
+    call write_finite_wire_ldos_file('output/finite_wire_ldos_ends.dat', e, rho_l, rho_c, rho_r)
+    inquire(file='output/finite_wire_ldos_ends.dat', exist=exists)
+    @assertTrue(exists)
+
+    open(newunit=u, file='output/finite_wire_ldos_ends.dat', status='old', action='read')
+    n_data = 0
+    n_cols = 0
+    do
+      read(u, '(A)', iostat=ios) line
+      if (ios /= 0) exit
+      if (len_trim(line) == 0 .or. line(1:1) == '#') cycle
+      read(line, *, iostat=ios) z(1), density(1), xi, residual
+      if (ios == 0) then
+        n_data = n_data + 1
+        n_cols = 4
+      end if
+    end do
+    close(u)
+    @assertEqual(3, n_data)
+    @assertEqual(4, n_cols)
+  end subroutine test_ticket06_decay_fit_and_ldos_artifact_schema
+
+  ! ------------------------------------------------------------------
+  ! Ticket 06: the finite-length sweep must contain real, finite data and
+  ! more than one resolved splitting (not a repeated placeholder value).
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_ticket06_length_splitting_sweep_is_nonvacuous()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, i
+    character(len=256) :: err_msg
+    real(dp), allocatable :: lengths(:), splittings(:)
+    logical :: saw_extremum
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    call sweep_finite_wire_splitting(basis, cw_cfg, '', Bx=0.631_dp, &
+                                     length_start=5000.0_dp, length_end=30000.0_dp, n_lengths=7, &
+                                     lengths_arr=lengths, splittings_arr=splittings)
+    @assertEqual(7, size(lengths))
+    @assertEqual(7, size(splittings))
+    @assertTrue(all(ieee_is_finite(lengths)))
+    @assertTrue(all(ieee_is_finite(splittings)))
+    @assertTrue(all(splittings >= 0.0_dp))
+    @assertGreaterThan(maxval(splittings) - minval(splittings), 0.0_dp)
+    saw_extremum = .false.
+    do i = 2, size(splittings) - 1
+      saw_extremum = saw_extremum .or. ((splittings(i) > splittings(i - 1) .and. &
+                                        splittings(i) > splittings(i + 1)) .or. &
+                                       (splittings(i) < splittings(i - 1) .and. &
+                                        splittings(i) < splittings(i + 1)))
+    end do
+    @assertTrue(saw_extremum)
+    do i = 2, size(lengths)
+      @assertGreaterThan(lengths(i), lengths(i - 1))
+    end do
+    deallocate(lengths, splittings)
+    call free_mode_projection_basis(basis)
+  end subroutine test_ticket06_length_splitting_sweep_is_nonvacuous
+
+  ! ------------------------------------------------------------------
+  ! Task 2: finite sweeps expose the bounded outer worker count.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_ticket06_finite_sweeps_report_bounded_workers()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, workers_split, workers_spectrum, saved_threads
+    logical :: saved_dynamic
+    character(len=256) :: err_msg
+    real(dp), allocatable :: lengths_one(:), splittings_one(:), b_grid_one(:), levels_one(:,:)
+    real(dp), allocatable :: lengths_four(:), splittings_four(:), b_grid_four(:), levels_four(:,:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    saved_dynamic = omp_get_dynamic()
+    saved_threads = omp_get_max_threads()
+    call omp_set_dynamic(.false.)
+    call omp_set_num_threads(1)
+
+    call sweep_finite_wire_splitting(basis, cw_cfg, '', Bx=0.631_dp, &
+                                     length_start=5000.0_dp, length_end=30000.0_dp, n_lengths=7, &
+                                     a_z_in=200.0_dp, lengths_arr=lengths_one, &
+                                     splittings_arr=splittings_one, workers_used=workers_split)
+    call sweep_finite_wire_spectrum(basis, cw_cfg, 'output/task2_spectrum.dat', b_start=0.2_dp, b_end=0.4_dp, n_b=5, &
+                                    n_levels=2, n_z_in=200, a_z_in=200.0_dp, b_arr=b_grid_one, &
+                                    levels_arr=levels_one, workers_used=workers_spectrum)
+
+    @assertEqual(1, workers_split)
+    @assertEqual(1, workers_spectrum)
+
+    call omp_set_num_threads(4)
+    call sweep_finite_wire_splitting(basis, cw_cfg, '', Bx=0.631_dp, &
+                                     length_start=5000.0_dp, length_end=30000.0_dp, n_lengths=7, &
+                                     a_z_in=200.0_dp, lengths_arr=lengths_four, &
+                                     splittings_arr=splittings_four, workers_used=workers_split)
+    call sweep_finite_wire_spectrum(basis, cw_cfg, 'output/task2_spectrum.dat', b_start=0.2_dp, b_end=0.4_dp, n_b=5, &
+                                    n_levels=2, n_z_in=200, a_z_in=200.0_dp, b_arr=b_grid_four, &
+                                    levels_arr=levels_four, workers_used=workers_spectrum)
+
+    call omp_set_num_threads(saved_threads)
+    call omp_set_dynamic(saved_dynamic)
+
+    @assertEqual(4, workers_split)
+    @assertEqual(4, workers_spectrum)
+
+    ! With more workers than points, the actual team is capped by each
+    ! iteration count rather than merely reporting the OpenMP request.
+    call omp_set_dynamic(.false.)
+    call omp_set_num_threads(12)
+    call sweep_finite_wire_splitting(basis, cw_cfg, '', Bx=0.631_dp, &
+                                     length_start=5000.0_dp, length_end=30000.0_dp, n_lengths=7, &
+                                     a_z_in=200.0_dp, workers_used=workers_split)
+    call sweep_finite_wire_spectrum(basis, cw_cfg, 'output/task2_spectrum.dat', b_start=0.2_dp, b_end=0.4_dp, n_b=5, &
+                                    n_levels=2, n_z_in=200, a_z_in=200.0_dp, workers_used=workers_spectrum)
+    call omp_set_num_threads(saved_threads)
+    call omp_set_dynamic(saved_dynamic)
+
+    @assertEqual(7, workers_split)
+    @assertEqual(5, workers_spectrum)
+    @assertEqual(0.0_dp, maxval(abs(lengths_one - lengths_four)), tolerance=1.0e-14_dp)
+    @assertEqual(0.0_dp, maxval(abs(b_grid_one - b_grid_four)), tolerance=1.0e-14_dp)
+    @assertEqual(0.0_dp, maxval(abs(splittings_one - splittings_four)), tolerance=1.0e-14_dp)
+    @assertEqual(0.0_dp, maxval(abs(levels_one - levels_four)), tolerance=1.0e-14_dp)
+    @assertTrue(all(ieee_is_finite(splittings_one)))
+    @assertTrue(all(ieee_is_finite(levels_one)))
+
+    deallocate(lengths_one, splittings_one, b_grid_one, levels_one)
+    deallocate(lengths_four, splittings_four, b_grid_four, levels_four)
+    call free_mode_projection_basis(basis)
+  end subroutine test_ticket06_finite_sweeps_report_bounded_workers
+
+  ! ------------------------------------------------------------------
+  ! Ticket 06: certificate emission is deterministic JSON with all three
+  ! tier objects and a fail-closed boolean verdict.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_ticket06_certificate_schema()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, u, ios
+    character(len=256) :: err_msg
+    character(len=1024) :: line
+    logical :: certificate_pass, exists, saw_schema, saw_tier1, saw_tier2, saw_tier3, saw_verdict
+    logical :: saw_xi, saw_ldos_window, saw_tolerances, saw_split_file
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    call emit_stage1_artifacts(basis, cw_cfg, Bx_in=0.631_dp, &
+                               certificate_pass=certificate_pass, err_stat=err_stat, err_msg=err_msg)
+    ! A valid certificate may be FAIL when a physical acceptance tier is not
+    ! met; the emitter must never turn that state into a silent success.
+    @assertTrue(err_stat == 0 .or. err_stat == 1)
+    inquire(file='output/topology_stage1_numerical_certificate.json', exist=exists)
+    @assertTrue(exists)
+
+    saw_schema = .false.; saw_tier1 = .false.; saw_tier2 = .false.; saw_tier3 = .false.; saw_verdict = .false.
+    saw_xi = .false.; saw_ldos_window = .false.; saw_tolerances = .false.; saw_split_file = .false.
+    open(newunit=u, file='output/topology_stage1_numerical_certificate.json', status='old', action='read')
+    do
+      read(u, '(A)', iostat=ios) line
+      if (ios /= 0) exit
+      saw_schema = saw_schema .or. index(line, '"schema": "controlled-majorana-stage1-v1"') > 0
+      saw_tier1 = saw_tier1 .or. index(line, '"tier1_normal_state"') > 0
+      saw_tier2 = saw_tier2 .or. index(line, '"tier2_bulk_bdg"') > 0
+      saw_tier3 = saw_tier3 .or. index(line, '"tier3_finite_wire_majorana"') > 0
+      saw_verdict = saw_verdict .or. index(line, '"overall_pass": true') > 0 .or. &
+                    index(line, '"overall_pass": false') > 0
+      saw_xi = saw_xi .or. index(line, '"finite_wire_xi_residual"') > 0
+      saw_ldos_window = saw_ldos_window .or. index(line, '"center_max_in_gap"') > 0
+      saw_tolerances = saw_tolerances .or. index(line, '"tolerances"') > 0
+      saw_split_file = saw_split_file .or. index(line, '"finite_wire_splitting.dat"') > 0
+    end do
+    close(u)
+    @assertTrue(saw_schema)
+    @assertTrue(saw_tier1)
+    @assertTrue(saw_tier2)
+    @assertTrue(saw_tier3)
+    @assertTrue(saw_verdict)
+    @assertTrue(saw_xi)
+    @assertTrue(saw_ldos_window)
+    @assertTrue(saw_tolerances)
+    @assertFalse(saw_split_file)
+
+    call free_mode_projection_basis(basis)
+  end subroutine test_ticket06_certificate_schema
+
+  ! ------------------------------------------------------------------
+  ! FEAST artifact metadata must describe the selected solver and complete
+  ! recursive LDOS path, while preserving the pending physical gate.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_feast_certificate_metadata_and_physical_gate()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, u, ios
+    character(len=256) :: err_msg
+    character(len=1024) :: line
+    logical :: certificate_pass, saw_feast_solver, saw_recursive_ldos
+
+    call load_baseline_config(cfg,cw_cfg)
+    call build_mode_projection_basis(cfg,cw_cfg,basis,err_stat,err_msg)
+    @assertEqual(0,err_stat)
+    call build_projected_pairing(basis,cw_cfg,err_stat,err_msg)
+    @assertEqual(0,err_stat)
+    cw_cfg%finite_solver='FEAST'
+    call emit_stage1_artifacts(basis,cw_cfg,Bx_in=0.631_dp,certificate_pass=certificate_pass, &
+      err_stat=err_stat,err_msg=err_msg)
+    @assertEqual(1,err_stat)
+    @assertFalse(certificate_pass)
+    @assertTrue(index(err_msg,'physical Tier 2 remains uncertified for original lattice blocks')>0)
+    saw_feast_solver=.false.
+    saw_recursive_ldos=.false.
+    open(newunit=u,file='output/topology_stage1_numerical_certificate.json',status='old',action='read')
+    do
+      read(u,'(A)',iostat=ios) line
+      if (ios/=0) exit
+      saw_feast_solver=saw_feast_solver.or.index(line,'"solver": "native FEAST ENERGY windows"')>0
+      saw_recursive_ldos=saw_recursive_ldos.or.index(line, &
+        '"finite_ldos_method": "complete recursive block resolvent"')>0
+    end do
+    close(u)
+    @assertTrue(saw_feast_solver)
+    @assertTrue(saw_recursive_ldos)
+    call free_mode_projection_basis(basis)
+  end subroutine test_feast_certificate_metadata_and_physical_gate
+
+  ! ------------------------------------------------------------------
+  ! Task 1: LDOS from a reused finite-wire eigensystem must match the
+  ! compatibility wrapper that assembles and solves internally.
+  ! ------------------------------------------------------------------
+  @test
+  subroutine test_finite_wire_ldos_reuses_nominal_eigensystem()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, n_z, dim_bdg
+    character(len=256) :: err_msg
+    real(dp), allocatable :: evals(:), energy_grid(:)
+    real(dp), allocatable :: ldos_left_reused(:), ldos_center_reused(:), ldos_right_reused(:)
+    real(dp), allocatable :: ldos_left_wrapper(:), ldos_center_wrapper(:), ldos_right_wrapper(:)
+    complex(dp), allocatable :: eigenvectors(:,:)
+
+    call load_baseline_config(cfg, cw_cfg)
+    call build_mode_projection_basis(cfg, cw_cfg, basis, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+    call build_projected_pairing(basis, cw_cfg, err_stat, err_msg)
+    @assertEqual(0, err_stat)
+
+    n_z = 8
+    dim_bdg = 2 * (2 * basis%num_modes)
+    energy_grid = [-5.0e-4_dp, 0.0_dp, 5.0e-4_dp]
+
+    call solve_finite_wire_majorana(basis, cw_cfg, Bx=1.0_dp, n_z_in=n_z, a_z_in=200.0_dp, &
+                                    evals_wire=evals, eigenvectors_out=eigenvectors, &
+                                    out_spectrum=.false., out_profiles=.false.)
+    call compute_finite_wire_ldos_from_eigensystem(evals, eigenvectors, energy_grid, n_z, dim_bdg, &
+                                                   1.0e-6_dp, ldos_left_reused, ldos_center_reused, &
+                                                   ldos_right_reused)
+    call compute_finite_wire_ldos(basis, cw_cfg, Bx=1.0_dp, energy_grid=energy_grid, &
+                                  ldos_left=ldos_left_wrapper, ldos_center=ldos_center_wrapper, &
+                                  ldos_right=ldos_right_wrapper, broadening=1.0e-6_dp, &
+                                  n_z_in=n_z, a_z_in=200.0_dp)
+
+    @assertEqual(ldos_left_wrapper, ldos_left_reused, tolerance=1.0e-12_dp)
+    @assertEqual(ldos_center_wrapper, ldos_center_reused, tolerance=1.0e-12_dp)
+    @assertEqual(ldos_right_wrapper, ldos_right_reused, tolerance=1.0e-12_dp)
+
+    deallocate(evals, eigenvectors, energy_grid, ldos_left_reused, ldos_center_reused, ldos_right_reused)
+    deallocate(ldos_left_wrapper, ldos_center_wrapper, ldos_right_wrapper)
+    call free_mode_projection_basis(basis)
+  end subroutine test_finite_wire_ldos_reuses_nominal_eigensystem
+
+  ! Small physical-chain parity for the production window dispatch. FEAST's
+  ! selected array is intentionally shorter, while its LDOS remains complete.
+  @test
+  subroutine test_finite_wire_feast_dispatch_matches_dense()
+    type(simulation_config) :: cfg
+    type(controlled_wire_config_t) :: cw_cfg
+    type(mode_projection_basis_t) :: basis
+    integer :: err_stat, n_z, dim_bdg, n, i
+    character(len=256) :: err_msg
+    real(dp) :: dense_zero, feast_zero, dense_iso, feast_iso
+    real(dp), allocatable :: dense_e(:), feast_e(:), energies(:), dense_l(:), dense_c(:), dense_r(:)
+    real(dp), allocatable :: feast_l(:), feast_c(:), feast_r(:), dense_b(:), feast_b(:)
+    real(dp), allocatable :: dense_levels(:,:), feast_levels(:,:)
+    complex(dp), allocatable :: dense_v(:,:), feast_v(:,:), dense_gl(:), dense_gr(:), feast_gl(:), feast_gr(:)
+    real(dp), allocatable :: dense_pl(:), dense_pr(:), feast_pl(:), feast_pr(:)
+    integer :: old_threads, workers
+    logical :: old_dynamic
+
+    call load_baseline_config(cfg,cw_cfg)
+    call build_mode_projection_basis(cfg,cw_cfg,basis,err_stat,err_msg)
+    @assertEqual(0,err_stat)
+    call build_projected_pairing(basis,cw_cfg,err_stat,err_msg)
+    @assertEqual(0,err_stat)
+    n_z=40
+    dim_bdg=4*basis%num_modes
+    n=n_z*dim_bdg
+    cw_cfg%finite_solver='DENSE'
+    call solve_finite_wire_majorana(basis,cw_cfg,0.0_dp,n_z_in=n_z,a_z_in=200.0_dp, &
+      evals_wire=dense_e,out_spectrum=.false.,out_profiles=.false.)
+    cw_cfg%finite_solver='FEAST'
+    call solve_finite_wire_majorana(basis,cw_cfg,0.0_dp,n_z_in=n_z,a_z_in=200.0_dp, &
+      evals_wire=feast_e,out_spectrum=.false.,out_profiles=.false.)
+    @assertLessThan(size(feast_e),n)
+    @assertEqual(dense_e(n/2),feast_e(size(feast_e)/2),tolerance=1.0e-8_dp)
+    @assertEqual(dense_e(n/2+1),feast_e(size(feast_e)/2+1),tolerance=1.0e-8_dp)
+    deallocate(dense_e,feast_e)
+
+    ! A zero-field positive-level request exercises the pairing-scale window seed;
+    ! compare all returned levels against the unchanged dense reference.
+    cw_cfg%finite_solver='DENSE'
+    call sweep_finite_wire_spectrum(basis,cw_cfg,'output/task3b_dense_zero_levels.dat', &
+      b_start=0.0_dp,b_end=0.0_dp,n_b=1,n_levels=10,n_z_in=n_z,a_z_in=200.0_dp,levels_arr=dense_levels)
+    cw_cfg%finite_solver='FEAST'
+    call sweep_finite_wire_spectrum(basis,cw_cfg,'output/task3b_feast_zero_levels.dat', &
+      b_start=0.0_dp,b_end=0.0_dp,n_b=1,n_levels=10,n_z_in=n_z,a_z_in=200.0_dp,levels_arr=feast_levels)
+    @assertEqual(dense_levels,feast_levels,tolerance=1.0e-8_dp)
+
+    cw_cfg%finite_solver='DENSE'
+    call solve_finite_wire_majorana(basis,cw_cfg,0.631_dp,n_z_in=n_z,a_z_in=200.0_dp, &
+      evals_wire=dense_e,eigenvectors_out=dense_v,gamma_L_out=dense_gl,gamma_R_out=dense_gr, &
+      e_zero_max=dense_zero,gap_isolation=dense_iso,out_spectrum=.false.,out_profiles=.false.)
+    @assertEqual(2,count(abs(dense_e)<=1.0e-5_dp))
+    allocate(dense_pl(n_z),dense_pr(n_z))
+    do i=1,n_z
+      dense_pl(i)=sum(abs(dense_gl((i-1)*dim_bdg+1:i*dim_bdg))**2)
+      dense_pr(i)=sum(abs(dense_gr((i-1)*dim_bdg+1:i*dim_bdg))**2)
+    end do
+
+    cw_cfg%finite_solver='FEAST'
+    call solve_finite_wire_majorana(basis,cw_cfg,0.631_dp,n_z_in=n_z,a_z_in=200.0_dp, &
+      evals_wire=feast_e,eigenvectors_out=feast_v,gamma_L_out=feast_gl,gamma_R_out=feast_gr, &
+      e_zero_max=feast_zero,gap_isolation=feast_iso,out_spectrum=.false.,out_profiles=.false.)
+    @assertLessThan(size(feast_e),n)
+    @assertEqual(dense_zero,feast_zero,tolerance=1.0e-8_dp)
+    @assertEqual(dense_iso,feast_iso,tolerance=1.0e-5_dp)
+    allocate(feast_pl(n_z),feast_pr(n_z))
+    do i=1,n_z
+      feast_pl(i)=sum(abs(feast_gl((i-1)*dim_bdg+1:i*dim_bdg))**2)
+      feast_pr(i)=sum(abs(feast_gr((i-1)*dim_bdg+1:i*dim_bdg))**2)
+    end do
+    @assertEqual(dense_pl,feast_pl,tolerance=2.0e-4_dp)
+    @assertEqual(dense_pr,feast_pr,tolerance=2.0e-4_dp)
+
+    allocate(energies(101))
+    do i=1,101
+      energies(i)=-5.0e-4_dp+1.0e-3_dp*real(i-1,dp)/100.0_dp
+    end do
+    call compute_finite_wire_ldos(basis,controlled_wire_config_t(finite_solver='DENSE'),0.631_dp,energies, &
+      dense_l,dense_c,dense_r,broadening=1.0e-6_dp,n_z_in=n_z,a_z_in=200.0_dp)
+    call compute_finite_wire_ldos(basis,cw_cfg,0.631_dp,energies,feast_l,feast_c,feast_r, &
+      broadening=1.0e-6_dp,n_z_in=n_z,a_z_in=200.0_dp)
+    ! The independent dense reference has residual <1e-12; use relative
+    ! parity to accommodate eta-amplified floating-point conditioning.
+    @assertLessThan(maxval(abs(dense_l-feast_l)/max(1.0_dp,abs(dense_l))),1.0e-9_dp)
+    @assertLessThan(maxval(abs(dense_c-feast_c)/max(1.0_dp,abs(dense_c))),1.0e-9_dp)
+    @assertLessThan(maxval(abs(dense_r-feast_r)/max(1.0_dp,abs(dense_r))),1.0e-9_dp)
+
+    old_threads=omp_get_max_threads()
+    old_dynamic=omp_get_dynamic()
+    call omp_set_dynamic(.false.)
+    call omp_set_num_threads(1)
+    call sweep_finite_wire_spectrum(basis,cw_cfg,'output/task3b_feast_serial.dat',b_start=0.2_dp,b_end=0.4_dp,n_b=3,n_levels=2, &
+      n_z_in=n_z,a_z_in=200.0_dp,b_arr=dense_b,levels_arr=dense_levels,workers_used=workers)
+    @assertEqual(1,workers)
+    call omp_set_num_threads(2)
+    call sweep_finite_wire_spectrum(basis,cw_cfg,'output/task3b_feast_parallel.dat',b_start=0.2_dp,b_end=0.4_dp,n_b=3,n_levels=2, &
+      n_z_in=n_z,a_z_in=200.0_dp,b_arr=feast_b,levels_arr=feast_levels,workers_used=workers)
+    @assertEqual(2,workers)
+    @assertEqual(dense_b,feast_b,tolerance=1.0e-14_dp)
+    @assertEqual(dense_levels,feast_levels,tolerance=1.0e-8_dp)
+    call omp_set_num_threads(old_threads)
+    call omp_set_dynamic(old_dynamic)
+
+    call free_mode_projection_basis(basis)
+  end subroutine test_finite_wire_feast_dispatch_matches_dense
+
+end module test_controlled_majorana_stage1

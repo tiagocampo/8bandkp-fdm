@@ -47,7 +47,7 @@ both emin+emax=0 so the Task-1 partial-window guard does NOT fire.
 
 Usage: verify_qw_bandstructure_dense_feast.py <build_dir> <source_dir>
 
-# COVERAGE: observable=band_structure geometry=qw material=GaAs/AlGaAs backend=FEAST-vs-DENSE
+# COVERAGE: observable=band_structure geometry=QW material=GaAs/AlGaAs backend=FEAST-vs-DENSE
 """
 
 import os
@@ -283,8 +283,8 @@ def main():
 
     exe = os.path.join(build_dir, "src", "bandStructure")
     if not os.path.isfile(exe):
-        print(f"SKIP: bandStructure not found at {exe}")
-        sys.exit(0)
+        print(f"ERROR: required executable not found: {exe}")
+        sys.exit(1)
 
     if not verify_qw_bandstructure_dense_vs_feast(build_dir, source_dir):
         print("\nFAIL: QW band-structure FEAST-vs-DENSE mismatch or FEAST/CSR "

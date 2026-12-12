@@ -2,6 +2,7 @@ program topologicalAnalysis
 
   use definitions, only: dp, grid_ngrid, pi_dp, simulation_config, &
     spatial_grid, topological_result, validate_semantic, wavevector
+  use full_bdg_schur_export, only: export_full_bdg_schur
   use parameters
   use hamiltonianConstructor
   use confinement_init, only: confinementInitialization
@@ -16,14 +17,22 @@ program topologicalAnalysis
   use topological_analysis
   use bdg_hamiltonian
   use bdg_observables, only: bdg_eval_params_t, bdg_eval_result_t, eval_bdg_point, &
-    & q_zero_tol, bdg_eval_params_with_delta, eval_bdg_pfaffian_witness_csr, &
-    & bdg_pfaffian_params_with_floor, bdg_default_pfaffian_floor
-  use green_functions, only: compute_ldos_csr, compute_spectral_function_bulk, compute_spectral_function_qw, &
+    & q_zero_tol, bdg_eval_params_with_delta, bdg_sample_spectrum_usable, eval_bdg_pfaffian_witness_csr, &
+    & eval_bdg_pfaffian_witness_product_csr, &
+    & bdg_pfaffian_params_with_floor, bdg_default_pfaffian_floor, bdg_phs_matrix_residual
+  use green_functions, only: compute_ldos_csr, compute_ldos_sweep_csr, compute_spectral_function_bulk, compute_spectral_function_qw, &
     & compute_spectral_function_wire, compute_landauer_transmission_1d
-  use spectral_bdg_wire, only: compute_spectral_function_bdg_wire, compute_bdg_ldos, compute_bdg_ldos_nambu
+  use spectral_bdg_wire, only: compute_spectral_function_bdg_wire, compute_bdg_ldos, compute_bdg_ldos_nambu, &
+    & split_bdg_ldos_nambu
   use linalg, only: mkl_set_num_threads_local
   use simulation_setup_mod, only: simulation_setup, simulation_setup_init, simulation_setup_free
   use wire_setup_mod, only: wire_setup, wire_setup_init, wire_setup_free
+  use controlled_majorana_wire, only: controlled_wire_config_t, mode_projection_basis_t, &
+    & get_controlled_wire_config, build_mode_projection_basis, build_projected_pairing, &
+    & emit_stage1_artifacts, free_mode_projection_basis, begin_selected_ldos_verification
+
+  use,intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  use,intrinsic :: iso_c_binding, only: c_ptr, c_associated
 
   implicit none
 
@@ -56,6 +65,51 @@ program topologicalAnalysis
 
   ! --- Topological result ---
   type(topological_result) :: topo_result
+  logical :: controlled_stage1_run = .false.
+  logical :: verify_ldos_only, export_schur_only, prior_bdg_status
+  character(len=128) :: cli_argument
+  character(len=*),parameter :: rashba_flag="--export-full-bdg-schur-rashba="
+  logical :: export_rashba_only
+  real(dp) :: cli_alpha
+  integer :: alpha_status
+  type(c_ptr) :: bdg_legacy_lock
+
+  ! Invalidate an earlier BdG completion before any argument/config failure.
+  ! Do not create a status file for unrelated runs when none existed.
+  call acquire_bdg_legacy_lock(bdg_legacy_lock, wait=.true.)
+  inquire(file='output/bdg_spectral_status.dat', exist=prior_bdg_status)
+  if (prior_bdg_status) call write_bdg_spectral_status(.false.)
+
+  export_rashba_only = .false.
+  verify_ldos_only = .false.
+  export_schur_only = .false.
+  if (command_argument_count() > 1) error stop 'topologicalAnalysis: expected at most one diagnostic flag'
+  if (command_argument_count() == 1) then
+    call get_command_argument(1, cli_argument, status=status)
+    if (status /= 0) error stop 'topologicalAnalysis: invalid argument'
+    select case(trim(cli_argument))
+    case('--verify-selected-ldos')
+      verify_ldos_only = .true.
+      call begin_selected_ldos_verification()
+    case('--export-full-bdg-schur')
+      export_schur_only = .true.
+    case default
+      if (index(cli_argument,rashba_flag) /= 1) error stop 'topologicalAnalysis: unknown argument; supported: --verify-selected-ldos, --export-full-bdg-schur, --export-full-bdg-schur-rashba=<alpha_eVA>'
+      block
+        character(len=:),allocatable :: value
+        value=trim(cli_argument(len(rashba_flag)+1:))
+        ! One numeric token only; list-directed reads otherwise accept trailing data.
+        if (len(value)==0) error stop 'topologicalAnalysis: missing Rashba alpha (eV Angstrom)'
+        if (verify(value,'0123456789.eEdD+-')/=0) error stop 'topologicalAnalysis: invalid Rashba alpha token'
+        read(value,*,iostat=alpha_status)cli_alpha
+        if(alpha_status/=0) error stop 'topologicalAnalysis: malformed Rashba alpha'
+        if(.not.ieee_is_finite(cli_alpha).or.cli_alpha<0._dp) &
+          error stop 'topologicalAnalysis: Rashba alpha must be finite and nonnegative (eV Angstrom)'
+      end block
+      export_rashba_only=.true.
+      export_schur_only=.true.
+    end select
+  end if
 
   ! Ensure MKL routines run single-threaded (sequential) regardless of
   ! MKL_THREADING setting.  Prevents thread oversubscription when
@@ -66,6 +120,36 @@ program topologicalAnalysis
 
   ! Semantic validation (topology block must be enabled with mode set)
   call validate_semantic(cfg, 'topologicalAnalysis')
+  ! Multi-k BdG runs publish to isolated directories and need no legacy lock.
+  ! Other topology modes do not write the legacy BdG files either.
+  if (trim(cfg%topo%mode) /= 'bdq_spectral' .or. &
+      (cfg%topo%spectral_k_min < cfg%topo%spectral_k_max .and. cfg%topo%spectral_nk > 1)) then
+    call release_bdg_legacy_lock(bdg_legacy_lock)
+  end if
+  if (verify_ldos_only) then
+    block
+      type(controlled_wire_config_t) :: verification_cfg
+      verification_cfg = get_controlled_wire_config()
+      if (trim(cfg%confinement) /= 'wire' .or. trim(cfg%topo%mode) /= 'bdg' .or. .not.verification_cfg%enabled) &
+        error stop 'topologicalAnalysis: --verify-selected-ldos requires controlled BdG wire mode'
+    end block
+  end if
+
+  if (export_schur_only) then
+    block
+      type(controlled_wire_config_t) :: export_controlled_cfg
+      export_controlled_cfg = get_controlled_wire_config()
+      if (trim(cfg%confinement) /= 'wire' .or. trim(cfg%topo%mode) /= 'bdg' .or. export_controlled_cfg%enabled) &
+        error stop 'topologicalAnalysis: full BdG Schur export requires BdG wire without controlled_wire block'
+    end block
+    call ensure_output_dir()
+    if (export_rashba_only) then
+      call export_full_bdg_schur(cfg, 'output/full_bdg_schur_',alpha_rashba=cli_alpha)
+    else
+      call export_full_bdg_schur(cfg, 'output/full_bdg_schur_')
+    end if
+    stop
+  end if
 
   ! Confinement initialization for QW mode via shared simulation_setup pipeline.
   ! This handles confinementInitialization, electric field setup, and (if enabled)
@@ -175,7 +259,46 @@ program topologicalAnalysis
     ! Bogoliubov-de Gennes: topological SC with Majorana modes
     ! ==================================================================
       if (trim(cfg%confinement) == 'wire') then
-        call run_bdg_wire(cfg, topo_result)
+        block
+          type(controlled_wire_config_t) :: controlled_cfg
+          type(mode_projection_basis_t) :: controlled_basis
+          integer :: controlled_stat
+          character(len=256) :: controlled_msg
+          logical :: controlled_pass
+
+          controlled_cfg = get_controlled_wire_config()
+          if (controlled_cfg%enabled) then
+            controlled_stage1_run = .true.
+            call build_mode_projection_basis(cfg, controlled_cfg, controlled_basis, &
+              & controlled_stat, controlled_msg)
+            if (controlled_stat /= 0) then
+              call free_mode_projection_basis(controlled_basis)
+              error stop 'topologicalAnalysis: controlled Stage 1 basis construction failed: ' // &
+                & trim(controlled_msg)
+            end if
+
+            call build_projected_pairing(controlled_basis, controlled_cfg, &
+              & controlled_stat, controlled_msg)
+            if (controlled_stat /= 0) then
+              call free_mode_projection_basis(controlled_basis)
+              error stop 'topologicalAnalysis: controlled Stage 1 pairing construction failed: ' // &
+                & trim(controlled_msg)
+            end if
+
+            call emit_stage1_artifacts(controlled_basis, controlled_cfg, &
+              & certificate_pass=controlled_pass, err_stat=controlled_stat, &
+              & err_msg=controlled_msg, verify_ldos_only=verify_ldos_only)
+            call free_mode_projection_basis(controlled_basis)
+            if (verify_ldos_only) then
+              print *, '  ', trim(controlled_msg), ' (diagnostic status=', controlled_stat, ')'
+            else if (.not. controlled_pass) then
+              print *, '  Controlled Stage 1 emitted a FAIL certificate (status=', &
+                & controlled_stat, '): ', trim(controlled_msg)
+            end if
+          else
+            call run_bdg_wire(cfg, topo_result)
+          end if
+        end block
       else if (trim(cfg%confinement) == 'qw') then
         call run_bdg_qw(cfg, profile, kpterms, topo_result)
       end if
@@ -233,7 +356,7 @@ program topologicalAnalysis
   ! ====================================================================
   ! Write topological result to output file
   ! ====================================================================
-  call write_topology_result(cfg, topo_result)
+  if (.not. controlled_stage1_run) call write_topology_result(cfg, topo_result)
 
   ! ====================================================================
   ! Clean up
@@ -246,6 +369,7 @@ program topologicalAnalysis
   if (allocated(rwork)) deallocate(rwork)
   if (allocated(profile)) deallocate(profile)
   if (allocated(kpterms)) deallocate(kpterms)
+  if (c_associated(bdg_legacy_lock)) call release_bdg_legacy_lock(bdg_legacy_lock)
 
 contains
 
@@ -485,7 +609,7 @@ contains
     nev_local = cfg%bands%num_cb + cfg%bands%num_vb
     eigen_cfg_local%method = 'FEAST'
     eigen_cfg_local%mode = EIGEN_MODE_ENERGY
-    eigen_cfg_local%nev = nev_local
+    eigen_cfg_local%nev = 0
     eigen_cfg_local%max_iter = 200
     eigen_cfg_local%tol = 1.0e-10_dp
     eigen_cfg_local%m0 = min(max(8 * nev_local, 200), 16 * Ngrid_local)
@@ -513,13 +637,14 @@ contains
     eigen_solver_local = make_eigensolver(eigen_cfg_local)
     call eigen_solver_local%solve_sparse(H_bdg_csr, eigen_cfg_local, eigen_res_local)
 
-    ! U8: no auto-window fallback on the BdG path. If the physics window found
-    ! nothing, mu is in the band gap or the window is mis-sized -- fail loudly
-    ! via error stop (CLAUDE.md "no silent corrections").
-    if (eigen_res_local%nev_found == 0) then
-      error stop 'run_bdg_wire: ' // eigen_solver_local%backend_name() // &
-        ' found no eigenvalues in window; mu likely in the band gap, ' // &
-        'or the [solver] emin/emax is mis-sized'
+    ! Do not publish Majorana observables from a failed, empty or possibly
+    ! truncated FEAST window; an empty window alone does not certify a gap.
+    if (.not. bdg_sample_spectrum_usable(eigen_res_local%converged, eigen_res_local%nev_found, &
+        eigen_res_local%m0_used, 2 * Ntot_local)) then
+      print *, 'ERROR: run_bdg_wire: incomplete FEAST spectrum; nev_found=', eigen_res_local%nev_found, &
+        ' m0=', eigen_res_local%m0_used, ' info=', eigen_res_local%backend_info
+      call bdg_wire_cleanup(H_bdg_csr, eigen_res_local, eigen_solver_local, wsetup)
+      error stop 'run_bdg_wire: incomplete FEAST spectrum'
     end if
     allocate(eigvals_bdg(eigen_res_local%nev_found))
     eigvals_bdg = eigen_res_local%eigenvalues
@@ -561,7 +686,7 @@ contains
       result%n_majorana = n_zero
 
       if (n_zero > 0) then
-        print *, '  Majorana modes detected!'
+        print *, '  Near-zero states found; energy alone does not certify Majorana modes.'
 
         ! Compute Majorana localization and profile for zero-energy states
         allocate(majorana_xi(n_zero))
@@ -659,15 +784,23 @@ contains
     type(simulation_config) :: cfg
     type(wire_setup) :: wsetup
     type(csr_matrix) :: H_bdg_csr
-    real(kind=dp), allocatable :: ldos_total(:), ldos_e(:), ldos_h(:)
+    real(kind=dp), allocatable :: ldos_total(:), ldos_e(:), ldos_h(:), ldos_zero(:)
     real(kind=dp), allocatable :: A_kE(:,:)
     real(kind=dp), allocatable :: k_values(:), E_values(:)
-    integer :: nk, nE, iE, i, kz_count, kz_idx
+    integer :: nk, nE, iE, i, kz_count, kz_idx, spectral_status
     real(kind=dp) :: kz_val, emin_local, emax_local, eta, dE
+    logical :: zero_found
+    character(len=32) :: kz_suffix
+    character(len=:), allocatable :: run_dir
 
     cfg = cfg_in
 
     print *, '--- BdG spectral mode: LDOS + A(k,E) + Nambu-resolved LDOS ---'
+
+    ! Multi-k owns a per-run status; only the legacy single-k route updates
+    ! the root status while holding the legacy output lock.
+    if (.not. (cfg%topo%spectral_k_min < cfg%topo%spectral_k_max .and. &
+        cfg%topo%spectral_nk > 1)) call write_bdg_spectral_status(.false.)
 
     call wire_setup_init(wsetup, cfg)
 
@@ -708,6 +841,12 @@ contains
       kz_count = 1
     end if
 
+    if (kz_count > 1) then
+      call create_bdg_run_directory(run_dir)
+      call write_bdg_spectral_status(.false., filename=run_dir//'/bdg_spectral_status.dat')
+      print *, '  BdG multi-k output directory: ', run_dir
+    end if
+
     eta = cfg%topo%spectral_eta
     if (eta <= 0.0_dp) eta = 0.005_dp  ! small broadening default
 
@@ -715,47 +854,84 @@ contains
     ! Single PARDISO setup PER kz (observers reuse the same CSR).
     do kz_idx = 1, kz_count
       kz_val = k_values(kz_idx)
+      write(kz_suffix, '(I0)') kz_idx
       call build_bdg_hamiltonian_1d(H_bdg_csr, cfg, wsetup%profile_2d, wsetup%kpterms_2d, &
         & kz_val, cfg%bdg%mu, cfg%bdg%delta_0, wsetup%ws, &
         & cfg%bdg%B_vec, cfg%bdg%g_factor)
 
       print *, '  kz=', kz_val, ' 1/A  (point ', kz_idx, ' of ', kz_count, ')'
 
+      ! Complete the spectral solve before publishing any observer output.
+      call compute_spectral_function_bdg_wire(H_bdg_csr, k_values(kz_idx: kz_idx), &
+        & E_values, eta, A_kE, spectral_status)
+      if (spectral_status /= 0) then
+        print *, 'BdG spectral calculation failed, status=', spectral_status, ' at kz=', kz_val
+        error stop 'BdG spectral calculation failed'
+      end if
+
       ! Observer 1: total LDOS at each E -> bdg_ldos.dat
       ! LDOS is a function of (r, E) on the BdG CSR; write the integrated
       ! (sum over r) total LDOS for the file header (preserves the
       ! 1D-spectrum convention of the wire spectral mode). The Nambu
       ! decomposition below preserves the per-r information.
-      allocate(ldos_total(size(E_values)))
-      do iE = 1, size(E_values)
+      allocate(ldos_total(size(E_values)), ldos_zero(H_bdg_csr%nrows))
+      if (any(E_values == 0.0_dp)) then
+        call compute_ldos_sweep_csr(H_bdg_csr, E_values, eta, totals=ldos_total, &
+          & zero_ldos=ldos_zero, zero_found=zero_found)
+      else
         block
-          real(kind=dp), allocatable :: ldos_tmp(:)
-          call compute_bdg_ldos(H_bdg_csr, E_values(iE), eta, ldos_tmp)
-          ldos_total(iE) = sum(ldos_tmp)
-          if (allocated(ldos_tmp)) deallocate(ldos_tmp)
+          real(kind=dp), allocatable :: energy_with_zero(:), totals_with_zero(:)
+          allocate(energy_with_zero(size(E_values)+1), totals_with_zero(size(E_values)+1))
+          energy_with_zero(:size(E_values)) = E_values
+          energy_with_zero(size(energy_with_zero)) = 0.0_dp
+          call compute_ldos_sweep_csr(H_bdg_csr, energy_with_zero, eta, totals=totals_with_zero, &
+            & zero_ldos=ldos_zero, zero_found=zero_found)
+          ldos_total = totals_with_zero(:size(E_values))
         end block
-      end do
-      call write_bdg_ldos(E_values, ldos_total, kz_val)
-      deallocate(ldos_total)
+      end if
+      if (.not. zero_found) error stop 'BdG LDOS: zero-energy solve missing'
+      call split_bdg_ldos_nambu(ldos_zero, ldos_e, ldos_h)
+      deallocate(ldos_zero)
 
-      ! Observer 2: Nambu-resolved LDOS at E=0 (the Majorana peak) -> bdg_ldos_nambu.dat
-      call compute_bdg_ldos_nambu(H_bdg_csr, 0.0_dp, eta, ldos_e, ldos_h)
-      call write_bdg_ldos_nambu(ldos_e, ldos_h, kz_val)
+      ! Publish only after both LDOS computations succeeded for this kz.
+      if (kz_count == 1) then
+        call write_bdg_ldos(E_values, ldos_total, kz_val)
+      else
+        call write_bdg_ldos(E_values, ldos_total, kz_val, run_dir//'/bdg_ldos_k'//trim(kz_suffix)//'.dat')
+      end if
+      deallocate(ldos_total)
+      if (kz_count == 1) then
+        call write_bdg_ldos_nambu(ldos_e, ldos_h, kz_val)
+      else
+        call write_bdg_ldos_nambu(ldos_e, ldos_h, kz_val, run_dir//'/bdg_ldos_nambu_k'//trim(kz_suffix)//'.dat')
+      end if
       deallocate(ldos_e, ldos_h)
 
       ! Observer 3: A(k,E) on the BdG CSR -> bdg_spectral.dat
-      call compute_spectral_function_bdg_wire(H_bdg_csr, k_values(kz_idx: kz_idx), &
-        & E_values, eta, A_kE)
-      call write_bdg_spectral(k_values(kz_idx: kz_idx), E_values, A_kE)
+      if (kz_count == 1) then
+        call write_bdg_spectral(k_values(kz_idx: kz_idx), E_values, A_kE)
+      else
+        call write_bdg_spectral(k_values(kz_idx: kz_idx), E_values, A_kE, &
+          & run_dir//'/bdg_spectral_k'//trim(kz_suffix)//'.dat')
+      end if
       deallocate(A_kE)
 
       call csr_free(H_bdg_csr)
     end do
 
+    if (kz_count == 1) then
+      call write_bdg_spectral_status(.true., k_values)
+    else
+      call write_bdg_spectral_status(.true., k_values, run_dir//'/bdg_spectral_status.dat')
+    end if
     deallocate(k_values, E_values)
     call wire_setup_free(wsetup)
 
-    print *, '  Wrote: bdg_ldos.dat, bdg_ldos_nambu.dat, bdg_spectral.dat'
+    if (kz_count == 1) then
+      print *, '  Wrote: bdg_ldos.dat, bdg_ldos_nambu.dat, bdg_spectral.dat'
+    else
+      print *, '  Wrote indexed BdG LDOS, Nambu and spectral files for ', kz_count, ' kz points'
+    end if
 
   end subroutine run_bdq_spectral_wire
 
@@ -768,7 +944,7 @@ contains
     real(kind=dp), contiguous, intent(in) :: kpterms_in(:,:,:)
     type(topological_result), intent(inout) :: result
 
-    complex(kind=dp), allocatable :: H_bdg(:,:)
+    complex(kind=dp), allocatable :: H_bdg(:,:), H_bdg_minus_k(:,:)
     real(kind=dp), allocatable :: eigvals_bdg(:), profile_majorana(:)
     type(spatial_grid) :: qw_grid
     type(eigensolver_config) :: bdg_cfg
@@ -803,6 +979,14 @@ contains
     call build_bdg_hamiltonian_qw(H_bdg, cfg_in, profile_in, kpterms_in, &
       & k_par_val, cfg_in%bdg%mu, cfg_in%bdg%delta_0, &
       & cfg_in%bdg%B_vec, cfg_in%bdg%g_factor)
+
+    ! Direct canonical cross-momentum PHS diagnostic before diagonalization.
+    call build_bdg_hamiltonian_qw(H_bdg_minus_k, cfg_in, profile_in, kpterms_in, &
+      & -k_par_val, cfg_in%bdg%mu, cfg_in%bdg%delta_0, &
+      & cfg_in%bdg%B_vec, cfg_in%bdg%g_factor)
+    write(*,'(A,ES24.16)') '  QW BdG matrix PHS residual (eV): ', &
+      bdg_phs_matrix_residual(H_bdg,H_bdg_minus_k)
+    deallocate(H_bdg_minus_k)
 
     allocate(eigvals_bdg(Nbdg_local))
 
@@ -860,7 +1044,7 @@ contains
     end if
 
     if (n_zero > 0) then
-      print *, '  Majorana modes detected!'
+      print *, '  Near-zero states found; energy alone does not certify Majorana modes.'
       allocate(majorana_xi(n_zero), profile_majorana(N_local))
       n_fit_ok = 0
       n_fit_failed = 0
@@ -909,6 +1093,7 @@ contains
 
     ! Always output spatial profile of the lowest-|E| BdG state
     block
+      type(polarization_result_t) :: pol_lowest
       integer :: i_min_e
       real(kind=dp) :: min_abs_e
       real(kind=dp), allocatable :: profile_lowest(:)
@@ -928,6 +1113,11 @@ contains
 
       call write_bdg_lowest_state_profile(qw_grid%z(1:N_local), profile_lowest, &
         & k_par_val, eigvals_bdg(i_min_e), xi_val)
+      ! Report the actual eigenstate observable even when no zero mode exists.
+      ! This diagnostic is not a Majorana detection or topological certificate.
+      pol_lowest = majorana_polarization(H_bdg(:,i_min_e), N_local)
+      call write_majorana_polarization(pol_lowest, 'output/bdg_lowest_state_polarization.dat')
+      print *, '  Lowest-state polarization is diagnostic; no Majorana classification implied.'
       deallocate(profile_lowest)
     end block
 
@@ -999,7 +1189,11 @@ contains
       print *, 'Error: unsupported confinement for spectral mode: ', cfg_in%confinement
       error stop 'unsupported confinement for spectral mode'
     end select
-    if (.not. allocated(A_kE) .or. size(A_kE, 1) == 0 .or. size(A_kE, 2) == 0) then
+    if (.not. allocated(A_kE)) then
+      print *, 'Error: spectral function calculation failed'
+      error stop 'spectral function calculation failed'
+    end if
+    if (size(A_kE, 1) == 0 .or. size(A_kE, 2) == 0) then
       print *, 'Error: spectral function calculation failed'
       error stop 'spectral function calculation failed'
     end if
@@ -1110,7 +1304,9 @@ contains
     ! U10 T1b: per-(B, mu) max-site |Pf| magnitude grid (returned by
     ! compute_wire_bdg_gap_sweep) and its per-B min across the mu-window.
     real(kind=dp), allocatable :: pf_mag_grid_real(:,:)
+    integer, allocatable :: disagreement_reason_grid(:,:)
     real(kind=dp), allocatable :: min_pf_abs_per_b(:)
+    integer, allocatable :: disagreement_reason_per_b(:)
     real(kind=dp) :: gap_threshold
     integer :: iB, iMu, nB, nMu
 
@@ -1133,14 +1329,16 @@ contains
         & gap_threshold, z2_map_int, gap_map_real, transitions)
       ! T1b: per-B min-|Pf| proxy is wire-only (per Q4 / Q1 acceptance).
       allocate(pf_mag_grid_real(0,0))
+      allocate(disagreement_reason_grid(0,0))
     case ('qw_fukane')
       call compute_qw_fukane_gap_sweep(cfg_in, profile_in, kpterms_in, gap_threshold, &
         & z2_map_int, gap_map_real, transitions)
       ! T1b: per-B min-|Pf| proxy is wire-only (per Q4 / Q1 acceptance).
       allocate(pf_mag_grid_real(0,0))
+      allocate(disagreement_reason_grid(0,0))
     case ('wire_bdg')
       call compute_wire_bdg_gap_sweep(cfg_in, gap_threshold, z2_map_int, gap_map_real, &
-        & transitions, pf_mag_grid_real)
+        & transitions, pf_mag_grid_real, disagreement_reason_grid)
     case default
       print *, 'ERROR: unknown topology sweep_model: ', trim(cfg_in%topo%sweep_model)
       error stop 'unknown topology sweep_model'
@@ -1161,20 +1359,31 @@ contains
     ! Write phase diagram output
     call write_z2_phase_diagram(cfg_in, result%z2_map, result%gap_map)
 
-    ! U10 T1b: emit the per-B min-|Pf| proxy file (wire-only; per Q4 /
-    ! Q1 acceptance). Folded into min_pf_abs_per_b(iB) across the mu-window
-    ! so the lecture 13 acceptance-gate reader's
-    !   re.finditer(r"B=([\d.eE+-]+)\s+\|Pf\|=([\d.eE+-]+)", ...)
-    ! picks up one |Pf| row per B, with the 4th witness `bcrit_pfaffian`
-    ! emitted approximately (full Bloch-Pfaffian @ PHS-invariant k is U13).
+    ! Emit the wire Pfaffian witness file.  The magnitude remains an
+    ! informational S2 diagnostic; strict U13 rows additionally carry the
+    ! L3 disagreement reason so closure cells are auditable.
     if (trim(cfg_in%topo%sweep_model) == 'wire_bdg' .and. size(pf_mag_grid_real, 1) > 0) then
       if (allocated(min_pf_abs_per_b)) deallocate(min_pf_abs_per_b)
+      if (allocated(disagreement_reason_per_b)) deallocate(disagreement_reason_per_b)
       allocate(min_pf_abs_per_b(nB))
+      allocate(disagreement_reason_per_b(nB))
       do iB = 1, nB
         min_pf_abs_per_b(iB) = minval(pf_mag_grid_real(:, iB))
+        disagreement_reason_per_b(iB) = 0
+        do iMu = 1, nMu
+          if (disagreement_reason_grid(iMu, iB) /= 0) then
+            disagreement_reason_per_b(iB) = disagreement_reason_grid(iMu, iB)
+            exit
+          end if
+        end do
       end do
-      call write_wire_slim_pfaffian_witness(cfg_in, min_pf_abs_per_b)
+      if (cfg_in%bdg%nk_par > 1) then
+        call write_wire_slim_pfaffian_witness(cfg_in, min_pf_abs_per_b, disagreement_reason_per_b)
+      else
+        call write_wire_slim_pfaffian_witness(cfg_in, min_pf_abs_per_b)
+      end if
       deallocate(min_pf_abs_per_b)
+      deallocate(disagreement_reason_per_b)
     end if
 
     call write_z2_transitions(transitions)
@@ -1252,7 +1461,8 @@ contains
       & cfg_in%topo%gap_sweep_mu_max, gap_threshold, transitions)
   end subroutine compute_qw_fukane_gap_sweep
 
-  subroutine compute_wire_bdg_gap_sweep(cfg_in, gap_threshold, z2_map, gap_map, transitions, pf_mag_grid)
+  subroutine compute_wire_bdg_gap_sweep(cfg_in, gap_threshold, z2_map, gap_map, transitions, &
+                                        pf_mag_grid, disagreement_reason_grid)
     type(simulation_config), intent(in) :: cfg_in
     real(kind=dp), intent(in) :: gap_threshold
     integer, allocatable, intent(out) :: z2_map(:,:)
@@ -1262,19 +1472,23 @@ contains
     ! output/wire_slim_pfaffian_witness.dat). Returned as (nMu, nB) to
     ! mirror the z2_map / gap_map layout.
     real(kind=dp), allocatable, intent(out) :: pf_mag_grid(:,:)
+    integer, allocatable, intent(out) :: disagreement_reason_grid(:,:)
 
     integer :: iB, iMu, nB, nMu
     real(kind=dp) :: dB, dmu, B_val, mu_val
     real(kind=dp) :: pf_mag
+    integer :: disagreement_reason
 
     nB = cfg_in%topo%gap_sweep_nB
     nMu = cfg_in%topo%gap_sweep_nMu
     if (nB < 1 .or. nMu < 1) then
-      allocate(z2_map(0,0), gap_map(0,0), transitions(0,2), pf_mag_grid(0,0))
+      allocate(z2_map(0,0), gap_map(0,0), transitions(0,2), pf_mag_grid(0,0), &
+        & disagreement_reason_grid(0,0))
       return
     end if
 
-    allocate(z2_map(nMu, nB), gap_map(nMu, nB), pf_mag_grid(nMu, nB))
+    allocate(z2_map(nMu, nB), gap_map(nMu, nB), pf_mag_grid(nMu, nB), &
+      & disagreement_reason_grid(nMu, nB))
     dB = 0.0_dp
     if (nB > 1) dB = (cfg_in%topo%gap_sweep_B_max - cfg_in%topo%gap_sweep_B_min) / real(nB - 1, kind=dp)
     dmu = 0.0_dp
@@ -1284,9 +1498,37 @@ contains
       B_val = cfg_in%topo%gap_sweep_B_min + real(iB - 1, kind=dp) * dB
       do iMu = 1, nMu
         mu_val = cfg_in%topo%gap_sweep_mu_min + real(iMu - 1, kind=dp) * dmu
-        call eval_wire_bdg_gap(cfg_in, B_val, mu_val, gap_threshold, &
-          & z2_map(iMu, iB), gap_map(iMu, iB), pf_mag)
+        if (cfg_in%bdg%nk_par <= 1) then
+          ! U10 fixed-kz path (bit-exact U10 behavior at nk_par=1).
+          call eval_wire_bdg_gap(cfg_in, B_val, mu_val, gap_threshold, &
+            & z2_map(iMu, iB), gap_map(iMu, iB), pf_mag)
+          disagreement_reason = 0
+        else
+          ! U13 T3: Bloch-periodic path. Build uniform k_par lattice
+          ! over [k_par_min, k_par_max] and route through T2's strict
+          ! S1xS2 product seam (eval_bdg_pfaffian_witness_product_csr).
+          block
+            real(kind=dp), allocatable :: k_par_values(:)
+            real(kind=dp) :: d_k, k_min, k_max
+            integer :: nk_par_local, ik
+            nk_par_local = cfg_in%bdg%nk_par
+            k_min = cfg_in%bdg%k_par_min
+            k_max = cfg_in%bdg%k_par_max
+            allocate(k_par_values(nk_par_local))
+            d_k = 0.0_dp
+            if (nk_par_local > 1) &
+              & d_k = (k_max - k_min) / real(nk_par_local - 1, kind=dp)
+            do ik = 1, nk_par_local
+              k_par_values(ik) = k_min + real(ik - 1, kind=dp) * d_k
+            end do
+            call eval_wire_bdg_gap_bloch(cfg_in, B_val, mu_val, gap_threshold, &
+              & z2_map(iMu, iB), gap_map(iMu, iB), pf_mag, &
+              & disagreement_reason, nk_par_local, k_par_values)
+            deallocate(k_par_values)
+          end block
+        end if
         pf_mag_grid(iMu, iB) = pf_mag
+        disagreement_reason_grid(iMu, iB) = disagreement_reason
       end do
     end do
 
@@ -1350,7 +1592,7 @@ contains
     nev_local = max(2, cfg%bands%num_cb + cfg%bands%num_vb)
     eigen_cfg_local%method = 'FEAST'
     eigen_cfg_local%mode = EIGEN_MODE_ENERGY
-    eigen_cfg_local%nev = nev_local
+    eigen_cfg_local%nev = 0
     eigen_cfg_local%max_iter = 200
     eigen_cfg_local%tol = 1.0e-10_dp
     eigen_cfg_local%m0 = min(max(8 * nev_local, 200), Nbdg_local)
@@ -1432,5 +1674,143 @@ contains
 
     call bdg_wire_cleanup(H_bdg_csr, eigen_res_local, eigen_solver_local, wsetup)
   end subroutine eval_wire_bdg_gap
+
+  ! ==============================================================================
+  ! U13 T3: Bloch-periodic dispatch entry point.
+  !
+  ! Builds a stack of nk_par BdG Hamiltonians over the wire free-z k_par
+  ! lattice (via T1's build_bdg_hamiltonian_1d_bloch), runs FEAST on the
+  ! reference slice (k_par_values(1) — converted to CSR via the public
+  ! dense_to_csr helper from sparse_matrices), and routes the eigen-
+  ! snapshot plus the full stack through T2's strict S1×S2 product seam
+  ! (eval_bdg_pfaffian_witness_product_csr).
+  !
+  ! Scope isolation: at nk_par=1 with k_par_values=[kz], the gap, z2,
+  ! and pf_mag outputs are NOT bit-identical to eval_wire_bdg_gap
+  ! (the gap is identical — same FEST window — but the z2 is the
+  ! strict k-product invariant, not the fixed-kz slim S2). The
+  ! regression_bdg_u13_nk_par_equiv shell test enforces the dispatch's
+  ! nk_par-path selection at the COMPUTE_WIRE_BDG_GAP_SWEEP level
+  ! (nk_par=1 routes through eval_wire_bdg_gap, which is preserved
+  ! bit-exact); the equivalence test does NOT compare this subroutine's
+  ! output to the fixed-kz path's z2 — that comparison is the
+  ! destination of T4 (the 4-witness acceptance gate flip).
+  !
+  ! Resource model: per (B, mu) cell, allocate one stack, one CSR
+  ! (slice 1), one eigensolver, one eigen_res, one eigvals_bdg. The
+  ! wire_setup is local to this routine (mirrors eval_wire_bdg_gap).
+  ! ===========================================================================
+  subroutine eval_wire_bdg_gap_bloch(cfg_in, B_val, mu_val, gap_threshold, &
+                                      z2, gap, pf_mag, disagreement_reason, &
+                                      nk_par, k_par_values)
+    type(simulation_config), intent(in) :: cfg_in
+    real(kind=dp), intent(in) :: B_val, mu_val, gap_threshold
+    integer, intent(out) :: z2
+    real(kind=dp), intent(out) :: gap, pf_mag
+    integer, intent(out) :: disagreement_reason
+    integer, intent(in) :: nk_par
+    real(kind=dp), intent(in) :: k_par_values(:)
+
+    type(simulation_config) :: cfg
+    type(wire_setup) :: wsetup
+    type(csr_matrix) :: H_bdg_csr
+    class(eigensolver_base), allocatable :: eigen_solver_local
+    type(eigensolver_config) :: eigen_cfg_local
+    type(eigensolver_result) :: eigen_res_local
+    complex(kind=dp), allocatable :: H_k_array(:,:,:)
+    real(kind=dp), allocatable :: eigvals_bdg(:)
+    integer :: Ngrid_local, Ntot_local, Nbdg_local, nev_local, ik
+    real(kind=dp) :: emin_local, emax_local
+    real(kind=dp) :: best_pf_abs_local
+    character(len=*), parameter :: THIS_ROUTINE = 'eval_wire_bdg_gap_bloch'
+
+    cfg = cfg_in
+    cfg%bdg%enabled = .true.
+    cfg%bdg%mu = mu_val
+    cfg%bdg%B_vec = [B_val, 0.0_dp, 0.0_dp]
+
+    ! Strain-aware wire init (same as eval_wire_bdg_gap).
+    call wire_setup_init(wsetup, cfg)
+
+    Ngrid_local = grid_ngrid(cfg%grid)
+    Ntot_local = 8 * Ngrid_local
+    Nbdg_local = 2 * Ntot_local
+
+    ! T1 stack builder: 16N x 16N x nk_par dense complex.
+    call build_bdg_hamiltonian_1d_bloch(H_k_array, nk_par, k_par_values, cfg, &
+         wsetup%profile_2d, wsetup%kpterms_2d, &
+         cfg%bdg%mu, cfg%bdg%delta_0, cfg%bdg%B_vec, cfg%bdg%g_factor)
+
+    nev_local = max(2, cfg%bands%num_cb + cfg%bands%num_vb)
+    eigen_cfg_local%method = 'FEAST'
+    eigen_cfg_local%mode = EIGEN_MODE_ENERGY
+    eigen_cfg_local%nev = 0
+    eigen_cfg_local%max_iter = 200
+    eigen_cfg_local%tol = 1.0e-10_dp
+    eigen_cfg_local%m0 = min(max(8 * nev_local, 200), Nbdg_local)
+
+    if (cfg%solver%emin /= 0.0_dp .or. cfg%solver%emax /= 0.0_dp) then
+      emin_local = cfg%solver%emin
+      emax_local = cfg%solver%emax
+    else
+      emin_local = -5.0_dp * cfg%bdg%delta_0
+      emax_local =  5.0_dp * cfg%bdg%delta_0
+    end if
+
+    call dense_to_csr(H_bdg_csr, H_k_array(:, :, 1))
+    call apply_solver_window(H_bdg_csr, emin_local, emax_local, &
+                             eigen_cfg_local%emin, eigen_cfg_local%emax)
+    eigen_solver_local = make_eigensolver(eigen_cfg_local)
+    call csr_free(H_bdg_csr)
+
+    gap = huge(1.0_dp)
+
+    ! Compute the minimum gap among the supplied k-slices; this is not a continuous BZ bound.
+    do ik = 1, nk_par
+      call dense_to_csr(H_bdg_csr, H_k_array(:, :, ik))
+      call eigen_solver_local%solve_sparse(H_bdg_csr, eigen_cfg_local, eigen_res_local)
+
+      if (.not. bdg_sample_spectrum_usable(eigen_res_local%converged, eigen_res_local%nev_found, &
+          eigen_res_local%m0_used, Nbdg_local)) then
+        print *, 'ERROR: ', THIS_ROUTINE, ': incomplete FEAST result at k index ', ik
+        print *, '  nev_found=', eigen_res_local%nev_found, ' m0=', eigen_res_local%m0_used, &
+          ' info=', eigen_res_local%backend_info
+        call bdg_wire_cleanup(H_bdg_csr, eigen_res_local, eigen_solver_local, wsetup)
+        deallocate(H_k_array)
+        error stop 'eval_wire_bdg_gap_bloch: incomplete FEAST spectrum'
+      end if
+
+      if (eigen_res_local%converged .and. eigen_res_local%nev_found > 0) then
+        allocate(eigvals_bdg(eigen_res_local%nev_found))
+        eigvals_bdg = eigen_res_local%eigenvalues
+        block
+          type(bdg_eval_params_t) :: evp
+          type(bdg_eval_result_t) :: evr
+          evp = bdg_eval_params_with_delta(cfg_in%bdg%delta_0)
+          evr = eval_bdg_point(eigvals_bdg, evp)
+          if (evr%minigap < gap) then
+            gap = evr%minigap
+          end if
+        end block
+        deallocate(eigvals_bdg)
+      end if
+
+      call csr_free(H_bdg_csr)
+      call eigensolver_result_free(eigen_res_local)
+    end do
+
+    ! T2 strict seam: S1 from the full k-stack, S2 from slice 1.
+    z2 = eval_bdg_pfaffian_witness_product_csr(H_k_array, k_par_values, &
+         bdg_pfaffian_params_with_floor(bdg_default_pfaffian_floor), &
+         best_pf_abs_local, disagreement_reason)
+    pf_mag = best_pf_abs_local
+    if (disagreement_reason /= 0) then
+      print *, 'WARNING: wire BdG S1xS2 disagreement reason=', disagreement_reason, &
+        & ' at B=', B_val, ' mu=', mu_val
+    end if
+
+    call bdg_wire_cleanup(H_bdg_csr, eigen_res_local, eigen_solver_local, wsetup)
+    deallocate(H_k_array)
+  end subroutine eval_wire_bdg_gap_bloch
 
 end program topologicalAnalysis

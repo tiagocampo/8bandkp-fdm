@@ -1,0 +1,34 @@
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+which_band = 0
+band_idx = 1
+
+[wave_vector]
+mode = "k0"
+max = 0.0
+nsteps = 1
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 15
+ny = 15
+dx = 10.0
+dy = 10.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 140.0
+height = 140.0
+
+[[region]]
+material = "GaAs"
+inner = 0.0
+outer = 100.0
+
+[solver]
+method = "FEAST"
+mode = "FULL"

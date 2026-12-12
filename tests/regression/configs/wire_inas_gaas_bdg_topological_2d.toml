@@ -46,7 +46,7 @@ solver = "pardiso"
 piezoelectric = false
 
 [bdg]
-mu = 0.6601
+mu = 0.6492
 delta_0 = 0.0002
 kz = 0.0
 B_vec = [0.0, 0.0, 0.0]
@@ -58,8 +58,8 @@ sweep_model = "wire_bdg"
 gap_sweep_B_min = 0.0
 gap_sweep_B_max = 5.0
 gap_sweep_nB = 5
-gap_sweep_mu_min = 0.6600
-gap_sweep_mu_max = 0.6602
+gap_sweep_mu_min = 0.6491
+gap_sweep_mu_max = 0.6493
 gap_sweep_nMu = 2
 compute_gap_sweep = true
 

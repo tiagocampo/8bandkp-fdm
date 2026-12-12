@@ -1,0 +1,42 @@
+{
+  "GaAs": {
+    "EP": 28.8,
+    "Eg": 1.519,
+    "DeltaSO": 0.341,
+    "source": "https://doi.org/10.1063/1.1368156"
+  },
+  "InAsW": {
+    "EP": 22.2,
+    "Eg": 0.418,
+    "DeltaSO": 0.38,
+    "source": "https://doi.org/10.1103/RevModPhys.75.657"
+  },
+  "InSb": {
+    "EP": 23.3,
+    "Eg": 0.235,
+    "DeltaSO": 0.81,
+    "source": "https://doi.org/10.1063/1.1368156"
+  },
+  "GaSb": {
+    "EP": 27.0,
+    "Eg": 0.812,
+    "DeltaSO": 0.76,
+    "source": "https://doi.org/10.1063/1.1368156"
+  },
+  "QW_GaAs_AlGaAs_20nm": {
+    "reference": "Snelling1991+Yugova2006",
+    "observable": "electron_g_in_plane",
+    "axes": ["x", "y"],
+    "value": -0.44,
+    "tolerance": 0.35,
+    "source": "https://doi.org/10.1103/PhysRevB.44.11345",
+    "growth_axis_formula": {
+      "source": "https://arxiv.org/abs/physics/0610216",
+      "reference_energy": 1.519,
+      "coefficients": [-0.445, 3.38, -2.21],
+      "energy_range": [1.52, 2.0],
+      "tolerance": 0.15
+    },
+    "note": "20-nm GaAs/AlGaAs wells were reported close to bulk GaAs. The x/y tolerance is the experimental spread used for this finite-domain 8-band comparison; the z check evaluates the published growth-axis fit at the independently computed QW optical transition energy."
+  }
+}

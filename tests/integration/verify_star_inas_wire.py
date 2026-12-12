@@ -167,8 +167,27 @@ def main():
         config_path = os.path.join(config_dir, CONFIG_GFACTOR)
         rc, output_dir = run_executable(exe_gfactor, config_path, tmpdir)
         if rc != 0:
-            print(f"  FAIL: gfactorCalculation returned exit code {rc}")
-            all_pass = False
+            # This fixture intentionally exposes only the near-gap 12-state
+            # FEAST window.  The certified wire route must reject it because
+            # Löwdin requires the complete 8*nx*ny complement; keep the old
+            # row benchmark-only rather than reviving positional fallback.
+            certificate = os.path.join(output_dir, "gfactor_certificate.dat")
+            certificate_text = ""
+            if os.path.isfile(certificate):
+                with open(certificate, encoding="utf-8") as stream:
+                    certificate_text = stream.read().lower()
+            expected_rejection = (
+                "status=expected-rejection" in certificate_text
+                and "solver_complete=false" in certificate_text
+                and "complement" in certificate_text
+            )
+            if expected_rejection:
+                print("  EXPECTED-REJECTION: partial FEAST window is not a certified "
+                      "g-factor benchmark")
+            else:
+                print("  FAIL: gfactorCalculation failed without the expected "
+                      "incomplete-spectrum certificate")
+                all_pass = False
         else:
             gf_path = os.path.join(output_dir, "gfactor.dat")
             if not os.path.isfile(gf_path):

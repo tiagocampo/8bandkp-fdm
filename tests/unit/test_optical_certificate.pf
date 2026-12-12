@@ -1,0 +1,282 @@
+module test_optical_certificate
+  use funit
+  use definitions, only: dp
+  use sparse_matrices, only: csr_matrix, csr_build_from_coo, csr_free
+  use eigensolver, only: eigensolver_result, EIGEN_MODE_ENERGY, &
+    EIGEN_PROVENANCE_ENERGY, EIGEN_STATUS_CONVERGED, certify_dense_eigenpairs, &
+    certify_sparse_eigenpairs
+  use optical_certificate, only: canonicalize_optical_eigenpairs, &
+    derive_gamma_metadata, select_optical_feast_candidates
+  implicit none
+
+contains
+
+  @test
+  subroutine test_canonicalize_single_eigenpair()
+    real(kind=dp) :: energies(1)
+    complex(kind=dp) :: vectors(1,1)
+    integer :: clusters
+
+    energies = 0.0_dp
+    vectors(1,1) = cmplx(0.0_dp, 1.0_dp, kind=dp)
+    call canonicalize_optical_eigenpairs(energies, vectors, cluster_count=clusters)
+    @assertTrue(abs(vectors(1,1) - cmplx(1.0_dp, 0.0_dp, kind=dp)) < 1.0e-12_dp)
+    @assertEqual(0, clusters)
+  end subroutine test_canonicalize_single_eigenpair
+
+  @test
+  subroutine test_canonicalize_degenerate_subspace_is_basis_invariant()
+    integer, parameter :: n = 6, m = 4
+    real(kind=dp) :: energies(m)
+    complex(kind=dp) :: first(n, m), second(n, m)
+    complex(kind=dp) :: rotation(2, 2)
+    real(kind=dp) :: error_norm
+    logical :: positive_phase
+
+    first = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    first(1, 1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    first(2, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    first(3, 3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    first(4, 4) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    energies = [-1.0_dp, -1.0_dp, 1.0_dp, 2.0_dp]
+
+    rotation = reshape([cmplx(0.6_dp, 0.0_dp, kind=dp), &
+      cmplx(0.0_dp, 0.8_dp, kind=dp), cmplx(0.0_dp, 0.8_dp, kind=dp), &
+      cmplx(0.6_dp, 0.0_dp, kind=dp)], [2, 2])
+    second = first
+    second(:, 1:2) = matmul(first(:, 1:2), rotation)
+
+    call canonicalize_optical_eigenpairs(energies, first)
+    call canonicalize_optical_eigenpairs(energies, second)
+    error_norm = sqrt(sum(abs(first - second)**2))
+    positive_phase = real(first(1, 1), kind=dp) >= 0.0_dp .and. &
+      aimag(first(1, 1)) == 0.0_dp
+
+    @assertTrue(error_norm <= 1.0e-12_dp, message="degenerate basis has one canonical representation")
+    @assertTrue(positive_phase, message="canonical phase uses a positive pivot")
+  end subroutine test_canonicalize_degenerate_subspace_is_basis_invariant
+
+  @test
+  subroutine test_canonicalize_numerical_tol_basis_invariant()
+    integer, parameter :: n = 6, m = 2
+    real(kind=dp) :: energies(m)
+    complex(kind=dp) :: first(n, m), second(n, m)
+    complex(kind=dp) :: hamiltonian(n, n)
+    complex(kind=dp) :: rotation(2, 2)
+    real(kind=dp) :: error_norm
+    real(kind=dp) :: max_residual, max_normalization, max_orthogonality
+    logical :: ok
+    character(len=256) :: diagnostic
+
+    first = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    first(1, 1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    first(2, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    energies = [1.0_dp, 1.0_dp + 1.0e-12_dp]
+
+    rotation = reshape([cmplx(0.6_dp, 0.0_dp, kind=dp), &
+      cmplx(0.0_dp, 0.8_dp, kind=dp), cmplx(0.0_dp, 0.8_dp, kind=dp), &
+      cmplx(0.6_dp, 0.0_dp, kind=dp)], [2, 2])
+    second = matmul(first, rotation)
+    hamiltonian = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    hamiltonian(1, 1) = energies(1)
+    hamiltonian(2, 2) = energies(2)
+
+    call canonicalize_optical_eigenpairs(energies, first, numerical_manifold_tolerance=1.0e-8_dp)
+    call canonicalize_optical_eigenpairs(energies, second, numerical_manifold_tolerance=1.0e-8_dp)
+    error_norm = sqrt(sum(abs(first - second)**2))
+    call certify_dense_eigenpairs(hamiltonian, energies, first, ok, diagnostic, &
+      max_residual, max_normalization, max_orthogonality)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertTrue(max_residual <= 1.0e-10_dp)
+    @assertTrue(max_normalization <= 1.0e-10_dp)
+    @assertTrue(max_orthogonality <= 1.0e-10_dp)
+
+    @assertTrue(error_norm <= 1.0e-12_dp, message="numerically unresolved manifold has one canonical representation")
+  end subroutine test_canonicalize_numerical_tol_basis_invariant
+
+
+  @test
+  subroutine test_canonicalize_recertification_rejects_large_splitting()
+    integer, parameter :: n = 4, m = 2
+    real(kind=dp), parameter :: half = 0.7071067811865475244_dp
+    real(kind=dp) :: energies(m), max_residual, max_normalization, max_orthogonality
+    complex(kind=dp) :: vectors(n, m), hamiltonian(n, n)
+    complex(kind=dp) :: rotation(2, 2)
+    type(csr_matrix) :: sparse_hamiltonian
+    integer :: rows(4), cols(4)
+    complex(kind=dp) :: values(4)
+    integer :: cluster_count, row, column, state
+    logical :: ok
+    character(len=256) :: diagnostic
+
+    energies = [1.0_dp, 1.0_dp + 1.0e-3_dp]
+    rotation = reshape([cmplx(half, 0.0_dp, kind=dp), cmplx(half, 0.0_dp, kind=dp), &
+      cmplx(half, 0.0_dp, kind=dp), cmplx(-half, 0.0_dp, kind=dp)], [2, 2])
+    vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    vectors(1:2, 1:2) = rotation
+    hamiltonian = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    do state = 1, m
+      do row = 1, n
+        do column = 1, n
+          hamiltonian(row, column) = hamiltonian(row, column) + energies(state) * &
+            vectors(row, state) * conjg(vectors(column, state))
+        end do
+      end do
+    end do
+    call canonicalize_optical_eigenpairs(energies, vectors, &
+      numerical_manifold_tolerance=1.0e-2_dp, cluster_count=cluster_count)
+    @assertEqual(1, cluster_count)
+
+    call certify_dense_eigenpairs(hamiltonian, energies, vectors, ok, diagnostic, &
+      max_residual, max_normalization, max_orthogonality)
+    @assertTrue(.not. ok, message='large-splitting canonical rotation must fail dense recertification')
+    @assertTrue(index(diagnostic, 'residual') > 0, message=trim(diagnostic))
+
+    rows = [1, 1, 2, 2]
+    cols = [1, 2, 1, 2]
+    values = [hamiltonian(1, 1), hamiltonian(1, 2), hamiltonian(2, 1), hamiltonian(2, 2)]
+    call csr_build_from_coo(sparse_hamiltonian, n, n, 4, rows, cols, values)
+    call certify_sparse_eigenpairs(sparse_hamiltonian, energies, vectors, ok, diagnostic, &
+      max_residual, max_normalization, max_orthogonality)
+    @assertTrue(.not. ok, message='large-splitting canonical rotation must fail sparse recertification')
+    @assertTrue(index(diagnostic, 'residual') > 0, message=trim(diagnostic))
+    call csr_free(sparse_hamiltonian)
+  end subroutine test_canonicalize_recertification_rejects_large_splitting
+
+  @test
+  subroutine test_canonicalize_preserves_near_degenerate_states()
+    integer, parameter :: n = 6, m = 2
+    real(kind=dp) :: energies(m)
+    complex(kind=dp) :: vectors(n, m)
+    complex(kind=dp) :: hamiltonian(n, n), projector_before(n, n), projector_after(n, n)
+    real(kind=dp) :: projector_error, residual
+    real(kind=dp), parameter :: half = 0.7071067811865475244_dp
+    integer :: row, column, state
+
+    energies = [1.0_dp, 1.0_dp + 1.0e-9_dp]
+    vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    vectors(1, 1) = cmplx(half, 0.0_dp, kind=dp)
+    vectors(2, 1) = cmplx(half, 0.0_dp, kind=dp)
+    vectors(1, 2) = cmplx(half, 0.0_dp, kind=dp)
+    vectors(2, 2) = cmplx(-half, 0.0_dp, kind=dp)
+
+    hamiltonian = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    do state = 1, m
+      do row = 1, n
+        do column = 1, n
+          hamiltonian(row, column) = hamiltonian(row, column) + energies(state) * &
+            vectors(row, state) * conjg(vectors(column, state))
+        end do
+      end do
+    end do
+    projector_before = matmul(vectors, conjg(transpose(vectors)))
+
+    call canonicalize_optical_eigenpairs(energies, vectors)
+    projector_after = matmul(vectors, conjg(transpose(vectors)))
+    projector_error = maxval(abs(projector_after - projector_before))
+    residual = maxval(abs(matmul(hamiltonian, vectors) - vectors * spread(energies, 1, n)))
+    @assertTrue(projector_error <= 1.0e-12_dp, message="near-degenerate projector must be preserved")
+    @assertTrue(residual <= 1.0e-15_dp, message="near-degenerate eigenpair residual must be preserved")
+    @assertEqual(half, abs(vectors(1, 1)), tolerance=1.0e-12_dp)
+    @assertEqual(half, abs(vectors(2, 1)), tolerance=1.0e-12_dp)
+    @assertEqual(half, abs(vectors(1, 2)), tolerance=1.0e-12_dp)
+    @assertEqual(half, abs(vectors(2, 2)), tolerance=1.0e-12_dp)
+  end subroutine test_canonicalize_preserves_near_degenerate_states
+
+  @test
+  subroutine test_derive_gamma_metadata_validates_character_and_kramers()
+    real(kind=dp) :: energies(4)
+    complex(kind=dp) :: vectors(8, 4)
+    logical :: kramers, ok
+    character(len=32) :: selection
+    character(len=256) :: diagnostic
+
+    energies = [-1.0_dp, -1.0_dp, 1.0_dp, 1.0_dp]
+    vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    vectors(1, 1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(4, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(7, 3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(8, 4) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+
+    call derive_gamma_metadata(energies, vectors, 1, selection, kramers, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertTrue(kramers, message='Gamma pair must be Kramers-degenerate')
+    @assertEqual('HH-leading', trim(selection))
+
+    energies(2) = energies(2) + 1.0e-3_dp
+    call derive_gamma_metadata(energies, vectors, 1, selection, kramers, ok, diagnostic)
+    @assertTrue(.not. ok .and. index(diagnostic, 'Kramers') > 0, message=trim(diagnostic))
+
+    energies = [-1.0_dp, -1.0_dp, 1.0_dp, 1.0_dp]
+    vectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    vectors(2, 1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(3, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(7, 3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    vectors(8, 4) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    call derive_gamma_metadata(energies, vectors, 1, selection, kramers, ok, diagnostic)
+    @assertTrue(.not. ok .and. index(diagnostic, 'HH-leading') > 0, message=trim(diagnostic))
+  end subroutine test_derive_gamma_metadata_validates_character_and_kramers
+
+  @test
+  subroutine test_select_candidates_uses_validated_gap_and_capacity()
+    integer, parameter :: n = 8, m = 8
+    type(eigensolver_result) :: result
+    real(kind=dp), allocatable :: selected_values(:)
+    complex(kind=dp), allocatable :: selected_vectors(:,:)
+    real(kind=dp) :: energies(m)
+    logical :: ok
+    character(len=512) :: diagnostic
+    integer :: i
+
+    energies = [-0.90_dp, -0.90_dp, -0.80_dp, -0.80_dp, &
+      1.00_dp, 1.00_dp, 1.10_dp, 1.10_dp]
+    result%matrix_dimension = n
+    result%nev_found = m
+    result%returned_count = m
+    result%m0_used = 16
+    result%converged = .true.
+    result%selection_complete = .true.
+    result%numerically_certified = .true.
+    result%status_quality = EIGEN_STATUS_CONVERGED
+    result%backend_name = 'FEAST'
+    result%provenance = EIGEN_PROVENANCE_ENERGY
+    result%requested_mode = EIGEN_MODE_ENERGY
+    result%requested_count = 0
+    result%requested_emin = -1.0_dp
+    result%requested_emax = 2.0_dp
+    result%returned_il = 1
+    result%returned_iu = m
+    allocate(result%eigenvalues(m), result%eigenvectors(n, m), result%global_indices(m))
+    result%eigenvalues = energies
+    result%eigenvectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    result%global_indices = [(i, i=1,m)]
+    do i = 1, m
+      result%eigenvectors(i, i) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    end do
+
+    call select_optical_feast_candidates(result, -1.0_dp, 2.0_dp, 16, &
+      selected_values, selected_vectors, ok, diagnostic, context='synthetic')
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertEqual(-0.80_dp, selected_values(1), tolerance=1.0e-12_dp)
+    @assertEqual(1.00_dp, selected_values(3), tolerance=1.0e-12_dp)
+
+    result%global_indices(1) = 0
+    call select_optical_feast_candidates(result, -1.0_dp, 2.0_dp, 16, &
+      selected_values, selected_vectors, ok, diagnostic, context='synthetic')
+    @assertTrue(.not. ok .and. index(diagnostic, 'out of range') > 0, message=trim(diagnostic))
+
+    result%global_indices = [(i, i=1,m)]
+    result%global_indices(2) = result%global_indices(1)
+    call select_optical_feast_candidates(result, -1.0_dp, 2.0_dp, 16, &
+      selected_values, selected_vectors, ok, diagnostic, context='synthetic')
+    @assertTrue(.not. ok .and. index(diagnostic, 'duplicate') > 0, message=trim(diagnostic))
+
+    result%global_indices = [(i, i=1,m)]
+
+    result%m0_used = m
+    call select_optical_feast_candidates(result, -1.0_dp, 2.0_dp, m, &
+      selected_values, selected_vectors, ok, diagnostic, context='synthetic')
+    @assertTrue(.not. ok .and. index(diagnostic, 'saturated') > 0, message=trim(diagnostic))
+  end subroutine test_select_candidates_uses_validated_gap_and_capacity
+
+end module test_optical_certificate

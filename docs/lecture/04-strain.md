@@ -36,8 +36,6 @@ elastically rather than forming misfit dislocations.  This is the
 **pseudomorphic growth** regime, and it is the regime assumed throughout the
 code.
 
-![Lattice mismatch between substrate and epitaxial layer. In the pseudomorphic configuration the layer is forced to adopt the substrate lattice constant, producing in-plane compression when $a_0^{\text{layer}} > a_0^{\text{sub}}$.](../figures/strain_lattice_mismatch.png){ width=90% }
-
 ### 1.2 Sign convention
 
 The convention matters for interpreting results:
@@ -132,8 +130,6 @@ $$
 \end{pmatrix}\,.
 $$
 
-![Biaxial strain geometry for a (001)-oriented quantum well. The in-plane strain components are equal by symmetry; the out-of-plane response is determined by the Poisson ratio.](../figures/strain_biaxial_tensor.png){ width=70% }
-
 ### 2.5 Numerical example: InAs on GaAs
 
 Consider a thin InAs layer ($a_0 = 6.0583$ A) grown pseudomorphically on a GaAs
@@ -160,8 +156,6 @@ $$
 
 The hydrostatic component (volume change) is negative: the unit cell shrinks.
 
-![InAs unit cell before and after biaxial compression on a GaAs substrate. The in-plane lattice is compressed by 6.7% while the out-of-plane direction expands by 7.3% via the Poisson effect. The dashed outline shows the unstrained cubic cell.](../figures/strained_unit_cell.png){ width=90% }
-
 ---
 
 ## 3. The Bir--Pikus Strain Hamiltonian
@@ -187,8 +181,6 @@ $$
 $$
 Q_\varepsilon = -\frac{b}{2}\left(\varepsilon_{zz} - \frac{\varepsilon_{xx} + \varepsilon_{yy}}{2}\right)\,.
 $$
-
-![GaAs band structure under biaxial strain on an InP substrate. The HH/LH degeneracy at $\Gamma$ is lifted by the shear component of the Bir--Pikus Hamiltonian.](../figures/bulk_gaas_strained_bands.png){ width=70% }
 
 ### 3.2 Band edge shifts
 
@@ -222,8 +214,6 @@ $$
 \boxed{\Delta E_{\text{SO}} = a_v\;\mathrm{Tr}(\varepsilon) = -P_\varepsilon\,.}
 $$
 
-![Bir--Pikus strain-induced band edge shifts. Under compressive strain the HH/LH degeneracy is lifted with HH moving toward the CB; under tensile strain LH moves toward the CB.](../figures/bir_pikus_band_shifts.png){ width=90% }
-
 ### 3.3 Heavy-hole / light-hole splitting
 
 The shear term $Q_\varepsilon$ shifts the HH and LH band edges in opposite
@@ -247,8 +237,6 @@ compressive strain pushes the HH band up (toward the CB) and the LH band down
 relative to the unstrained average.  For GaAs ($b = -2.0$ eV), the splitting is
 substantial -- on the order of 100 meV for 1% strain.
 
-![Valence band comparison: unstrained (dashed) vs strained (solid) GaAs on InP. The HH/LH splitting at $\Gamma$ is clearly visible in the right panel.](../figures/bulk_gaas_strain_comparison.png){ width=90% }
-
 ### 3.4 Physical interpretation
 
 The hydrostatic term ($\sim a_c$, $a_v$) shifts all band edges together and
@@ -269,8 +257,6 @@ important for device physics:
 2. **Valence band ordering.**  Under compressive biaxial strain, HH is above LH
    at $\Gamma$; under tensile strain, LH is above HH.  This switching changes
    the polarization selection rules and the dominant hole type in transport.
-
-![Valence band ordering under biaxial strain: unstrained (HH = LH degenerate), compressive (HH above LH), and tensile (LH above HH). The splitting reverses the ordering, changing the dominant hole character at the valence band maximum.](../figures/hh_lh_ordering.png){ width=90% }
 
 ---
 
@@ -363,7 +349,7 @@ $$
 QT2_\varepsilon = Q_\varepsilon - T_\varepsilon\,.
 $$
 
-For [001] biaxial strain, $\varepsilon_{xx} = \varepsilon_{yy}$ and all shear components vanish, so $R_\varepsilon = S_\varepsilon = 0$ and only the diagonal $Q_\varepsilon$ and $QT2_\varepsilon$ survive. These off-diagonal terms become important for non-[001] growth directions or whenever shear strain is present (e.g., in the wire geometry where $\varepsilon_{yz} \neq 0$).
+For [001] biaxial strain, $\varepsilon_{xx} = \varepsilon_{yy}$ and all shear components vanish, so $R_\varepsilon = S_\varepsilon = 0$ and only the diagonal $Q_\varepsilon$ and $QT2_\varepsilon$ survive. These off-diagonal terms become important for non-[001] growth directions or whenever shear strain is present (e.g., in the wire geometry where in-plane shear $\varepsilon_{xy} \neq 0$).
 
 Note that while the unstrained profile array (`profile_2d`) groups all four $\Gamma_8$ valence bands (1--4) under a single $E_V$ value, the Bir--Pikus shifts explicitly apply different corrections for HH (`delta_EHH`) and LH (`delta_ELH`) directly at the matrix construction level.
 
@@ -388,59 +374,66 @@ When strain is disabled, `compute_strain` returns zero arrays and
 ### 6.1 Beyond biaxial: the plane-strain problem
 
 In a quantum wire, confinement occurs in two spatial directions (the
-cross-section $yz$-plane), while the wire extends freely along the axial
-direction $x$.  The strain can no longer be described by a simple algebraic
+cross-section $xy$-plane), while the wire extends freely along the axial
+direction $z$.  The strain can no longer be described by a simple algebraic
 formula.  Instead, one must solve the **Navier--Cauchy elasticity equations** on
 the 2D cross-section.
 
 The wire is assumed to be long enough that the strain state does not vary along
-$x$ (**plane strain** approximation).  However, the axial strain $\varepsilon_{xx}$
+$z$ (**plane strain** approximation).  However, the axial strain $\varepsilon_{zz}$
 is non-zero at each point, determined by the local lattice mismatch:
 
 $$
-\varepsilon_{xx}(y,z) = \frac{a_0^{\text{ref}} - a_0(y,z)}{a_0(y,z)}\,.
+\varepsilon_{zz}(x,y) = \frac{a_0^{\text{ref}} - a_0(x,y)}{a_0(x,y)}\,.
 $$
 
-The unknowns are the in-plane displacements $u_y(y,z)$ and $u_z(y,z)$, from
-which the strain components $\varepsilon_{yy}$, $\varepsilon_{zz}$, and
-$\varepsilon_{yz}$ are derived.
+The unknowns are the in-plane displacements $u_x(x,y)$ and $u_y(x,y)$, from
+which the strain components $\varepsilon_{xx}$, $\varepsilon_{yy}$, and
+$\varepsilon_{xy}$ are derived.
 
 ### 6.2 The Navier--Cauchy equations
 
 Mechanical equilibrium in the absence of body forces requires:
 
 $$
-\frac{\partial \sigma_{yy}}{\partial y} + \frac{\partial \sigma_{yz}}{\partial z} = 0\,,
+\frac{\partial \sigma_{xx}}{\partial x} + \frac{\partial \sigma_{xy}}{\partial y} = 0\,,
 \qquad
-\frac{\partial \sigma_{yz}}{\partial y} + \frac{\partial \sigma_{zz}}{\partial z} = 0\,.
+\frac{\partial \sigma_{xy}}{\partial x} + \frac{\partial \sigma_{yy}}{\partial y} = 0\,.
 $$
 
-For a cubic material, the stress--strain relations (Hooke's law with cubic
-anisotropy) are:
+For a cubic material with fixed axial strain $\varepsilon_{zz}$, the stress--strain relations (Hooke's law with cubic anisotropy) are:
 
 $$
-\sigma_{yy} = C_{11}\,\varepsilon_{yy} + C_{12}\,(\varepsilon_{zz} + \varepsilon_{xx})\,,
-$$
-
-$$
-\sigma_{zz} = C_{11}\,\varepsilon_{zz} + C_{12}\,(\varepsilon_{yy} + \varepsilon_{xx})\,,
+\sigma_{xx} = C_{11}\,\varepsilon_{xx} + C_{12}\,(\varepsilon_{yy} + \varepsilon_{zz})\,,
 $$
 
 $$
-\sigma_{yz} = 2\,C_{44}\,\varepsilon_{yz}\,.
+\sigma_{yy} = C_{11}\,\varepsilon_{yy} + C_{12}\,(\varepsilon_{xx} + \varepsilon_{zz})\,,
+$$
+
+$$
+\sigma_{xy} = 2\,C_{44}\,\varepsilon_{xy}\,.
 $$
 
 Expressing strain in terms of displacements
-($\varepsilon_{yy} = \partial u_y/\partial y$,
-$\varepsilon_{zz} = \partial u_z/\partial z$,
-$\varepsilon_{yz} = \frac{1}{2}(\partial u_y/\partial z + \partial u_z/\partial y)$)
+($\varepsilon_{xx} = \partial u_x/\partial x$,
+$\varepsilon_{yy} = \partial u_y/\partial y$,
+$\varepsilon_{xy} = \frac{1}{2}(\partial u_x/\partial y + \partial u_y/\partial x)$)
 and substituting into the equilibrium equations yields a coupled elliptic PDE
-system for $(u_y, u_z)$.
+system for $(u_x, u_y)$:
+
+$$
+C_{11}\frac{\partial^2 u_x}{\partial x^2} + C_{44}\frac{\partial^2 u_x}{\partial y^2} + (C_{12} + C_{44})\frac{\partial^2 u_y}{\partial x\partial y} = -\frac{\partial (C_{12}\varepsilon_{zz})}{\partial x}\,,
+$$
+
+$$
+C_{44}\frac{\partial^2 u_y}{\partial x^2} + C_{11}\frac{\partial^2 u_y}{\partial y^2} + (C_{12} + C_{44})\frac{\partial^2 u_x}{\partial x\partial y} = -\frac{\partial (C_{12}\varepsilon_{zz})}{\partial y}\,.
+$$
 
 ### 6.3 Finite-difference discretization
 
 The code discretizes the PDE on a regular 2D grid ($n_x \times n_y$) using a
-5-point stencil.  Two degrees of freedom per grid point ($u_y$ and $u_z$) give
+5-point stencil.  Two degrees of freedom per grid point ($u_x$ and $u_y$) give
 a total system size of $2\,n_x\,n_y$.  The stiffness matrix has at most 13
 nonzeros per row (diagonal + 4 neighbor couplings per component + cross-derivative
 coupling terms).
@@ -454,7 +447,7 @@ This ensures proper stress continuity at material interfaces.
 ### 6.4 Boundary conditions: stress-free surfaces
 
 The wire surface is assumed **stress-free**: $\sigma \cdot \hat{n} = 0$ on the
-boundary.  In the discrete setting, this is implemented by simply omitting
+boundary.  In the discrete setting, this is implemented by omitting
 flux contributions from faces that lie outside the wire geometry (cells with
 `cell_volume < 0.5` are inactive).  The face-fraction mechanism from the
 geometry module handles partially-filled boundary cells (cut cells), providing a
@@ -474,11 +467,11 @@ After solving for the displacements, the strain components are computed via
 finite differences of the displacement field:
 
 $$
+\varepsilon_{xx} = \frac{\partial u_x}{\partial x}\,,
+\qquad
 \varepsilon_{yy} = \frac{\partial u_y}{\partial y}\,,
 \qquad
-\varepsilon_{zz} = \frac{\partial u_z}{\partial z}\,,
-\qquad
-\varepsilon_{yz} = \frac{1}{2}\left(\frac{\partial u_y}{\partial z} + \frac{\partial u_z}{\partial y}\right)\,.
+\varepsilon_{xy} = \frac{1}{2}\left(\frac{\partial u_x}{\partial y} + \frac{\partial u_y}{\partial x}\right)\,.
 $$
 
 Central differences are used at interior points, one-sided differences at
@@ -489,26 +482,22 @@ boundaries.
 The full 3D strain state at each grid point in the wire cross-section is:
 
 $$
-\varepsilon_{ij}(y,z) =
+\varepsilon_{ij}(x,y) =
 \begin{pmatrix}
-\varepsilon_{xx}(y,z) & 0 & 0 \\
-0 & \varepsilon_{yy}(y,z) & \varepsilon_{yz}(y,z) \\
-0 & \varepsilon_{yz}(y,z) & \varepsilon_{zz}(y,z)
+\varepsilon_{xx}(x,y) & \varepsilon_{xy}(x,y) & 0 \\
+\varepsilon_{xy}(x,y) & \varepsilon_{yy}(x,y) & 0 \\
+0 & 0 & \varepsilon_{zz}(x,y)
 \end{pmatrix}\,,
 $$
 
-where $\varepsilon_{xx}$ is the prescribed axial mismatch and the other three
-components come from the PDE solution.  The shear strain $\varepsilon_{yz}$ is
-generally non-zero in the wire geometry, reflecting the lower symmetry compared
+where $\varepsilon_{zz}$ is the prescribed axial mismatch and the in-plane
+components come from the PDE solution.  The shear strain $\varepsilon_{xy}$ is
+generally non-zero in the wire cross-section, reflecting the lower symmetry compared
 to the biaxial QW case.
 
 This strain tensor is then fed to `compute_bir_pikus_blocks` exactly as in the QW case.
 The Bir--Pikus formulas are local: they depend only on the strain components at
 each point, not on how those components were obtained.
-
-![Biaxial strain component $\varepsilon_{xx}$ in an InAs/GaAs wire cross-section. The InAs core (compressive) and GaAs matrix show the strain concentration at the interface corners.](../figures/wire_strain_2d.png){ width=70% }
-
-![All four non-zero strain tensor components in the InAs/GaAs wire cross-section. The axial component $\varepsilon_{zz}$ (bottom-left) is prescribed from lattice mismatch. The in-plane components $\varepsilon_{xx}$, $\varepsilon_{yy}$ (top row) and the shear component $\varepsilon_{yz}$ (bottom-right) are obtained from the Navier--Cauchy PDE solution. The non-zero $\varepsilon_{yz}$ is the key wire-specific feature absent in QW biaxial strain.](../figures/wire_strain_tensor.png){ width=95% }
 
 ---
 
@@ -626,10 +615,6 @@ Values are rounded to the nearest meV.  Under tensile strain ($\varepsilon_{xx} 
 while the heavy-hole band moves downward ($\Delta E_{\text{HH}} < 0$).
 The valence band maximum is LH.
 
-![Band edge profiles for the AlSb/GaSb/InAs quantum well: unstrained (left) vs strained (right). The Bir--Pikus Hamiltonian splits the HH/LH degeneracy and shifts the conduction band.](../figures/qw_strained_band_edges.png){ width=90% }
-
-![Subband dispersion $E(k_{\parallel})$ for the AlSbW/GaSbW/InAsW QW: unstrained (left) vs strained (right). The Bir--Pikus corrections shift the CB subbands and split the HH/LH valence subbands.](../figures/qw_strained_bands.png){ width=95% }
-
 ### 7.2 Example B: InAs/GaAs quantum well -- large mismatch
 
 For comparison, consider the classic InAs/GaAs system with a much larger
@@ -734,8 +719,6 @@ occupation of HH versus LH subbands.  The compressive strain pushes the
 HH band up toward the CB and the LH band down, making the valence band
 maximum purely HH in character.
 
-![Band edge profiles for an In$_{0.2}$Ga$_{0.8}$As/GaAs quantum well: unstrained (left) vs strained (right). The left panel shows the unstrained well where HH and LH are degenerate. The right panel shows the effect of biaxial compressive strain, which lifts the HH/LH degeneracy by 54 meV via the Bir-Pikus shear term. All parameters computed from Vegard-interpolated Vurgaftman values.](../figures/strained_ingaas_qw_band_edges.png){ width=90% }
-
 This system is experimentally realizable for well widths up to the
 critical thickness of approximately 150--200 A for $x = 0.2$.  The
 54 meV HH/LH splitting is one of the reasons strained InGaAs quantum wells
@@ -793,8 +776,6 @@ strain:
 | $-3.0$ | 113 | 139 | 110 |
 | $-6.7$ | 252 | 311 | 246 |
 
-![Strain-induced energy shifts in InAs as a function of compressive strain magnitude. The HH/LH splitting, CB shift, and band gap change all scale linearly with $|\varepsilon_{xx}|$. Even 1% strain produces a 38 meV splitting, comparable to $k_BT$ at room temperature.](../figures/hh_lh_splitting_vs_mismatch.png){ width=75% }
-
 The HH/LH splitting grows linearly with strain magnitude.  Even modest
 mismatches of 1--2% produce splittings of 40--80 meV, comparable to $k_BT$
 at room temperature (26 meV).  This is why strain engineering is such an
@@ -805,16 +786,23 @@ changes that directly impact device performance.
 
 ## 8. Validation
 
-The strain implementation is validated through the worked examples above and
-cross-checked against the nextnano strained GaAs tutorial (Section 4.3 of
-Chapter 01). Key quantitative checks:
+The accepted evidence is split by contract: `F04-BULK` is the analytical
+Bir-Pikus comparison, `F04-QW` is the numerical strained-QW gate, and
+`F04-PLOT` is illustrative only. The external comparison below is context,
+not a substitute for the repository verifiers.
+
+The strain implementation is validated through the repository's analytical and
+cross-route checks. The nextnano strained-GaAs tutorial (Section 4.3 of Chapter
+01) is benchmark context only; it is not an automated acceptance source. The
+quantitative rows below therefore record comparison context, not proof from
+nextnano.
 
 **Table 8.1:** Strain benchmark values.
 
 | System | Quantity | Expected | Source |
 |---|---|---|---|
-| GaAs on InP ($\varepsilon = -3.7\%$) | HH/LH splitting | 111 meV | nextnano tutorial |
-| GaAs on InP | CB shift | $-294$ meV | nextnano tutorial |
+| GaAs on InP ($\varepsilon = -3.7\%$) | HH/LH splitting | 111 meV | nextnano benchmark context |
+| GaAs on InP | CB shift | $-294$ meV | nextnano benchmark context |
 | InAs on GaAs ($\varepsilon = -6.7\%$) | HH/LH splitting | 252 meV | Bir-Pikus formula |
 | InAs on GaAs | $\Delta E_g$ | 246 meV | Bir-Pikus formula |
 
@@ -866,13 +854,13 @@ calculations against analytical Bir-Pikus formula values.
 |---|---|---|
 | `compute_strain` | `src/physics/strain_solver.f90` | Top-level dispatcher: QW or wire |
 | `compute_strain_qw` | `src/physics/strain_solver.f90` | Algebraic biaxial strain for 1D |
-| `compute_strain_wire` | `src/physics/strain_solver.f90` | Navier--Cauchy PDE for 2D cross-section |
+| `compute_strain_wire` | `src/physics/strain_pde.f90` | Navier--Cauchy PDE for 2D cross-section |
 | `compute_bir_pikus_blocks` | `src/physics/strain_solver.f90` | Bir--Pikus shifts to structured output |
 | `bir_pikus_blocks_free` | `src/physics/strain_solver.f90` | Free Bir--Pikus arrays |
 | `compute_bp_scalar` | `src/physics/strain_solver.f90` | Pure function: BP shifts for single point |
 | `get_strain_table` | `src/physics/strain_solver.f90` | Strain block table: which BP entries apply to which band pairs |
 | `get_zeeman_table` | `src/physics/magnetic_field.f90` | Zeeman block table: diagonal g-multipliers per band index (0-based) |
-| `strain_result` | `src/physics/strain_solver.f90` | Derived type: eps_xx, eps_yy, eps_zz, eps_yz |
+| `strain_result` | `src/physics/strain_types.f90` | Derived type: 6-component strain tensor |
 | `strain_config` | `src/core/defs.f90` | Configuration: enabled, reference, solver |
 | `paramStruct` | `src/core/defs.f90` | Deformation potentials: ac, av, b_dp, d_dp, C11, C12, C44, a0 |
 
@@ -896,10 +884,19 @@ shifts, with three key effects:
 
 1. **Hydrostatic shift** ($\sim a_c, a_v$): changes the band gap.
 2. **HH/LH splitting** ($\sim b$): lifts the valence band degeneracy.
-3. **Shear strain** (wire only, $\varepsilon_{yz} \neq 0$): further modifies
+3. **Shear strain** (wire only, $\varepsilon_{xy} \neq 0$): further modifies
    band mixing and optical properties.
 
 The code handles both geometries transparently through `compute_strain`, with the same Bir--Pikus formulas evaluated via `compute_bp_scalar` locally at each grid point regardless of how the strain tensor was obtained.
+
+### Strain and g-factor evidence
+
+Strain changes the valence-band character used by downstream observables. A
+strained VB doublet may therefore be selected and certified by the g-factor
+route, while an unstrained HH/LH cluster at $\Gamma$ is an intentional
+expected rejection. The g-factor certificate records the target identity and
+complete complement; a strain plot or band-edge shift alone is not evidence for
+a certified g-factor.
 
 ---
 
@@ -916,6 +913,18 @@ or directly:
 ```bash
 python3 scripts/lecture_04_strain.py
 ```
+
+### Evidence status
+
+`F04-BULK` and the accepted QW rows are physically validated by the
+cross-route strain matrix; `F04-QW`'s local lecture check remains a qualitative
+demonstration, and `F04-PLOT` is an illustrative derived visualization. A
+failed strain residual, ordering, or QW split gate blocks the corresponding
+claim and routes to the strain verifier; a plot is not the validation itself.
+
+See the [foundational evidence ledger](evidence/foundational-bandstructure.md)
+and the [strain/SP evidence matrix](evidence/strain-validation.json) for stable
+provenance.
 
 ### Code-Output Anchors
 

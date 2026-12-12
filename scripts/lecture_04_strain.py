@@ -26,6 +26,10 @@ bir_pikus_bulk_inas() exactly (same P_eps, Q_eps, LH-SO coupling via QT2/sqrt(2)
 GaAs tensile ordering (LHSO_low < LHSO_high < HH < CB) is correct for Q_eps > 0.
 Section 3 QW check is qualitative (VB spread > 0.01 eV); quantitative validation
 is in verify_strain_rung6_qw.py (U2).
+
+Evidence ledger: F04-BULK/F04-QW/F04-PLOT. A nonzero exit status is the hard
+stop for validation claims; generated plots are derived illustrations, not
+evidence by themselves.
 """
 import os
 import shutil

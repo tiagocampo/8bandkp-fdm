@@ -1,0 +1,50 @@
+{
+  "schema": "de-caro-periodic-eigenstrain-certificate-v1",
+  "status": "physically_validated",
+  "fixture": "GaAs/In0.2Ga0.8As [001] periodic strip, a=9 nm, b=2.3 nm, T=11.3 nm, t=10 nm",
+  "axis_map": "x_repo=x_ref, y_repo=z_ref, z_repo=-y_ref",
+  "reference": "De Caro, Tapfer, Giuffrida, Phys. Rev. B 54, 10575 (1996), Eqs. 5, 8, A1-A4",
+  "production_route": "compute_strain_wire(eps_composition, periodic_x=.true.)",
+  "oracle": "independent NumPy implementation of Appendix A with Eq. 5 and Lanczos averaging",
+  "grids": [
+    "113x51",
+    "226x101"
+  ],
+  "gates": {
+    "tensor_finite": true,
+    "eps_zz_equals_minus_composition_max_abs": 0.0,
+    "normalized_equilibrium_residual": 0.0013845235158038809,
+    "normalized_free_y_traction": 0.014720374050134289,
+    "coarse_normalized_equilibrium_residual": 0.0033143574052240114,
+    "coarse_normalized_free_y_traction": 0.022740717495751038,
+    "fourier_30_to_40_component_rms": [
+      0.00032621713511102665,
+      3.070060162809451e-05,
+      0.00022301698485698132,
+      1.3304024983575747e-05,
+      0.0,
+      0.0
+    ],
+    "grid_refinement_component_rms": [
+      9.350695502209493e-05,
+      5.889859718300405e-05,
+      6.322184187662441e-05,
+      2.667249038688744e-05,
+      0.0,
+      0.0
+    ],
+    "component_rms_over_grid_plus_fourier_uncertainty": {
+      "eps_xx": 0.21540062172150282,
+      "eps_yy": 0.46241617674086843,
+      "eps_zz": 0.2112038380240642,
+      "eps_xy": 0.37921822669156424,
+      "eps_xz": 0.0,
+      "eps_yz": 0.0
+    },
+    "hermiticity_max_abs": 0.0,
+    "finite_complete_eigenpairs": true,
+    "cb_leading_doublet_identified": true,
+    "vb_leading_manifold_identified": true,
+    "minimum_character_weight": 0.9999999999999994
+  }
+}

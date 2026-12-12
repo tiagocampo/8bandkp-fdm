@@ -2,9 +2,17 @@
 
 ## 6.1 Introduction
 
-When light interacts with a semiconductor, photons are absorbed by promoting electrons from occupied valence band states to empty conduction band states. The strength of these inter-band transitions -- and their dependence on the polarization direction of the incident light -- is entirely governed by the **velocity matrix elements** between the initial and final Bloch states.
+When light interacts with a semiconductor, photons are absorbed by promoting
+electrons from occupied valence band states to empty conduction band states.
+The strength of these inter-band transitions depends on polarization-resolved
+matrix elements between the initial and final states.
 
-In the 8-band k.p framework, these matrix elements are computed from the **Heisenberg velocity operator** $v_\alpha = -i [r_\alpha, H] / \hbar$, evaluated element-wise on the finite-difference Hamiltonian. This commutator-based approach captures all k.p coupling terms -- including both the Kane momentum parameter $E_P$ (which encodes the conduction-to-valence band coupling strength) and the spatial gradient contributions from the finite-difference stencil -- in a single, geometry-independent formalism.
+The shared raw observable is $M_\alpha = \hbar v_\alpha = dH/dk_\alpha$ in
+eV Angstrom. Optical consumers explicitly convert or normalize it. Their
+adapters are geometry-specific: bulk and QW g-factor routes use k-derivatives,
+wire g-factors use confined x/y commutators plus `g3` for free z, and QW ISBT
+may use an explicitly labelled z commutator. These routes must not be silently
+interchanged.
 
 This chapter derives the oscillator strength formula from Fermi's golden rule, explains the polarization-dependent selection rules that emerge from the 8-band zincblende basis with a comprehensive TE/TM table, describes the commutator-based velocity operator implementation in `build_velocity_matrices` and the unified accumulation framework in `optical_spectra.f90`, presents computed wire subband eigenvalues and quantum well oscillator strength data, and discusses the connection to measurable absorption, spontaneous emission, and gain spectra.
 
@@ -38,13 +46,22 @@ $$
 
 where $r_\alpha(i)$ and $r_\alpha(j)$ are the spatial coordinates of grid points $i$ and $j$ along direction $\alpha$. This formula produces a new CSR matrix with the **same sparsity pattern** as $H$, making it computationally efficient: a single pass over the nonzero entries of $H$ generates all three velocity components ($\alpha = x, y, z$).
 
-**Why this is more correct than the diagonal-P approximation.** The traditional approach used in earlier versions of this code (and still common in many k.p codes) computes the velocity matrix element from the k-derivative of the Hamiltonian: $p_\alpha = (m_0/\hbar) \partial H / \partial k_\alpha$, evaluated by constructing a perturbation Hamiltonian at unit wave vector along direction $\alpha$. This yields the **Kane P parameter** on the diagonal blocks but misses contributions from spatial gradient operators in confined systems. For quantum wells and wires, the off-diagonal blocks of $H$ couple grid points at different spatial locations. The diagonal-P approximation treats these as if they were purely k-dependent, ignoring the fact that the finite-difference stencil generates nonlocal spatial couplings. The commutator $-i [r_\alpha, H]$ captures **all** k.p coupling terms (PP, PM, Q, T, R, RC, A, S, SC) automatically, including the gradient terms that the diagonal-P approximation misses.
+The commutator is an explicit optical adapter for coordinates represented by a
+finite-difference grid. It is not a universal replacement for the canonical
+k-derivative: in particular, the QW g-factor growth-axis operator is
+$dH/dk_z$, while QW ISBT may request the separate z commutator.
 
-**Connection to the wire g-factor fix.** The same commutator-based velocity operator was originally developed to fix the wire g-factor calculation (Chapter 05). In the wire geometry, the transverse velocity operators $v_x$ and $v_y$ must correctly account for the 2D spatial confinement. The `build_velocity_matrices` subroutine in `hamiltonianConstructor.f90` computes $-i [r_\alpha, H]$ on the CSR Hamiltonian and is shared between the g-factor and optical properties codes.
+**Connection to the wire g-factor route.** The wire optical adapter and the
+wire g-factor adapter share the confined x/y commutator construction, but the
+g-factor consumer additionally requires a certified target and complete
+Löwdin complement.
 
 **Bulk special case.** For bulk semiconductors ($\text{confinement} = \texttt{"bulk"}$), the Hamiltonian is an $8 \times 8$ matrix with no spatial discretization. In this case $[r, H] = 0$ because there is no spatial grid. The velocity matrix elements are instead computed analytically from $\partial H / \partial k_\alpha$ using `ZB8bandBulk(g='g')`, which returns the Kane P-dependent terms at a unit wave vector. The result is stored as a dense $8 \times 8$ matrix and converted to CSR format for uniform treatment in the accumulation loop.
 
-**Units.** The velocity matrix elements $P_\alpha^{if} = \langle \psi_i | v_\alpha | \psi_f \rangle$ from the commutator approach are in "dH/dk" units (eV*angstrom), identical to the old approach. The oscillator strength formula uses $|P_\alpha^{if}|^2 / (\hbar^2 / 2m_0)$, where the $\hbar$ cancels appropriately.
+**Units.** The stored raw matrix elements are
+$M_\alpha^{if}=\langle\psi_i|M_\alpha|\psi_f\rangle$ in eV Angstrom.
+Call them physical velocities only after the explicit division by $\hbar$;
+call them momentum only after the explicit $m_0v_\alpha$ rescaling.
 
 ### 6.2.3 Bulk limit
 
@@ -254,7 +271,11 @@ The velocity operator matrices are computed by `build_velocity_matrices` in `ham
 
 - **`build_velocity_matrices_2d(H_csr, grid, vel_x, vel_y)`** for wire confinement (2D grid). Computes $-i [x, H]$ and $-i [y, H]$ from the 2D spatial grid coordinates. The z-direction velocity uses the analytical $\partial H / \partial k_z$ via `ZB8bandGeneralized(g='g3')`.
 
-- **`build_velocity_matrices_1d(H_csr, grid, vel)`** for QW confinement (1D grid). Computes $-i [z, H]$ from the z-grid coordinates, returning all three components (vel(1) and vel(2) remain zero since the QW has no x/y grid). The in-plane velocities vel(1) and vel(2) are set from $\partial H / \partial k_x$ and $\partial H / \partial k_y$ via `ZB8bandQW(g='g')`.
+- **`build_velocity_matrices_1d(H_csr, grid, vel)`** for the QW optical route
+  (1D grid). It computes the explicit ISBT z commutator $-i[z,H]$; the
+  in-plane optical components use $\partial H/\partial k_x$ and
+  $\partial H/\partial k_y$. This optical z adapter is not used by the QW
+  g-factor route, which uses the canonical k-derivative on all three axes.
 
 The velocity matrices are **built once at $k = 0$** and reused for all $k$-points in the sweep. This is correct because the commutator $-i [r_\alpha, H]$ depends on the spatial grid structure and the Hamiltonian's off-diagonal couplings, but not on the wave vector at which the Hamiltonian is evaluated -- the spatial discretization pattern is the same for all $k$.
 
@@ -284,9 +305,12 @@ The polarization decomposition is:
 
 The same `csr_spmv` + `zdotc` pattern is used for all optical quantities (absorption, spontaneous emission, gain, ISBT), differing only in the occupation factor applied to each transition pair.
 
-### 6.5.4 The optical_transition derived type (g-factor program)
+### 6.5.4 Optical transition records
 
-The `gfactorCalculation` program uses the `optical_transition` type to store per-transition data for oscillator strength analysis. This type stores the three polarization-resolved matrix elements squared and the total dimensionless oscillator strength, computed using the same `compute_pele_2d` / `pMatrixEleCalc` path for backward compatibility with the g-factor output format. The `opticalProperties` program uses a different, more general approach based on the unified accumulation framework described in Section 6.5.5.
+Optical transition records store the three polarization-resolved raw matrix
+elements squared and the resulting oscillator strength. The optical workflow is
+separate from the g-factor certificate: a transition record does not attest to a
+physical target doublet or a complete Löwdin complement.
 
 ### 6.5.5 Unified optical accumulation framework
 
@@ -298,7 +322,8 @@ $$
 
 where:
 
-- $|P_\alpha^{ij}|^2$ is the velocity matrix element squared, computed from the commutator-based CSR matrices (same for all quantities).
+- $|M_\alpha^{ij}|^2$ is the raw matrix element squared, computed from the
+  explicit optical adapter for the geometry and quantity.
 - $\Phi(E - E_{ij})$ is the Voigt lineshape (Section 6.7.4), same broadening for all quantities.
 - $W(k)$ is the Simpson integration weight with appropriate dimensional prefactor (2D for QW, 1D for wire, 3D for bulk).
 - $\text{occ}(i,j)$ is the **occupation factor**, which is the only quantity-specific component:
@@ -311,6 +336,29 @@ where:
 | ISBT | CB (lower) | CB (upper) | $f_i - f_j$ |
 
 At equilibrium (no carrier injection), $f_v \approx 1$ and $f_c \approx 0$ near the band edge, so the absorption occupation factor $\approx 1$. For gain, separate quasi-Fermi levels $\mu_e$ and $\mu_h$ are computed from the carrier density via bisection, and the occupation factors use $f(E, \mu_e)$ and $f(E, \mu_h)$ instead of a single equilibrium Fermi level.
+
+When gain and spontaneous emission are enabled together, both now use the
+same electron and hole quasi-Fermi levels, including at the first k-point and
+regardless of call order. Equilibrium emission evaluates the hole population
+as $f(-E_v,-\mu)$ at positive temperature to avoid cancellation in $1-f_v$.
+For a single transition, the tested detailed-balance identity is
+$S/A=[\exp((E_c-E_v)/(k_BT))-1]^{-1}$ before photon-mode normalization.
+
+The QW application now determines both quasi-Fermi levels from the retained
+certified sweep with the 2D state-counting measure $dk\,k/(2\pi)$, counting
+each explicit state once. The saved `gain_population_sweep.dat` contains the
+energies, weights and population metadata for independent reconstruction.
+This remains a finite radial approximation: angular isotropy is assumed and
+spatial, band and k-cutoff convergence require separate evidence. Wire gain
+now requires `gain_line_density` in cm$^{-1}$ and uses the retained signed
+longitudinal domain with $dk_z/(2\pi)$, one count per explicit state. It does
+not infer a line density from the QW sheet-density field or assume positive-k
+folding. Its population witness is independently reconstructable; the existing
+positive-k optical integral still needs a separate absolute-normalization check.
+Bulk retains the $m_0$ first-point 2D DOS approximation and does not establish
+its volumetric density model. The spontaneous files contain an
+occupation kernel with the absorption prefactor, rather than an absolute
+photon emission rate.
 
 The accumulation is implemented in `optics_accumulate` (absorption), `optics_accumulate_spontaneous` (spontaneous emission), and `compute_gain_qw` (gain), all in `optical_spectra.f90`.
 
@@ -355,6 +403,14 @@ The two new fields added in the current update are:
 - **`spontaneous`** (boolean, default `false`): enables spontaneous emission calculation, output to `output/spontaneous_TE.dat` and `output/spontaneous_TM.dat`.
 - **`spin_resolved`** (boolean, default `false`): enables spin-up/down decomposition of all spectra using the Clebsch-Gordan transformation in `spin_projection.f90`. When enabled, additional output files are generated: `output/absorption_TE_up.dat`, `output/absorption_TE_dw.dat`, `output/absorption_TM_up.dat`, `output/absorption_TM_dw.dat`.
 
+For wire optics, the `[solver]` energy window is part of the physical
+selection contract. The first allowed transition must lie inside the
+`[optics]` energy grid; a spectrum that is zero below that edge can therefore
+be physically correct. The wire consumer also checks that its certified
+eigenpair selection matches the configured window and may reject a mismatched
+state count. When the edge is uncertain, use a complete-spectrum configuration
+or increase `m0` after narrowing the window around the transitions of interest.
+
 ### 6.5.8 Output files
 
 The `opticalProperties` program writes the following files to `output/`:
@@ -364,10 +420,10 @@ The `opticalProperties` program writes the following files to `output/`:
 | `absorption_TE.dat` | $E$ (eV), $\alpha$ (cm$^{-1}$) | TE-polarized interband absorption |
 | `absorption_TM.dat` | $E$ (eV), $\alpha$ (cm$^{-1}$) | TM-polarized interband absorption |
 | `absorption_ISBT.dat` | $E$ (eV), $\alpha$ (cm$^{-1}$) | ISBT absorption (TM only, when `ISBT = true`) |
-| `gain_TE.dat` | $E$ (eV), $g$ (cm$^{-1}$) | TE gain (when `gain_enabled = true`) |
-| `gain_TM.dat` | $E$ (eV), $g$ (cm$^{-1}$) | TM gain (when `gain_enabled = true`) |
-| `spontaneous_TE.dat` | $E$ (eV), rate (arb. units) | TE spontaneous emission (when `spontaneous = true`) |
-| `spontaneous_TM.dat` | $E$ (eV), rate (arb. units) | TM spontaneous emission (when `spontaneous = true`) |
+| `gain_TE.dat` | $E$ (eV), signed $\alpha$ (cm$^{-1}$) | TE signed absorption; negative indicates gain |
+| `gain_TM.dat` | $E$ (eV), signed $\alpha$ (cm$^{-1}$) | TM signed absorption; negative indicates gain |
+| `spontaneous_TE.dat` | $E$ (eV), kernel (absorption normalization) | TE emission occupation kernel (when `spontaneous = true`) |
+| `spontaneous_TM.dat` | $E$ (eV), kernel (absorption normalization) | TM emission occupation kernel (when `spontaneous = true`) |
 
 When `spin_resolved = true`, each file additionally has `_up` and `_dw` variants for spin-up and spin-down channels. The sum rule $\text{total} = \text{up} + \text{down}$ provides a consistency check.
 
@@ -428,11 +484,23 @@ Table 6.3 lists the computed subband eigenvalues at $k_z = 0$ near the band edge
 
 ### 6.6.3 Wire optical transitions
 
-The wire optical transitions can be computed by either the `opticalProperties` program (using commutator-based velocity matrices and the FEAST eigensolver) or the `gfactorCalculation` program (using the legacy perturbation-Hamiltonian approach). The `opticalProperties` program is the recommended path for full spectra, while the `gfactorCalculation` program provides per-transition oscillator strength tables.
+The wire optical transitions are computed by `opticalProperties` using the
+explicit optical adapters and the FEAST eigensolver. The g-factor executable's
+certificate is a separate observable and is not a fallback optical transition
+table.
 
-**State selection.** The code selects CB and VB states using band-character-based gap detection. For each eigenstate, the CB character is computed as the sum of the CB-band (7--8) weights from the eigenvector decomposition. The first eigenstate whose CB weight exceeds the threshold of 0.5 is identified as the band edge, and the requested `num_vb` and `num_cb` states are taken around this gap. If the band-character criterion fails (no state meets the threshold), the code falls back to finding the largest spectral gap between consecutive eigenvalues that can accommodate the requested number of VB and CB states.
+**State selection.** Optical runs must use a certified diagonalization result and
+their declared CB/VB window. The g-factor route independently selects a
+physical CB-leading or VB-leading Kramers doublet and rejects ambiguous
+character, unresolved degeneracy, incomplete spectra, and positional or
+largest-gap fallback.
 
-**FEAST convergence.** The FEAST subspace ($m_0 = 2 \times 24 = 48$) may be too small for the 3528-dimensional problem, producing the warning "FEAST subspace too small (info=3). Missing eigenvalues." Additionally, the COO cache for the perturbation Hamiltonian can overflow (`WARNING: COO capacity exceeded in insert_csr_block_scaled`), causing entries to be dropped. The `opticalProperties` wire branch uses the same FEAST solver but with configurable `[solver] emin`/`emax` energy windows.
+**FEAST certification.** The `opticalProperties` wire branch uses FEAST with
+configurable `[solver] emin`/`emax` energy windows. The returned count can
+change with $k_z$, but the optical selection consumer still requires a
+complete, certified set for its requested CB/VB transitions. A mismatch is a
+diagnostic rejection with the window and returned count; narrow the window or
+increase `m0` rather than accepting a partial spectrum.
 
 The QW optical transitions (Section 6.6.5) use dense LAPACK and do not suffer from these problems.
 
@@ -452,8 +520,11 @@ For a smaller wire ($\sim$10 nm cross-section), the confinement energy would be 
 
 ### 6.6.5 Quantum Well Optical Transitions
 
-The same momentum matrix element formalism applies to quantum wells. The routine
-`compute_optical_matrix_qw` in `gfactor_functions.f90` computes $|\langle \psi_{\text{CB}} | \partial H / \partial k_\alpha | \psi_{\text{VB}} \rangle|^2$ for all CB-VB pairs at $k_\parallel = 0$ using the dense QW `pMatrixEleCalc` subroutine.
+The same raw-operator formalism applies to quantum wells. The optical-properties
+executable builds explicit optical velocity adapters and keeps this route separate
+from the certified QW g-factor route. It computes raw $M_\alpha$ matrix elements
+for all CB-VB pairs at $k_\parallel = 0$ and applies the physical conversion
+required by the absorption formula.
 
 For a GaAs/Al$_{0.3}$Ga$_{0.7}$As QW (10 nm well, 401 grid points, FD order 4), the
 optical transitions computed at $k_\parallel = 0$ show clear polarization selection rules:
@@ -511,8 +582,7 @@ See Chapter 02, Section A.6 for the full computed transition table.
 | In-plane velocity (dH/dk) | `src/physics/hamiltonianConstructor.f90` | `ZB8bandQW(g='g')` |
 | Absorption accumulation | `src/physics/optical_spectra.f90` | `optics_accumulate` |
 | Optical properties program | `src/apps/main_optics.f90` | QW branch |
-| g-factor matrix elements (legacy) | `src/physics/gfactor_functions.f90` | `compute_optical_matrix_qw` |
-| Output writing (g-factor) | `src/apps/main_gfactor.f90` | QW optical block |
+| Optical velocity operators | `src/core/simulation_setup.f90` | `setup_build_velocity_matrices(optical_route=.true.)` |
 
 ---
 
@@ -807,11 +877,20 @@ where $n_{2D}$ is the 2D electron density in the well (from doping or carrier in
 
 The polarization restriction means that ISBT absorption is measured at oblique or grating-coupled incidence (to project a $z$-component of the electric field into the well plane). This geometric constraint is a distinguishing experimental signature of ISBTs and is exploited in QWIP focal plane arrays, where a diffraction grating on the detector surface provides the necessary TM coupling.
 
-For computational purposes, the code evaluates $z_{ij}$ via the commutator-based velocity matrix element. The z-velocity matrix $\text{vel}_z$ from $-i [z, H]$ is applied to the CB eigenvectors via CSR SpMV, yielding the same $z_{ij}$ dipole moment (up to the factor $i m_0 \omega_{ij}$ connecting velocity and length gauges). The ISBT absorption spectrum is then assembled from the velocity matrix elements, Fermi occupation factors, and Voigt broadening, using the same unified accumulation framework as the interband absorption. This approach works for all geometries: QW (z-dipole from $[z, H]$), wire (transverse dipoles from $[x, H]$ and $[y, H]$), and bulk (no ISBT, since $[r, H] = 0$ for the 8x8 Hamiltonian).
+For computational purposes, the QW ISBT route evaluates $z_{ij}$ through the
+explicit optical commutator matrix $M_z=-i[z,H]$ and converts between velocity
+and length gauges with the transition frequency. This is intentionally separate
+from the QW g-factor's canonical $dH/dk_z$ operator. Wire optical dipoles use
+the corresponding transverse coordinate commutators; bulk has no finite-grid
+ISBT commutator.
 
 ![ISBT dipole moments](../figures/isbt_dipole_moments.png)
 
-**Figure 6.7:** Intersubband velocity matrix elements for conduction subband pairs in a 10 nm GaAs/Al$_{0.3}$Ga$_{0.7}$As quantum well, plotted in velocity gauge ($\partial H / \partial k_z$ units). The dominant transitions ($\Delta n = 1$) have the largest matrix elements, consistent with the parity selection rule. Conversion to length-gauge dipole moments $|z_{ij}|$ requires the factor $i m_0 \omega_{ij}$.
+**Figure 6.7:** Intersubband raw optical matrix elements for conduction
+subband pairs in a 10 nm GaAs/Al$_{0.3}$Ga$_{0.7}$As quantum well. The
+dominant transitions ($\Delta n = 1$) have the largest matrix elements,
+consistent with the parity selection rule. This optical figure is not a
+g-factor operator or certification claim.
 
 ![ISBT absorption spectrum](../figures/isbt_absorption.png)
 
@@ -1097,13 +1176,17 @@ from what still needs a benchmark closure.
 
 **Key physical insights:**
 
-1. The velocity operator from the Heisenberg equation of motion, $v_\alpha = -i [r_\alpha, H] / \hbar$, captures all k.p coupling terms automatically when evaluated element-wise on the CSR Hamiltonian. This includes both the Kane P parameter contributions and the spatial gradient terms from the finite-difference stencil.
+1. The shared raw observable is $M_\alpha=\hbar v_\alpha$ in eV Angstrom.
+   Optical adapters may construct it from a coordinate commutator or a
+   k-derivative, but the route and normalization are explicit.
 
 2. The selection rules emerge directly from the angular momentum quantum numbers of the basis states: HH transitions are purely TE, LH transitions are TE+TM with TM dominant, and SO transitions are mixed.
 
 3. The Kane energy $E_P$ controls the absolute scale of all optical matrix elements and simultaneously determines the CB effective mass through the k.p interaction.
 
-4. All optical quantities (absorption, spontaneous emission, gain, ISBT) share the same velocity matrix elements and differ only in the occupation factor, enabling a unified accumulation framework.
+4. All optical quantities share the same accumulation framework and differ in
+   occupation factors; their adapter metadata remains explicit, especially for
+   QW ISBT versus QW g-factor.
 
 5. Quantum wire geometry introduces polarization anisotropy ($|p_x|^2 \neq |p_y|^2$ for rectangular cross-sections) that can be used to identify the symmetry character of transitions experimentally.
 
@@ -1121,7 +1204,7 @@ from what still needs a benchmark closure.
 | Spin projection | `src/physics/spin_projection.f90` | `spin_weights` |
 | Optical properties program | `src/apps/main_optics.f90` | `program opticalProperties` |
 | Optics parsing | `src/io/input_parser.f90` | `[optics]` section |
-| g-factor optical matrix (legacy) | `src/physics/gfactor_functions.f90` | `compute_optical_matrix_wire` |
+| g-factor operator contract | `src/physics/velocity_observables.f90` | certified raw operator seam |
 | Exciton binding energy | `src/physics/exciton.f90` | `compute_exciton_binding` |
 | LO-phonon scattering rates | `src/physics/scattering.f90` | `compute_phonon_scattering` |
 

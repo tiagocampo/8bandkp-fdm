@@ -519,14 +519,7 @@ renormalize the effective confinement. The CB1 state lies $256.7$ meV below the
 AlGaAs barrier top at $1.018$ eV, confirming strong confinement in the $299$ meV
 CB well.
 
-![GaAs/AlGaAs QW dispersion](../figures/qw_dispersion_gaas_algaas.png)
-
-*Figure 1: Subband dispersion $E(k_\parallel)$ for the GaAs/Al$_{0.3}$Ga$_{0.7}$As
-quantum well, computed with a finer grid (FDstep=401, FDorder=4, 101 k-points). The
-type-I alignment confines both electrons (upper set) and holes (lower set) in the GaAs
-layer. The near-parabolic CB dispersion is characteristic of the light GaAs electron
-mass. The VB subbands show strong nonparabolicity due to HH-LH mixing at finite
-$k_\parallel$.*
+The dispersion is tracked as `F02-DISPERSION` and remains benchmark-only.
 
 #### A.5 Dispersion and HH/LH mixing
 
@@ -565,17 +558,22 @@ renormalization. The nonparabolicity correction is small for GaAs ($E_g = 1.52$ 
 
 #### A.6 Optical matrix elements
 
-At $k_\parallel = 0$, the optical transition strengths between conduction and valence
-subbands can be computed from the momentum matrix elements. The gfactorCalculation
-executable computes these via the `compute_optical_matrix_qw` subroutine, which
-evaluates $|\langle \psi_{\text{CB}} | dH/dk | \psi_{\text{VB}} \rangle|^2$ for all
-CB-VB pairs.
+At $k_\parallel = 0$, optical transition strengths between conduction and
+valence subbands can be computed from the raw k-derivative observable
+$M_\alpha=dH/dk_\alpha$ in eV Angstrom. Optical code may convert this raw
+quantity to physical velocity or oscillator-strength units explicitly. The
+g-factor route uses the same canonical units but has a separate target,
+completeness, and Löwdin contract; an optical matrix element is not evidence of
+a certified g-factor.
 
-![Optical matrix elements for the GaAs/AlGaAs QW](../figures/qw_optical_matrix_elements.png)
+> Evidence boundary: this optical table is `F02-OPTICS` and remains
+> illustrative until the Chapter 06 optical certification effort accepts its
+> operator, normalization, and accumulation evidence. It is not a
+> band-structure validation result.
 
-*Figure 2: Optical momentum matrix elements $|p_i|^2$ for transitions between the
-conduction band ground state (CB1) and valence subbands in the GaAs/AlGaAs quantum
-well, decomposed into Cartesian components ($p_x$, $p_y$, $p_z$).*
+The table below is retained as illustrative legacy/context data. It is not
+output from the Chapter 02 runner or an acceptance oracle; certified optical
+outputs are owned by the later Chapter 06 effort.
 
 The strongest interband transitions at $k_\parallel = 0$, sorted by oscillator strength:
 
@@ -590,7 +588,8 @@ The strongest interband transitions at $k_\parallel = 0$, sorted by oscillator s
 | CB7-VB25 | 1.996 | 40.85 | 40.85 | ~0 | 10.74 | TE |
 | CB8-VB26 | 1.996 | 40.85 | 40.85 | ~0 | 10.74 | TE |
 
-*Table: Computed optical transition strengths from `qw_gaas_algaas_optics.toml` (fd_step=101, FDorder=4).*
+*Table: Unverified illustrative legacy/context data; it is not output from the
+Chapter 02 runner and is not an acceptance oracle.*
 
 The key selection rules for a GaAs quantum well at the zone center arise from the
 angular momentum symmetry of the Bloch states:
@@ -620,12 +619,6 @@ transition for polarization control.
 
 The band edge profile of the heterostructure shows the spatial variation of the
 conduction and valence band edges along the growth direction:
-
-![Band edge profile for GaAs/AlGaAs QW](../figures/qw_potential_profile_gaas.png)
-
-*Figure 3: Band-edge profile of the GaAs/Al$_{0.3}$Ga$_{0.7}$As heterostructure,
-showing $E_V(z)$, $E_{\Delta SO}(z)$, and $E_C(z)$. The flat band edges within each
-layer and the abrupt transitions at the heterointerfaces are clearly visible.*
 
 The key features of the profile are:
 
@@ -714,16 +707,15 @@ Key observations:
 - **Spectrum:** 32 CB + 32 VB states -- the large number reflects the deep wells
   that host many bound states
 
-![QW band-edge profile](../figures/qw_potential_profile.png)
-
-*Figure 4: Band-edge profile of the AlSbW/GaSbW/InAsW heterostructure, showing
-$E_V$, $E_{\Delta SO}$, and $E_C$ as functions of position $z$. The AlSbW barriers
-provide a large gap (2.384 eV) for confinement. GaSbW creates a deep valence-band
-well for holes, while InAsW creates a deep conduction-band well for electrons. The
-broken-gap alignment between InAsW and GaSbW is visible where the InAsW $E_C$ sits
-above the GaSbW $E_V$.*
+The profile discussion is `F02-PROFILE` and remains illustrative because its
+figure is not an independently certified artifact.
 
 #### B.3 Numerical results
+
+> Evidence boundary: this is an illustrative legacy AlSbW/GaSbW/InAsW
+> example retained for educational discussion. It is not a certified or
+> benchmark-only row in the foundational evidence ledger. Its numerical values,
+> including the 65.3 meV example below, are not an acceptance oracle.
 
 At $k_\parallel = 0$, the diagonalization of the $8 \times 401 = 3208$ dimensional
 Hamiltonian yields a rich spectrum (computed with FDstep=401, FDorder=4, finer grid
@@ -763,14 +755,8 @@ confined hole at $-0.0609$ eV sitting $30.9$ meV below the GaSbW edge. The CB st
 span a wider range: the lowest at $+0.0319$ eV (204 meV above $E_C(\text{InAsW})$),
 with excited states reaching $+0.872$ eV, approaching the GaSbW CB edge at $0.782$ eV.
 
-![QW subband dispersion](../figures/qw_alsbw_gasbw_inasw_bands.png)
-
-*Figure 5: Subband dispersion $E(k_\parallel)$ for the AlSbW/GaSbW/InAsW quantum
-well. Red curves are valence subbands, cyan curves are conduction subbands. The
-type-III alignment brings electron and hole subbands into close proximity near the
-effective gap. The strong nonparabolicity and anticrossings in the VB subbands are
-due to HH-LH mixing and the coupling to InAsW conduction-band states through the
-interband k.p matrix element $P$.*
+This dispersion example is tracked as `F02-DISPERSION` and remains
+benchmark-only.
 
 #### B.4 Band alignment diagram
 
@@ -811,12 +797,11 @@ heterostructures: the **anticrossing** of electron and hole subbands. To illustr
 this physics clearly, we use a symmetric structure with 15 nm InAsW and 15 nm GaSbW
 layers:
 
-![Broken-gap QW dispersion with anticrossing](../figures/qw_dispersion_broken_gap.png)
-
-*Figure 6: Subband dispersion $E(k_\parallel)$ for an InAsW(8 nm)/GaSbW(8 nm) broken-gap
-quantum well with AlSbW barriers. The hybridization gap between the InAsW-derived e1
-state and the GaSbW-derived lh1 state is visible at $k_\parallel = 0$, annotated with
-a double arrow.*
+> Evidence boundary: the legacy InAsW/GaSbW broken-gap discussion in this
+> subsection is illustrative and non-certified. Ledger item `F02-ANTICROSSING`
+> refers specifically to the GaAs/AlGaAs double-QW fixture
+> `qw_gaas_algaas_double_qw.toml`; it does not certify the legacy broken-gap
+> numbers or claims below.
 
 At $k_\parallel = 0$, the InAsW-derived electron ground state (e1, at $-0.8$ meV) and
 the GaSbW-derived light-hole state (lh1, at $-35.1$ meV) are separated by the
@@ -831,10 +816,10 @@ states. This coupling opens a **hybridization gap** at the would-be crossing poi
 resulting subbands "repel" each other, producing the characteristic anticrossing pattern
 visible in the dispersion figure.
 
-The computed hybridization gap at $k_\parallel = 0$ is **34 meV**, computed from the
-InAsW(8 nm)/GaSbW(8 nm) eigenvalue sweep. For InAs/GaSb structures, this gap depends
-on layer thicknesses, consistent with the results of Zakharova et al. (PRB 64, 235332,
-2001). This gap is of fundamental importance because:
+No particular hybridization-gap value is certified for this legacy example.
+For InAs/GaSb structures, the gap depends on layer thicknesses, consistent with
+the qualitative picture in Zakharova et al. (PRB 64, 235332, 2001). The gap is
+of fundamental importance because:
 
 1. **It determines the effective band gap** of the heterostructure, which can be much
    smaller than the gap of either constituent material.
@@ -848,10 +833,10 @@ on layer thicknesses, consistent with the results of Zakharova et al. (PRB 64, 2
    undergoes a transition between a trivial and a topological insulating phase. This
    is the quantum spin Hall effect predicted by Bernevig, Hughes, and Zhang (2006).
 
-This physics reproduces the results shown in the nextnano tutorial 5.9.5 (broken-gap
-quantum well) and is consistent with the theoretical analysis of Zakharova, Semenov,
-and Chao (2001), who studied the subband structure and anticrossing behavior of
-InAs/GaSb quantum wells in detail.
+This qualitative picture is useful context alongside nextnano tutorial 5.9.5
+(broken-gap quantum well) and the theoretical analysis of Zakharova, Semenov,
+and Chao (2001). This chapter does not claim numerical reproduction or
+quantitative consistency with those references.
 
 #### B.6 Spin splitting
 
@@ -904,35 +889,29 @@ topological phase transition.
 
 When two quantum wells are separated by a thin barrier, the degenerate bound states of the individual wells hybridize into symmetric and antisymmetric combinations, analogous to molecular bonding and antibonding orbitals. This is the simplest manifestation of quantum mechanical tunneling in a heterostructure, and it produces a characteristic **anticrossing** pattern in the subband spectrum.
 
-![Double QW band-edge profile](../figures/double_qw_potential_profile.png)
+**Benchmark note (`F02-ANTICROSSING`):** Band-edge profile of a GaAs/Al$_{0.3}$Ga$_{0.7}$As double quantum well. Two 50 A GaAs wells are separated by a 20 A Al$_{0.3}$Ga$_{0.7}$As coupling barrier, with outer AlGaAs barriers extending to $\pm 150$ A. The conduction band offset of 299 meV creates the electron confinement potential. The dashed lines indicate the first two confined electron states (CB1 and CB2), split by the tunnel coupling through the thin central barrier. The 20 A barrier is thin enough that the evanescent wavefunctions of the two wells overlap significantly, producing a measurable splitting of the otherwise degenerate ground state.
 
-**Figure 6b:** Band-edge profile of a GaAs/Al$_{0.3}$Ga$_{0.7}$As double quantum well. Two 50 A GaAs wells are separated by a 20 A Al$_{0.3}$Ga$_{0.7}$As coupling barrier, with outer AlGaAs barriers extending to $\pm 150$ A. The conduction band offset of 299 meV creates the electron confinement potential. The dashed lines indicate the first two confined electron states (CB1 and CB2), split by the tunnel coupling through the thin central barrier. The 20 A barrier is thin enough that the evanescent wavefunctions of the two wells overlap significantly, producing a measurable splitting of the otherwise degenerate ground state.
-
-![Double QW subband anticrossing](../figures/double_qw_anticrossing.png)
-
-**Figure 7:** Subband dispersion for a double GaAs/Al$_{0.3}$Ga$_{0.7}$As quantum well (two 50 A wells separated by a 20 A AlGaAs barrier). At $k_\parallel = 0$, the symmetric and antisymmetric combinations of the lowest confined state are split by approximately 42 meV. This splitting is the **tunnel coupling energy** $\Delta_{\text{SAS}}$, which reflects the transparency of the barrier: the overlap of the exponentially decaying wavefunctions in the barrier region determines the magnitude of the off-diagonal matrix element connecting the two wells. For a barrier of width $d$ and height $V_0$, the coupling scales as $\Delta_{\text{SAS}} \propto \exp(-\kappa d)$, where $\kappa = \sqrt{2m_b^*(V_0 - E)}/\hbar$ is the decay constant in the barrier. The 42 meV splitting for the 20 A barrier indicates strong coupling; increasing the barrier width to 40 A would reduce $\Delta_{\text{SAS}}$ by roughly a factor of $\exp(-\kappa \cdot 20\;\text{A}) \approx 3$--$5$.
+**Benchmark note (`F02-ANTICROSSING`):** Subband dispersion for a double GaAs/Al$_{0.3}$Ga$_{0.7}$As quantum well (two 50 A wells separated by a 20 A AlGaAs barrier). At $k_\parallel = 0$, the symmetric and antisymmetric combinations of the lowest confined state are split by approximately 42 meV. This splitting is the **tunnel coupling energy** $\Delta_{\text{SAS}}$, which reflects the transparency of the barrier: the overlap of the exponentially decaying wavefunctions in the barrier region determines the magnitude of the off-diagonal matrix element connecting the two wells. For a barrier of width $d$ and height $V_0$, the coupling scales as $\Delta_{\text{SAS}} \propto \exp(-\kappa d)$, where $\kappa = \sqrt{2m_b^*(V_0 - E)}/\hbar$ is the decay constant in the barrier. The 42 meV splitting for the 20 A barrier indicates strong coupling; increasing the barrier width to 40 A would reduce $\Delta_{\text{SAS}}$ by roughly a factor of $\exp(-\kappa \cdot 20\;\text{A}) \approx 3$--$5$.
 
 At finite $k_\parallel$, the subbands repel due to the off-diagonal coupling in the 8-band Hamiltonian. The anticrossing gap is preserved at all wave vectors: the two subbands never cross, a direct consequence of the von Neumann-Wigner theorem that forbids level crossings in a system with a nontrivial off-diagonal coupling. The $k_\parallel$-dependence of the splitting encodes the HH-LH mixing and nonparabolicity of the valence subbands. Coupled quantum wells are the building blocks of superlattices, where many wells are stacked to form minibands, and of resonant tunneling diodes, where the coupling between discrete states in adjacent wells enables negative differential resistance.
 
 ### 4.3 Comparison with nextnano
 
-The results computed by this code are consistent with established software and published
-references:
+These examples provide qualitative comparison context only. The foundational
+ledger does not claim an automated nextnano comparison or quantitative
+reproduction for these legacy examples:
 
-- **GaAs/AlGaAs dispersion** (Example A) reproduces the physics shown in nextnano
-  tutorial 5.9.4 (k.p dispersion of a QW). The subband ordering, effective masses,
-  and HH-LH mixing behavior agree with the nextnano 8-band k.p calculations.
+- **GaAs/AlGaAs dispersion** (Example A) has the type-I subband ordering,
+  effective-mass behavior, and HH-LH mixing expected from nextnano tutorial
+  5.9.4 (k.p dispersion of a QW).
 
-- **Broken-gap dispersion** (Example B) reproduces the physics shown in nextnano
-  tutorial 5.9.5 (broken-gap QW). The anticrossing between InAs-derived electron states
-  and GaSb-derived hole states, and the resulting hybridization gap, are quantitatively
-  consistent with the nextnano results and with the published calculations of
-  Zakharova et al. (2001).
+- **Broken-gap dispersion** (Example B) illustrates the InAs-derived electron
+  and GaSb-derived hole interaction discussed in nextnano tutorial 5.9.5 and
+  Zakharova et al. (2001); no particular gap value is certified here.
 
-- **Optical matrix elements** (Section A.6) reproduce the selection rules discussed
-  in nextnano tutorial 5.9.7 (optics tutorial). The TE/TM polarization decomposition
-  and the relative strengths of CB-to-HH, CB-to-LH, and CB-to-SO transitions agree
-  with the standard k.p predictions.
+- **Optical matrix elements** (Section A.6) are illustrative context for the
+  selection rules discussed in nextnano tutorial 5.9.7; the optical table is
+  not Chapter 02 acceptance evidence.
 
 **Table 4.1:** Rung 3 — QW subband validation (automated via `ctest -L verification`).
 
@@ -960,8 +939,10 @@ The broken-gap character is verified from the computed eigenvalues: the highest
 VB-derived state lies above the InAs CB edge at $-0.172$ eV, confirming the
 type-III band alignment.
 
-**R13: Kramers degeneracy at $k=0$.** All eigenvalue pairs are degenerate
-within $10^{-6}$ eV, confirming time-reversal symmetry. Subband ordering is
+**R13: Kramers degeneracy at $k=0$.** Certified eigenvalues form two-state
+Kramers clusters within the configured tolerance, confirming time-reversal
+symmetry. The pair is an eigensubspace; its individual vectors are not stable
+spin-up/spin-down labels. Subband ordering is
 physically correct: all CB states above all VB states for the standard QW,
 with broken-gap alignment reported as informational for the InAs/GaSb system.
 
@@ -1056,10 +1037,10 @@ $d$). For doped structures, the self-consistent Schrodinger-Poisson loop iterate
 between the eigenvalue solve and a Poisson solve for the electrostatic potential,
 modifying the `profile` array at each iteration.
 
-The optical matrix elements for quantum wells are now computed at $k_\parallel = 0$ by
-the gfactorCalculation executable (see Section A.6), providing the zone-center
-selection rules and transition strengths. Two capabilities remain on the development
-roadmap:
+The `opticalProperties` executable owns the quantum-well optical calculations.
+Chapter 02 provides illustrative context only; the related `F02-OPTICS` evidence
+is owned and certified later by Chapter 06. Two capabilities remain on the
+development roadmap:
 
 - **$k_\parallel$-integrated absorption spectrum:** Summing the optical matrix elements
   over all occupied-to-unoccupied transitions weighted by the joint density of states,
@@ -1125,10 +1106,23 @@ or directly:
 python3 scripts/lecture_02_qw.py
 ```
 
+### Evidence status
+
+`F02-SUBBANDS` is numerically certified by the named GaAs/AlGaAs benchmark.
+`F02-ANTICROSSING`, `F02-DISPERSION`, and `F02-PROFILE` remain benchmark-only
+or illustrative, and `F02-OPTICS` is owned by the later optical certification
+effort. A failed subband-count or finite-output gate blocks the corresponding
+claim; a plot does not upgrade it.
+
+See the [foundational evidence ledger](evidence/foundational-bandstructure.md)
+for stable provenance.
+
 ### Code-Output Anchors
 
 Running `qw_gaas_algaas_kpar.toml` produces:
 - **GaAs/AlGaAs QW**: 2 CB subbands at k=0 (CB1 at +0.761 eV, CB2 at +0.875 eV)
+
+Running `qw_gaas_algaas_double_qw.toml` produces:
 - **Double QW**: anticrossing splitting = 41.6 meV (symmetric-antisymmetric gap)
 
 ![Overlay plot](figures/lecture_02_qw_subbands.png)

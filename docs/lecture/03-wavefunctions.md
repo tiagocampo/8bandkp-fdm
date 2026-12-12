@@ -45,7 +45,8 @@ $$
 \text{flat\_idx}(b, i) = (b - 1) \times N + i, \qquad b = 1, \ldots, 8, \quad i = 1, \ldots, N.
 $$
 
-![Block structure of the $8N$-component eigenvector. Each of the 8 band blocks contains $N$ spatial amplitudes. The flat index maps band $b$ at grid point $i$ to position $(b-1)N + i$.](../figures/eigenvector_block_structure.png){ width=85% }
+The band-major block structure is described by the flat-index equation above;
+the old standalone figure is not retained as evidence.
 
 This mapping is implemented directly in the code's `get_eigenvector_component` subroutine, which extracts the $N$-element spatial profile for a given band from the full eigenvector:
 
@@ -92,8 +93,6 @@ end do
 ```
 
 The output file `eigenfunctions_k_XXXXX_ev_YYYYY.dat` contains $N$ rows (one per grid point), each with 9 columns: the $z$-coordinate followed by $|\psi_b^{(n)}(z_i)|$ for $b = 1, \ldots, 8$.
-
-![Per-band probability density $|\psi_b(z)|^2$ for the CB1 ground state of the AlSbW/GaSbW/InAsW QW at $k_{\parallel} = 0$. Each panel shows one of the 8 band components; the conduction-band amplitudes (CB $\uparrow$, CB $\downarrow$) dominate with valence-band tails from the broken-gap coupling.](../figures/perband_density.png){ width=95% }
 
 ### 3.2 Total probability density
 
@@ -196,7 +195,8 @@ At $k_\parallel = 0$, a ground-state heavy hole will have $f_{\text{HH}} \approx
 
 The conduction band states (bands 7--8) also acquire valence band character at large $k$ through the interband coupling term $P$ (the Kane momentum matrix element). This non-parabolicity effect is encoded in the parts as small but nonzero $P_1^{(n)}, \ldots, P_6^{(n)}$ for nominally CB states.
 
-![HH and LH fractions $f_{\text{HH}}$, $f_{\text{LH}}$ vs.\ $k_{\parallel}$ for two valence-band states of the AlSbW/GaSbW/InAsW QW. At $k=0$ both states are purely HH; at finite $k$ the LH admixture grows, with state 7 crossing over to majority-LH character (67% LH at $k_\parallel = 0.10$ Å$^{-1}$).](../figures/vb_hh_lh_mixing.png){ width=80% }
+The finite-$k$ HH/LH trend is retained as qualitative context, not as a
+separately certified figure.
 
 ## 6. Implementation: How the Code Writes Wavefunctions
 
@@ -230,7 +230,13 @@ The output format is three columns ($x$, $y$, $\rho$) with blank lines separatin
 
 ### 6.3 Spin degeneracy and Kramers theorem
 
-For systems without magnetic fields or structural inversion asymmetry, every eigenstate has a Kramers partner: a state at the same energy with opposite spin. In the output, this manifests as pairs of states with nearly identical parts vectors (e.g., $P_7 \approx P_8$ for CB states, or $P_1 \approx P_4$ for HH states at $k_\parallel = 0$). At finite $k_\parallel$ in asymmetric structures (e.g., under an external electric field), this degeneracy can be lifted and the parts vectors of the two spin partners may differ.
+At a time-reversal-invariant point and without a magnetic field, every state
+belongs to a two-dimensional Kramers eigensubspace. The output therefore shows
+degenerate pairs, but arbitrary unitary rotations inside a pair can change the
+individual vectors and their apparent spin labels. Parts weights are useful for
+character diagnostics; they are not a substitute for the certified pair-level
+target selector used by the g-factor route. At finite $k_\parallel$ in an
+asymmetric structure, the Kramers degeneracy need not persist.
 
 ## 7. Computed Example: AlSbW/GaSbW/InAsW Quantum Well
 
@@ -309,7 +315,9 @@ Each row has 9 columns. The first column is the $z$-coordinate in Angstroms. Col
 For the current broken-gap configuration the first 32 extracted eigenstates are
 valence-like and the first conduction-like Kramers pair is **state 33/34**, not
 state 11/12. The corresponding `perband_density.png` panel therefore uses state
-33 as CB1.
+33 as CB1. This positional example is illustrative band-structure output, not
+a certified g-factor target; g-factor selection uses physical character and a
+pair ordinal recorded in its certificate.
 
 At $k_{\parallel}=0$, the normalized grouped character of state 33 is
 
@@ -375,12 +383,9 @@ Several features are worth noting:
 
 ### 7.6 Spatial profiles
 
-![QW wavefunctions](../figures/qw_wavefunctions.png)
-
-*Figure 1: Probability density $|\psi(z)|^2$ for the first four
-conduction-like eigenstates of the AlSbW/GaSbW/InAsW quantum well at
-$k_\parallel = 0$. For this configuration they are states 33--36, not states
-1--4.*
+The spatial-profile discussion is illustrative; the certified evidence is the
+state-character and normalization output recorded by `F03-CHARACTER` and
+`F03-NORMALIZATION`.
 
 The spatial profiles reveal the type-II nature of this structure. The
 conduction-like states are localized within the narrow InAs insert
@@ -389,9 +394,8 @@ conduction-like states are localized within the narrow InAs insert
 with a decay length that depends on the energy difference between the eigenvalue
 and the barrier band edge.
 
-![QW band decomposition](../figures/qw_parts.png)
-
-*Figure 2: Band character decomposition (integrated parts) for the eigenstates of the AlSbW/GaSbW/InAsW QW. The conduction-band states (cyan) show ~18% valence-band admixture, reflecting the broken-gap alignment. The valence-band states show significant HH--LH mixing at finite $k_\parallel$ (see Section 7c).*
+The broken-gap band-decomposition discussion remains illustrative outside the
+`F03-CHARACTER` fixture.
 
 ## 7b. Computed Example: GaAs/Al$_{0.3}$Ga$_{0.7}$As Type-I Quantum Well
 
@@ -455,7 +459,7 @@ CB↓ ($|\psi_8|$) components are comparable in magnitude, reflecting the spin
 degeneracy at $k_\parallel = 0$. The exponential decay into the barrier spans
 $\sim 10^{-2}$ to $\sim 10^{-11}$ Å$^{-1}$, a factor of $10^9$.
 
-![Probability density $|\psi(z)|^2$ for the first four conduction-band eigenstates of the GaAs/Al$_{0.3}$Ga$_{0.7}$As QW at $k_{\parallel} = 0$. The type-I confinement localizes the wavefunction in the GaAs well ($|z| < 50$ A). Dashed lines mark the well boundaries.](../figures/qw_wavefunctions_gaas.png){ width=95% }
+The type-I spatial profile is illustrative and has no separate ledger row.
 
 ### 7b.3 Band-resolved parts
 
@@ -493,7 +497,8 @@ Several features stand out:
    type-I system, the coupling strength is relatively uniform across the
    confined CB states.
 
-![Band character decomposition for the GaAs/Al$_{0.3}$Ga$_{0.7}$As QW eigenstates at $k_{\parallel} = 0$. Conduction-band states (cyan) show ~84% CB purity with 16% valence-band admixture. Compare with the broken-gap QW in Figure 2.](../figures/qw_parts_gaas.png){ width=90% }
+The type-I character comparison is illustrative; the certified character
+threshold remains the `F03-CHARACTER` row.
 
 ### 7b.4 Comparison: Type-I vs. Type-III
 
@@ -523,9 +528,8 @@ and larger Luttinger parameters of InAs and GaSb compared to GaAs.
 
 When two identical quantum wells are separated by a thin barrier, each confined state of the single well splits into a symmetric (bonding) and antisymmetric (antibonding) combination. This is the solid-state analogue of the molecular orbital picture: the double quantum well acts like a "diatomic molecule" for electrons.
 
-![Double QW wavefunctions](../figures/double_qw_wavefunctions.png)
-
-*Figure 3b: Probability densities $|\psi(z)|^2$ for the first four conduction-band eigenstates of a double GaAs/Al$_{0.3}$Ga$_{0.7}$As quantum well at $k_{\parallel} = 0$. Two 50 A GaAs wells are separated by a 20 A AlGaAs coupling barrier.*
+The coupled-well wavefunction discussion is illustrative and is not a
+certification artifact.
 
 **CB1 (symmetric/bonding):** The ground state has nonzero amplitude in both wells with the same sign. There is no node at the barrier center ($z = 0$) -- the wavefunction tunnels through the thin barrier, maintaining a positive envelope across the entire structure. This is the bonding combination $\psi_{\text{CB1}} \propto \psi_L + \psi_R$, where $\psi_L$ and $\psi_R$ are the ground states of the left and right wells.
 
@@ -558,7 +562,8 @@ The qualitative trends are:
 3. **The state never becomes purely conduction-band.** Even at larger
    $k_{\parallel}$ the broken-gap interface keeps a visible LH/SO tail.
 
-![Band character of the CB1 ground state vs.\ $k_{\parallel}$ for the AlSbW/GaSbW/InAsW QW. CB purity is 81% at $k=0$ and increases with $k_\parallel$ as the state moves away from the broken-gap coupling region.](../figures/cb_parts_evolution.png){ width=80% }
+The CB-character evolution is qualitative context, not an independently
+certified figure.
 
 ### 7c.2 Valence band evolution
 
@@ -619,7 +624,8 @@ preserving the well shape but breaking the inversion symmetry. The right panel s
 the resulting subband energy shifts as horizontal lines, with annotated Stark shifts
 in meV.
 
-![QCSE band-edge tilt and subband Stark shifts for the GaAs/Al$_{0.2}$Ga$_{0.8}$As QW. Left: band-edge profiles at zero field (solid) and at $F = -7\times10^{-3}$ eV/A (dashed). Right: subband energy levels at zero field (blue) and under field (orange), with annotated energy shifts in meV.](../figures/qcse_stark_shift.png){ width=95% }
+The QCSE discussion is illustrative and outside the foundational evidence
+ledger.
 
 The Stark shift $\Delta E_n = E_n(F) - E_n(0)$ is negative for the electron
 ground state (CB1 shifts to lower energy) because the field pushes the wavefunction
@@ -738,10 +744,29 @@ or directly:
 python3 scripts/lecture_03_wavefunctions.py
 ```
 
+### Evidence status
+
+> `F03-CHARACTER` is numerically certified by
+> `tests/integration/verify_qw_state_character.py` with
+> `qw_gaas_algaas.toml`: its gates are grouped valence (HH+LH) >= 70%,
+> CB >= 75%, and Kramers degeneracy of the first conduction pair. The
+> `lecture_03_wavefunctions.py` path owns the script-level `F03-NORMALIZATION`
+> check and applies stricter >90% HH/CB checks plus
+> $|\sum_i |v_i|^2 - 1| < 10^{-5}$ Euclidean normalization checks to its
+> selected output. These checks cover only the stated QW evidence scope, not
+> every wavefunction plot or broader k-resolved claim.
+
+> The `lecture_03_wavefunctions.py` script/test path hard-stops on a failed
+> required character or normalization check. Generated figures are derived
+> illustrations, not proof.
+
+See the [foundational evidence ledger](evidence/foundational-bandstructure.md)
+for the configuration, runner, and artifact provenance.
+
 ### Code-Output Anchors
 
-Running `qw_alsbw_gasbw_inasw.toml` produces:
-- **CB ground state**: 98.55% CB character (broken-gap admixture verified)
-- **HH ground state**: 100% HH character; **Normalization**: 1.0
+Running `qw_gaas_algaas.toml` produces the certified character check and the
+lecture script's normalization/derived-output checks described above; the
+surrounding wavefunction plots remain derived illustrations.
 
 ![Overlay plot](figures/lecture_03_wavefunctions.png)

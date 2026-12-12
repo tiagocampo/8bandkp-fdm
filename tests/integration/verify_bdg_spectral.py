@@ -6,17 +6,20 @@
 Runs `topologicalAnalysis` with `mode = bdq_spectral` and asserts that:
   1. All three output files exist (bdg_ldos.dat, bdg_ldos_nambu.dat,
      bdg_spectral.dat) and have non-empty content.
-  2. bdg_ldos.dat has a peak at E=0 (the Majorana zero-energy mode)
-     in the topological phase.
-  3. bdg_spectral.dat shows non-negative A(k,E) (the spectral
+  2. bdg_spectral.dat shows non-negative A(k,E) (the spectral
      function is non-negative by construction).
+
+These numerical samples do not establish a Majorana certificate; the
+result remains inconclusive pending the complete physical verification.
 
 Args: <topologicalAnalysis_exe> <config_file>
 """
 import os
+import math
 import re
 import sys
 import subprocess
+import tempfile
 from pathlib import Path
 
 # --- Plot generation (Issue 11) -------------------------------------------
@@ -31,8 +34,7 @@ OMP = "4"
 
 
 def run(text, tag, timeout=600):
-    d = Path(f"run_{tag}")
-    d.mkdir(parents=True, exist_ok=True)
+    d = Path(tempfile.mkdtemp(prefix=f"run_{tag}_", dir=Path.cwd()))
     (d / "input.toml").write_text(text)
     env = dict(os.environ, OMP_NUM_THREADS=OMP)
     p = subprocess.run([EXE], cwd=d, env=env, capture_output=True,
@@ -48,7 +50,7 @@ def run(text, tag, timeout=600):
 
 def read_2col(path):
     rows = []
-    for line in open(path):
+    for line in path.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -61,41 +63,89 @@ def read_2col(path):
     return rows
 
 
-def read_3col(path):
+def read_columns(path, count):
     rows = []
-    for line in open(path):
+    for line_no, line in enumerate(path.read_text().splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         parts = line.split()
-        if len(parts) >= 3:
-            try:
-                rows.append((float(parts[0]), float(parts[1]), float(parts[2])))
-            except ValueError:
-                pass
+        if len(parts) != count:
+            raise ValueError(f'{path.name}:{line_no}: expected {count} columns')
+        try:
+            row = tuple(map(float, parts))
+        except ValueError as exc:
+            raise ValueError(f'{path.name}:{line_no}: invalid number') from exc
+        if not np.isfinite(row).all():
+            raise ValueError(f'{path.name}:{line_no}: nonfinite value')
+        rows.append(row)
     return rows
 
 
-def read_5col(path):
-    rows = []
-    for line in open(path):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
+def read_multik_output(output_dir):
+    """Validate an explicitly selected multi-k run; samples are not a certificate."""
+    output_dir = Path(output_dir)
+    status = (output_dir / 'bdg_spectral_status.dat').read_text().splitlines()
+    if len(status) < 2 or status[0] != 'complete':
+        raise ValueError('expected completed multi-k status')
+    match = re.fullmatch(r'nk = ([0-9]+)', status[1])
+    if not match:
+        raise ValueError('invalid k count')
+    nk = int(match.group(1))
+    if nk < 2 or len(status) != nk + 2:
+        raise ValueError('invalid multi-k status length')
+    energy_grid = None
+    for i, line in enumerate(status[2:], 1):
         parts = line.split()
-        if len(parts) >= 5:
-            try:
-                rows.append((float(parts[0]), float(parts[1]),
-                             float(parts[2]), float(parts[3]),
-                             float(parts[4])))
-            except ValueError:
-                pass
-    return rows
+        if len(parts) != 2 or parts[0] != str(i):
+            raise ValueError('invalid k index')
+        kz = float(parts[1])
+        if not math.isfinite(kz):
+            raise ValueError('nonfinite k')
+        tolerance = 0.0 if kz == 0.0 else 0.5 * 10.0 ** (math.floor(math.log10(abs(kz))) - 8) + 2 * math.ulp(kz)
+        ldos = read_columns(output_dir / f'bdg_ldos_k{i}.dat', 3)
+        nambu = read_columns(output_dir / f'bdg_ldos_nambu_k{i}.dat', 3)
+        spectral = read_columns(output_dir / f'bdg_spectral_k{i}.dat', 5)
+        if len(ldos) < 3 or len(nambu) < 3 or len(ldos) != len(spectral):
+            raise ValueError('missing or incomplete slice')
+        if any(a[1] != b[3] or abs(b[1] - kz) > tolerance or b[4] < 0 for a, b in zip(ldos, spectral)):
+            raise ValueError('slice energy, k or spectral values invalid')
+        energies = tuple(row[1] for row in ldos)
+        if energy_grid is not None and energies != energy_grid:
+            raise ValueError('energy grids differ between slices')
+        energy_grid = energies
+    return nk
 
 
 def main():
     config_text = CONFIG.read_text()
     workdir = run(config_text, "bdq_spectral")
+
+    # run() starts in a new private directory and rejects a failed process.
+    output = workdir / 'output'
+    multi_runs = [path for path in output.glob('bdg_run_*') if path.is_dir()]
+    if multi_runs:
+        if len(multi_runs) != 1 or (output / 'bdg_spectral_status.dat').exists():
+            print('FAIL: ambiguous BdG multi-k output')
+            return 1
+        try:
+            count = read_multik_output(multi_runs[0])
+        except (OSError, ValueError) as exc:
+            print(f'FAIL: invalid BdG multi-k output: {exc}')
+            return 1
+        print(f'INCONCLUSIVE: {count} BdG spectral slices do not establish a Majorana certificate')
+        return 2
+
+    try:
+        status = (workdir / 'output' / 'bdg_spectral_status.dat').read_text().splitlines()
+        if len(status) != 3 or status[0] != 'complete' or status[1] != 'nk = 1':
+            raise ValueError('expected a completed single-k run')
+        index, kz = status[2].split()
+        if index != '1' or not np.isfinite(float(kz)):
+            raise ValueError('invalid k provenance')
+    except (OSError, ValueError) as exc:
+        print(f'FAIL: invalid BdG execution status: {exc}')
+        return 1
 
     # 1. All three output files exist and have valid content
     ldos_path = workdir / "output" / "bdg_ldos.dat"
@@ -107,53 +157,56 @@ def main():
             print(f"FAIL: {p.name} missing or empty")
             sys.exit(1)
 
-    ldos_rows = read_2col(ldos_path)
+    try:
+        ldos_rows = read_columns(ldos_path, 3)
+        nambu_rows = read_columns(nambu_path, 3)
+        spectral_rows = read_columns(spectral_path, 5)
+        # ES16.8 rounds to nine significant digits; allow half its last
+        # decimal place plus binary rounding, including ties.
+        kz_value = float(kz)
+        kz_tolerance = 0.0 if kz_value == 0.0 else (
+            0.5 * 10.0 ** (math.floor(math.log10(abs(kz_value))) - 8)
+            + 2 * math.ulp(kz_value)
+        )
+        if len(ldos_rows) != len(spectral_rows) or any(
+            ldos[1] != spectral[3] or abs(spectral[1] - kz_value) > kz_tolerance
+            for ldos, spectral in zip(ldos_rows, spectral_rows)
+        ):
+            raise ValueError('LDOS/spectral energy or kz grid mismatch')
+    except (OSError, ValueError) as exc:
+        print(f'FAIL: invalid spectral artifacts: {exc}')
+        return 1
     if len(ldos_rows) < 3:
         print(f"FAIL: bdg_ldos.dat has too few rows ({len(ldos_rows)})")
         sys.exit(1)
 
-    nambu_rows = read_3col(nambu_path)
     if len(nambu_rows) < 3:
         print(f"FAIL: bdg_ldos_nambu.dat has too few rows ({len(nambu_rows)})")
         sys.exit(1)
 
-    spectral_rows = read_5col(spectral_path)
     if len(spectral_rows) < 3:
         print(f"FAIL: bdg_spectral.dat has too few rows ({len(spectral_rows)})")
         sys.exit(1)
 
-    # 2. bdg_ldos.dat has a peak at E=0 (the Majorana mode is the largest
-    #    LDOS feature for a BdG spectrum in the topological phase).
+    # Diagnostic only: rows are (index, energy, integrated LDOS).
     peak_zero = 0.0
-    peak_far = 0.0
-    ldos_at_zero = [v for (_, v) in ldos_rows if abs(_) < 0.01]
-    ldos_far = [v for (_, v) in ldos_rows if abs(_) > 0.05]
+    ldos_at_zero = [v for (_, e, v) in ldos_rows if abs(e) < 0.01]
     if ldos_at_zero:
         peak_zero = max(ldos_at_zero)
-    if ldos_far:
-        peak_far = max(ldos_far)
-    if ldos_at_zero and ldos_far:
-        if peak_zero <= peak_far:
-            print(f"FAIL: E=0 LDOS peak ({peak_zero}) not > off-peak LDOS ({peak_far})")
-            sys.exit(1)
-
     # 3. bdg_spectral.dat: A(k,E) must be non-negative everywhere.
     for r in spectral_rows:
         if r[4] < 0.0:
             print(f"FAIL: A(k,E) < 0 at row {r}")
             sys.exit(1)
 
-    print(f"PASS: bdq_spectral (Issue 06 / U9)")
-    print(f"  bdg_ldos.dat:        {len(ldos_rows)} rows, peak_at_zero={peak_zero:.4e}")
+    print('INCONCLUSIVE: BdG spectral samples do not establish a Majorana certificate')
+    print(f"  bdg_ldos.dat:        {len(ldos_rows)} rows, max LDOS for |E| < 0.01 eV = {peak_zero:.4e}")
     print(f"  bdg_ldos_nambu.dat:  {len(nambu_rows)} rows")
     print(f"  bdg_spectral.dat:    {len(spectral_rows)} rows, max A={max(r[4] for r in spectral_rows):.4e}")
 
-    # --- Issue 11: emit Plots 2, 3, 4 (LDOS, Nambu LDOS, A(k,E)) ---
-    out_dir = workdir.parent / "output"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    plot_bdg_ldos(ldos_rows, peak_zero, out_dir / "bdg_ldos_wire.png")
-    plot_bdg_ldos_nambu(nambu_rows, out_dir / "bdg_ldos_nambu_wire.png")
-    plot_bdg_spectral(spectral_rows, out_dir / "bdg_spectral_AkE_wire.png")
+    # Legacy plots make unverified Majorana/topological claims and use a
+    # shared fixed path, so they are not emitted by this diagnostic.
+    return 2
 
 
 def plot_bdg_ldos(ldos_rows, peak_zero, out_path):
@@ -261,4 +314,4 @@ def plot_bdg_spectral(spectral_rows, out_path):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

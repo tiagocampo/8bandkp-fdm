@@ -46,8 +46,10 @@ spontaneous = false
 spin_resolved = false
 
 [solver]
-method = "FEAST"
-mode = "ENERGY"
-emin = -4.0
-emax = 3.0
-m0 = 150
+method = "DENSE"
+mode = "FULL"
+# Full spectrum supplies the g-factor complete complement; the optical
+# consumer still selects the requested 20 VB + 3 CB near-gap states.
+emin = 0.0
+emax = 0.0
+m0 = 0

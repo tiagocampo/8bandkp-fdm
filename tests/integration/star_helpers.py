@@ -5,16 +5,19 @@ comparing values, and formatting benchmark table rows.
 
 Usage by standard-star scripts:
     from star_helpers import (
-        run_executable, parse_eigenvalues, parse_gfactor,
+        run_executable, run_executable_capture, parse_eigenvalues, parse_parts,
+        parse_gfactor,
         parse_absorption, parse_topology_result, compare_value,
         format_benchmark_row, print_benchmark_header,
     )
 """
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 try:
     import numpy as np
@@ -51,20 +54,21 @@ if trapz_fn is None:
 # Executable runner
 # ---------------------------------------------------------------------------
 
-def run_executable(exe_path, config_path, work_dir, timeout=300):
+def run_executable_capture(exe_path, config_path, work_dir, timeout=300):
     """Run a Fortran executable in work_dir with the given config.
 
     Copies config to <work_dir>/input.toml, runs the executable,
-    returns the output directory path.
+    and returns its completed process plus output directory path.
 
     Returns:
-        (returncode, output_dir) — returncode is -1 on timeout.
+        (CompletedProcess, output_dir) — returncode is -1 on timeout.
 
     Raises:
         FileNotFoundError: if exe_path does not exist
     """
     dst_cfg = os.path.join(work_dir, "input.toml")
-    shutil.copy2(config_path, dst_cfg)
+    if os.path.abspath(config_path) != os.path.abspath(dst_cfg):
+        shutil.copy2(config_path, dst_cfg)
 
     output_dir = os.path.join(work_dir, "output")
     os.makedirs(output_dir, exist_ok=True)
@@ -77,9 +81,26 @@ def run_executable(exe_path, config_path, work_dir, timeout=300):
             text=True,
             timeout=timeout,
         )
-        return result.returncode, output_dir
-    except subprocess.TimeoutExpired:
-        return -1, output_dir
+    except subprocess.TimeoutExpired as exc:
+        # TimeoutExpired retains bytes even when subprocess.run(text=True).
+        # Keep the runner's text contract so callers can save diagnostics.
+        stdout = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else exc.stdout
+        stderr = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else exc.stderr
+        result = subprocess.CompletedProcess(
+            [exe_path],
+            -1,
+            stdout=stdout or "",
+            stderr=stderr or f"timed out after {timeout}s",
+        )
+    return result, output_dir
+
+
+def run_executable(exe_path, config_path, work_dir, timeout=300):
+    """Run an executable, preserving the legacy ``(returncode, output_dir)`` API."""
+    result, output_dir = run_executable_capture(
+        exe_path, config_path, work_dir, timeout
+    )
+    return result.returncode, output_dir
 
 
 def run_exe(build_dir, name, config_path, work_dir, timeout=300):
@@ -123,6 +144,37 @@ def roth_gfactor(ep, eg, delta_so):
     return 2.0 - 2.0 * ep * delta_so / (3.0 * eg * (eg + delta_so))
 
 
+def read_fortran_material_parameters(source_dir, material):
+    """Read EP/Eg/DeltaSO from the repository's material SSOT.
+
+    Verification code must not duplicate the material database.  The
+    literature manifest supplies the independent expected values; this
+    helper reads the implementation values so parameter drift is reported
+    explicitly instead of being hidden by stale test constants.
+    """
+    path = Path(source_dir) / "src" / "core" / "parameters.f90"
+    text = path.read_text()
+    block_pattern = (
+        r'case\s*\("' + re.escape(material) + r'"\)(.*?)'
+        r'(?=\n\s*case\s*\(|\n\s*end\s+select)'
+    )
+    match = re.search(block_pattern, text, flags=re.IGNORECASE | re.DOTALL)
+    if not match:
+        raise ValueError(f"material {material!r} not found in {path}")
+    block = match.group(1)
+    number = r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?)"
+    values = {}
+    for field in ("EP", "Eg", "deltaSO"):
+        field_match = re.search(
+            rf"params\(i\)%{field}\s*=\s*{number}", block,
+            flags=re.IGNORECASE,
+        )
+        if not field_match:
+            raise ValueError(f"{material}: {field} missing in {path}")
+        values[field] = float(field_match.group(1).replace("D", "E").replace("d", "e"))
+    return values
+
+
 # ---------------------------------------------------------------------------
 # Output parsers
 # ---------------------------------------------------------------------------
@@ -148,6 +200,30 @@ def parse_eigenvalues(filepath):
                 evals = vals[1:]
                 results.append((k, evals))
     return results
+
+
+def parse_parts(filepath):
+    """Parse band-character blocks from ``parts.dat``.
+
+    Each comment or blank line terminates the current block.  The caller can
+    select the block or adapt its shape for plotting as needed.
+    """
+    blocks = []
+    current = []
+    with open(filepath) as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("#") or line == "":
+                if current:
+                    blocks.append(np.array(current, dtype=float))
+                    current = []
+                continue
+            current.append([float(value) for value in line.split()])
+    if current:
+        blocks.append(np.array(current, dtype=float))
+    if not blocks:
+        raise ValueError(f"No data blocks found in {filepath}")
+    return blocks
 
 
 def parse_gfactor(filepath):

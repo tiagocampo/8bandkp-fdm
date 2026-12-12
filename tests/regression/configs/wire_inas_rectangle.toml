@@ -5,10 +5,10 @@ fd_step = 1
 [wave_vector]
 mode = "k0"
 max = 0.01
-nsteps = 2
+nsteps = 1
 
 [bands]
-num_cb = 4
+num_cb = 2
 num_vb = 8
 
 [wire]
@@ -31,5 +31,6 @@ outer = 100.0
 [solver]
 method = "DENSE"
 mode = "ENERGY"
-emin = -1.5
-emax = 2.0
+# Exact 10-state near-gap window: 8 VB + 2 CB for the 11x11 InAs wire.
+emin = -0.93
+emax = 1.50

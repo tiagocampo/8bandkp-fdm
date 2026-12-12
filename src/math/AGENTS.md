@@ -1,79 +1,89 @@
 # Math Layer
 
-Owns numerical primitives consumed by `src/physics/`: finite-difference operators,
-linear algebra interfaces, eigensolvers, sparse matrix formats, and pure
-mathematical algorithms (Pfaffian, etc.). Does NOT own: material parameters
-(`src/core/parameters.f90`), Hamiltonian construction (`src/physics/`),
-or input/output (`src/io/`).
+This directory owns reusable numerical primitives: finite differences,
+linear-algebra interfaces, eigensolver dispatch, sparse matrices, spatial
+geometry, and the Pfaffian/Kitaev algorithms. It does not own material
+parameters, Hamiltonian physics, configuration parsing, or output files.
 
-## Module Inventory
+Apply the root instructions first. This file adds contracts for code under
+`src/math/`; callers in `src/core/`, `src/physics/`, and `src/apps/` are
+allowed to `use` these modules directly.
 
-| File | Module | Lines | Role |
-|------|--------|------:|------|
-| `finitedifferences.f90` | `finitedifferences` | — | FD stencils/orders 2-10, Toeplitz matrices, Vandermonde derivative and interpolation solvers |
-| `linalg.f90` | `linalg` | — | Centralized LAPACK/BLAS/MKL/PARDISO interface declarations; FEAST under `#ifdef USE_MKL_FEAST` |
-| `eigensolver.f90` | `eigensolver` | — | Polymorphic eigensolver dispatch (LAPACK / FEAST) — `make_eigensolver(config)` factory |
-| `sparse_matrices.f90` | `sparse_matrices` | — | CSR/COO sparse matrix types + SpMV/SpBLAS helpers |
-| `geometry.f90` | `geometry` | — | Spatial grid types (`spatial_grid`) + `npoints()` accessor; band-major index mapping |
-| `pfaffian.f90` | `pfaffian` | ~570 | Real/complex skew-symmetric Pfaffian (Laplace for n<=12, Parlett-Reid tridiagonalization for n>12) + `kitaev_majorana_number` wrapper using Lutchyn-Oreg sign-of-det (ADR 0008 §1) + `kitaev_bdg_fixture_2band` (strict AE1 test fixture) |
+## Stable module boundaries
 
-## Dependency DAG
+- `finitedifferences`: FD matrix builders/orders 2–10, staggered operators,
+  and Vandermonde derivative/interpolation helpers. It depends only on
+  `definitions`.
+- `linalg`: the single Fortran interface boundary for BLAS/LAPACK/MKL,
+  PARDISO, and optional FEAST calls. External numerical interfaces belong
+  here, not in callers.
+- `eigensolver`: the polymorphic LAPACK/FEAST solver factory and solver
+  results. It uses `sparse_matrices` and `linalg`.
+- `sparse_matrices`: CSR/COO types, allocation/freeing, conversion, and
+  SpMV/SpBLAS helpers.
+- `geometry`: `spatial_grid`, grid construction, `npoints()`, and index
+  mapping.
+- `pfaffian`: real/complex skew-symmetric Pfaffians and the Kitaev invariant
+  helpers. The module uses `linalg` internally for determinant and spectral
+  operations in the Kitaev path.
 
-```
-Layer 0 (leaves):  definitions (upstream — owns kinds/constants),
-                   finitedifferences, linalg, sparse_matrices, geometry
-Layer 1:           eigensolver (uses linalg)
-Layer 2:           pfaffian (uses definitions only)
-```
+The dependency direction is from these modules toward `definitions`; the
+eigensolver depends on sparse matrices and linalg, and the Pfaffian module
+depends on linalg internally. Keep the graph acyclic. Direct consumers in
+the physics and orchestration layers are expected and are not a layering
+violation.
 
-No cycles. All consumers depend on these via `use` only — no direct calls
-into the layer from outside `src/math/`.
+## Numerical contracts
 
-## Contracts & Invariants
+- Pfaffian convention: `Pf([[0,a],[-a,0]]) = +a`.
+- `real_pfaffian` and `complex_pfaffian` validate a square input, return `1`
+  for the empty matrix, return `0` for odd or nonsquare input, and reduce the
+  skew-symmetrized matrix `(A - transpose(A))/2`. The dispatcher uses the
+  Laplace implementation for `n <= 12` and Parlett--Reid reduction above
+  that threshold.
+- `kitaev_majorana_number` currently implements the Lutchyn--Oreg
+  sign-of-determinant invariant. It applies the polar-decomposition sign to
+  the first and last supplied momentum slices, computes the determinant of
+  the odd-sector unitary, and returns `-1`, `+1`, or `0` for a singular/gap
+  closing case. `omega_struct` remains an optional compatibility argument;
+  the current implementation does not evaluate a Pfaffian of `H*omega`.
+- `linalg.f90` is the only declaration site for external BLAS/LAPACK/MKL,
+  PARDISO, and FEAST ABIs. Preserve the existing `iso_c_binding` and
+  `zdotc` calling conventions.
+- Types with allocatable components must retain their idempotent free/finalizer
+  behavior. Use the existing `*_free` routines and `was_freed` guards when
+  extending a type.
 
-- **Skew-symmetric Pfaffian convention**: `Pf([[0,a],[-a,0]]) = +a` (Kitaev).
-- **Input skew-symmetrization guard**: callers pass real/complex matrices;
-  `real_pfaffian` / `complex_pfaffian` symmetrize as `(A − Aᵀ)/2` before
-  reduction. This guards against tiny roundoff that would otherwise cause
-  the recurrence to produce a wrong sign.
-- **n parity**: Pfaffian is defined only for even-dimensional input; odd n
-  returns 0. The dispatcher routes n ≤ 12 to Laplace, n > 12 to Parlett-Reid.
-- **`kitaev_majorana_number`** signature:
-  `kitaev_majorana_number(H_k_array, k_par_values, omega_struct)`.
-  `H_k_array` is a 3D array of BdG matrices (one per PHS-invariant
-  momentum); the wrapper evaluates Pf(skew(H·ω)) at each and returns the
-  sign of the product (-1 topological, +1 trivial, 0 gap closure).
-  Default `ω = τ_y ⊗ I_N` (Kronecker product, only diagonal of off-diagonal
-  block is nonzero).
+## Adding or changing a primitive
 
-## Patterns
+1. Keep a physics-independent primitive in `src/math/`; put material or band
+   assumptions in `src/physics/` instead.
+2. Add the source to `src/CMakeLists.txt` and add focused pFUnit coverage in
+   `tests/unit/` through `tests/CMakeLists.txt`.
+3. Reuse the centralized `linalg` interfaces for external numerical calls.
+4. Verify the smallest relevant unit-test label, then build the affected
+   target. The change is complete when the source is in the build graph, the
+   focused test passes, and no new direct external ABI declaration exists.
 
-### Adding a new math primitive
-1. Place in `src/math/` if it's pure math (no physics-specific assumptions).
-2. Add row to this `AGENTS.md` Module Inventory.
-3. Wire into `src/CMakeLists.txt` COMMON_SOURCES.
-4. Write unit tests in `tests/unit/` with pFUnit (single-line asserts).
-5. Add CMake entry in `tests/CMakeLists.txt`.
+## Positive replacement rules
 
-## Anti-patterns
+- Reuse a math primitive from physics rather than implementing a second
+  numerical algorithm in a physics module.
+- Keep math APIs free of material names, band indices, and configuration
+  semantics.
+- Extend `linalg` when a new external routine is needed; do not declare it in
+  a caller.
+- If stale `.mod` files cause type errors, remove only the stale module files
+  named by the root instructions and rebuild; do not change source to work
+  around a stale build artifact.
 
-- Never duplicate math algorithms in physics — extract to this layer first.
-- Never add physics-specific assumptions to a math module (e.g., no material
-  parameters, no band structure references).
-- Never modify LAPACK/MKL interfaces outside `linalg.f90` (centralized).
+## Context triggers
 
-## Pitfalls
-
-- Stale `.mod` files shadowing fresh ones in `build/` — see root CLAUDE.md.
-- `pfaffian.f90` is ~525 lines, exceeding the 300-line guideline; splitting
-  was deferred as YAGNI (vendored pfapack math + thin wrapper).
-- Parlett-Reid n > 12 was self-reported broken in initial implementation;
-  Fix Round 1 (Issue 01 review) corrected the Householder norm (now uses
-  full ||x|| = √(A(k+1,k)² + s)) and the similarity update (now `+τ·(v·wᵀ −
-  w·vᵀ)` — the vᵀAv term vanishes for skew A).
-
-## Related Context
-
-- Physics engine: `src/physics/AGENTS.md`
-- Material parameters: `src/core/parameters.f90`
-- Test infrastructure: `tests/integration/AGENTS.md`
+- When changing a Hamiltonian-facing operator or FD stencil, read
+  `src/physics/AGENTS.md` and the relevant `docs/solutions/` entry before
+  editing; physics conventions determine how the primitive is consumed.
+- When changing a pFUnit test or verification helper, read
+  `tests/integration/AGENTS.md` for test ownership and coverage metadata.
+- When changing the eigensolver factory or an external ABI, inspect the
+  corresponding source and `src/CMakeLists.txt`, then run the affected build
+  target before completion.

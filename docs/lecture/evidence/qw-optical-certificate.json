@@ -1,0 +1,74 @@
+{
+  "artifact_directory": "docs/lecture/evidence/qw-optical-certificate-artifacts",
+  "artifact_manifest": "docs/lecture/evidence/qw-optical-certificate-artifacts/SHA256SUMS",
+  "artifacts": {
+    "dense_input": "run_dense/input.toml",
+    "derived_spectra": [
+      "run_dense/output/absorption_TE.dat",
+      "run_dense/output/absorption_TM.dat"
+    ],
+    "feast_certificate": "run_feast/output/optical_certificate.dat",
+    "feast_input": "run_feast/input.toml",
+    "feast_logs": [
+      "run_feast/stdout.log",
+      "run_feast/stderr.log"
+    ],
+    "feast_spectra": [
+      "run_feast/output/absorption_TE.dat",
+      "run_feast/output/absorption_TM.dat"
+    ],
+    "feast_transition_table": "run_feast/output/optical_transition_sweep.dat",
+    "landau_rejection_input": "reject/input.toml",
+    "landau_rejection_logs": [
+      "reject/stdout.log",
+      "reject/stderr.log"
+    ],
+    "oracle_provenance": "oracle/optical_oracle_v1.json",
+    "oracle_transition_table": "oracle/optical_oracle_transition_sweep.dat",
+    "production_certificate": "run_dense/output/optical_certificate.dat",
+    "production_logs": [
+      "run_dense/stdout.log",
+      "run_dense/stderr.log"
+    ],
+    "production_transition_table": "run_dense/output/optical_transition_sweep.dat"
+  },
+  "backends": [
+    "DENSE-LAPACK",
+    "FEAST"
+  ],
+  "expected_rejection": "Landau opticalProperties request rejected before computation",
+  "feast_candidate_contract": {
+    "capacity": 64,
+    "provenance": "ENERGY-near-gap",
+    "window_emax_eV": 1.85,
+    "window_emin_eV": -0.95
+  },
+  "fixture": "symmetric Al0.3Ga0.7As/GaAs QW, Vurgaftman 2001",
+  "gates": {
+    "DENSE_FEAST_enabled_spectrum_max_relative_error": 0.0,
+    "DENSE_FEAST_transition_table_max_relative_error": 1.514288893654446e-07,
+    "FEAST_complete_gamma_TRK_residual": 1.3210881580282705e-13,
+    "I_TE_101": 1.102231272890538,
+    "I_TE_51": 1.1034452075587793,
+    "I_TE_51_to_101_relative_change": 0.0011001313521738357,
+    "aggregate_TE_relative_error": 2.4365424604368533e-08,
+    "complete_gamma_TRK_residual": 1.3210881580282705e-13,
+    "gamma_TM_TE_ratio": 4.036006919734375e-30,
+    "max_transition_energy_error_eV": 5.235567757111426e-09,
+    "off_gamma_TM_min": 3.1268432527332156e-15
+  },
+  "oracle": "qw-optics-oracle-v1",
+  "oracle_jobs": 4,
+  "production_route": "opticalProperties",
+  "schema": "qw-optical-certificate-v1",
+  "status": "physically_validated",
+  "stdout_checks": {
+    "dense_backend": true,
+    "feast_backend": true
+  },
+  "sweep_threads": 2,
+  "warnings": {
+    "dense": [],
+    "feast": []
+  }
+}

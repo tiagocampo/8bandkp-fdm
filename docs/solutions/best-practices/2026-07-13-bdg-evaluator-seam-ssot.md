@@ -120,10 +120,10 @@ defect." Test pin: `test_pfaffian_witness_spec_user_story_5_contract` in
 
 ## Source
 
-- Live map + 8 tickets: `.scratch/bdg-u2-actual-ship/`
+- Historical map + 8 tickets: `.scratch/archive/bdg-u2-finish/`
 - Spec-of-record: `.scratch/archive/bdg-evaluator-pfaffian/spec.md` (User
   Story 5 verbatim at line 95)
-- Plan: `docs/plans/2026-07-13-002-feat-bdg-u2-actual-ship.md`
+- Plan: `docs/plans/archive/2026-07-13-002-feat-bdg-u2-actual-ship.md`
 - Dense-path witness (retired, ticket 02): was `topological_analysis.f90:1641-1707`
   + `s1_project`/`s2_construct` helpers `:1809-1921`; deleted with the
   production call-site migration to the seam sibling.

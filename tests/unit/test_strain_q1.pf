@@ -1,0 +1,84 @@
+module test_strain_q1
+  use funit
+  use definitions, only: dp, spatial_grid, paramStruct
+  use strain_types, only: strain_result, strain_result_free
+  use strain_q1_adapter, only: compute_strain_wire_q1
+  implicit none
+contains
+  subroutine homogeneous_fixture(grid, params, n)
+    type(spatial_grid), intent(out) :: grid
+    type(paramStruct), intent(out) :: params(1)
+    integer, intent(in) :: n
+    integer :: i, j, point
+    grid%ndim = 2
+    grid%nx = n
+    grid%ny = n
+    grid%dx = 2.0_dp
+    grid%dy = 2.0_dp
+    allocate(grid%x(n), grid%z(n), grid%coords(2,n*n), grid%material_id(n*n))
+    grid%x = [(real(i,dp)-0.5_dp, i=1,n)] * grid%dx
+    grid%z = grid%x
+    do j=1,n
+      do i=1,n
+        point = i+n*(j-1)
+        grid%coords(:,point) = [grid%x(i),grid%z(j)]
+      end do
+    end do
+    grid%material_id = 1
+    ! Synthetic stable cubic solid: no material-database calibration implied.
+    params(1)%a0 = 6.0_dp
+    params(1)%C11 = 10.0_dp
+    params(1)%C12 = 3.0_dp
+    params(1)%C44 = 2.0_dp
+  end subroutine homogeneous_fixture
+
+  @test
+  subroutine test_homogeneous_boundaries_and_container_reuse()
+    ! COVERAGE: strain Q1 free transverse traction / clamped perimeter,
+    ! analytical homogeneous plane-stress response at prescribed axial strain.
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    type(strain_result) :: strain
+    real(dp) :: axial, transverse, reference
+    integer :: n
+    reference = 5.94_dp
+    do n=1,3
+      call homogeneous_fixture(grid,params,n)
+      axial = (reference-params(1)%a0)/params(1)%a0
+      transverse = -params(1)%C12*axial/(params(1)%C11+params(1)%C12)
+      call compute_strain_wire_q1(grid,params,grid%material_id,reference,'free',strain)
+      @assertEqual(n*n, size(strain%eps_xx))
+      @assertTrue(maxval(abs(strain%eps_xx-transverse)) < 1.0e-12_dp)
+      @assertTrue(maxval(abs(strain%eps_yy-transverse)) < 1.0e-12_dp)
+      @assertTrue(maxval(abs(strain%eps_zz-axial)) < 1.0e-12_dp)
+      @assertTrue(maxval(abs(strain%eps_xy)) < 1.0e-12_dp)
+      @assertTrue(maxval(abs(strain%eps_xz))+maxval(abs(strain%eps_yz)) < 1.0e-12_dp)
+      ! Reuse the same result and switch boundary; free strain must not persist.
+      call compute_strain_wire_q1(grid,params,grid%material_id,reference,'substrate',strain)
+      @assertTrue(maxval(abs(strain%eps_xx))+maxval(abs(strain%eps_yy)) < 1.0e-12_dp)
+      @assertTrue(maxval(abs(strain%eps_xy)) < 1.0e-12_dp)
+      @assertTrue(maxval(abs(strain%eps_zz-axial)) < 1.0e-12_dp)
+    end do
+    call strain_result_free(strain)
+  end subroutine test_homogeneous_boundaries_and_container_reuse
+
+  @test
+  subroutine test_implicit_and_explicit_full_cell_metadata()
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    type(strain_result) :: implicit_result, explicit_result
+    call homogeneous_fixture(grid,params,3)
+    call compute_strain_wire_q1(grid,params,grid%material_id,5.94_dp,'free',implicit_result)
+    allocate(grid%cell_volume(9),grid%face_fraction_x(9,2),grid%face_fraction_y(9,2))
+    grid%cell_volume = 1.0_dp
+    grid%face_fraction_x = 1.0_dp
+    grid%face_fraction_y = 1.0_dp
+    call compute_strain_wire_q1(grid,params,grid%material_id,5.94_dp,'free',explicit_result)
+    @assertTrue(maxval(abs(implicit_result%eps_xx-explicit_result%eps_xx)) < 1.0e-12_dp)
+    @assertTrue(maxval(abs(implicit_result%eps_yy-explicit_result%eps_yy)) < 1.0e-12_dp)
+    @assertTrue(maxval(abs(implicit_result%eps_xy-explicit_result%eps_xy)) < 1.0e-12_dp)
+    @assertTrue(maxval(abs(implicit_result%eps_zz-explicit_result%eps_zz)) < 1.0e-12_dp)
+    call strain_result_free(implicit_result)
+    call strain_result_free(explicit_result)
+  end subroutine test_implicit_and_explicit_full_cell_metadata
+end module test_strain_q1

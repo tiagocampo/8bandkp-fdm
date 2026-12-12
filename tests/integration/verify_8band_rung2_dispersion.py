@@ -5,12 +5,14 @@ Computes bulk dispersion along kx for canonical materials, extracts CB effective
 masses by parabolic fitting near Gamma, and compares against 8-band model
 reference values within 5% tolerance.
 
-The 8-band model (with const = hbar^2/(2m0) applied to Luttinger parameters)
-gives CB masses lighter than the 2-band Kane formula m* = Eg/(EP+Eg) because
-the full model includes VB-VB coupling via gamma terms. These reference values
-are validated against kdotpy cross-code comparison (agreement < 0.1%).
+These finite-range reference values check the existing parameterized model.
+Its default A=1/meff retains an additional explicit Kane contribution to the
+Gamma curvature. The quadratic VB-VB gamma terms do not contribute to the
+Gamma conduction k^2 coefficient. See test_bulk_gamma_curvature and the
+2026-10-10 recovery audit for independent analytic and small-k checks.
 
-The 2-band Kane and Vurgaftman comparisons are reported as informational only.
+The 2-band Kane and Vurgaftman comparisons are informational; passing this
+test does not certify experimental mass calibration or a continuum QW model.
 
 Usage: verify_8band_rung2_dispersion.py <build_dir> <test_dir>
 
@@ -109,6 +111,18 @@ def parse_eigenvalues(filepath):
     return data
 
 
+def check_exact_bulk_state_count(data, expected=8):
+    """Certification gate: every bulk k-point must return the full window."""
+    failures = []
+    for point, (_, evals) in enumerate(data):
+        if len(evals) != expected:
+            failures.append(
+                f"k-point {point}: expected exactly {expected} states, "
+                f"got {len(evals)}"
+            )
+    return failures
+
+
 def extract_cb_dispersion(data, band_index=-1):
     """Extract CB band E(k) from parsed eigenvalue data.
 
@@ -195,8 +209,8 @@ def extract_mass_numerical_derivative(k_vals, e_vals):
     Uses the two-point formula to extract the quadratic coefficient
     c2 = (E(k1) - E0) / k1^2, where E(k) = E0 + c2*k^2 near Gamma.
 
-    This gives the true parabolic limit from the smallest nonzero k-point,
-    minimizing contamination from higher-order non-parabolic terms.
+    This estimates the curvature from the smallest nonzero k-point. It retains
+    finite-k and formatted-output errors; it does not certify the k->0 limit.
 
     Returns (m_star, c2, E0) where m_star is in units of m0,
     or None if insufficient data.
@@ -324,6 +338,15 @@ def main():
             n_bands = len(data[0][1])
             print(f"  Bands: {n_bands}, k-points: {len(data)}")
 
+            count_failures = check_exact_bulk_state_count(data)
+            if count_failures:
+                for failure in count_failures:
+                    print(f"  FAIL [CERTIFICATION]: {failure}")
+                failures.extend([f"{mat_name}: {failure}" for failure in count_failures])
+                all_passed = False
+                continue
+            print("  [CERTIFICATION] Exact bulk state count: PASS (8 states at every k-point)")
+
             # Verify k=0 band gap matches expected Eg
             k0_evals = None
             for k, evals in data:
@@ -341,16 +364,14 @@ def main():
             # Extract CB dispersion (highest eigenvalue)
             k_vals, e_vals = extract_cb_dispersion(data, band_index=-1)
 
-            # Method 1: Numerical second derivative at k=0 (true parabolic
-            # limit, immune to non-parabolic contamination from larger k)
+            # Method 1: Smallest finite-k secant (finite-k/format errors remain)
             deriv_result = extract_mass_numerical_derivative(k_vals, e_vals)
 
             # Method 2: Adaptive parabolic fit (broader k-range, reports R^2)
             fit_result = fit_effective_mass_adaptive(k_vals, e_vals)
 
-            # Use numerical derivative as the primary mass for Kane comparison
-            # because it gives the true k->0 parabolic limit without
-            # contamination from higher-order non-parabolic terms.
+            # Prefer the smallest finite-k secant for the existing model gate.
+            # Exact Gamma coefficient evidence is a separate public-builder test.
             if deriv_result is not None:
                 m_star_deriv, d2E, e0_deriv = deriv_result
             else:
@@ -364,7 +385,7 @@ def main():
             # Choose primary mass: prefer numerical derivative, fall back to fit
             if m_star_deriv is not None:
                 m_star = m_star_deriv
-                method = "numerical derivative at k=0"
+                method = "smallest finite-k secant"
             elif m_star_fit is not None:
                 m_star = m_star_fit
                 method = "parabolic fit"
@@ -416,7 +437,7 @@ def main():
             print(f"\n  Effective mass (m*/m0):")
             print(f"    Extracted:     {m_star:.4f}  (method: {method})")
             print(f"    8-band ref:    {m_star_ref:.4f}  "
-                  f"(validated against kdotpy)")
+                  f"(stored finite-range model reference)")
             print(f"    Kane model:    {m_star_kane:.4f}  "
                   f"(Eg/(EP+Eg) = {mat_data['Eg']:.3f}/"
                   f"({mat_data['EP']:.1f}+{mat_data['Eg']:.3f}))")
@@ -438,8 +459,8 @@ def main():
             print(f"\n  [R8/R9] Kane/Vurgaftman comparison (informational, NOT a failure):")
             print(f"    Kane:          {m_star_kane:.4f} (deviation {kane_deviation*100:.1f}%)")
             print(f"    Vurgaftman:    {m_star_vurg:.4f} (deviation {vurg_deviation*100:.1f}%)")
-            print(f"    INFO: 8-band model differs from 2-band Kane due to "
-                  f"VB-VB coupling (lighter CB mass is expected).")
+            print("    INFO: Gamma curvature includes diagonal A and explicit Kane/SO coupling; "
+                  "this gate does not certify experimental calibration.")
 
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)

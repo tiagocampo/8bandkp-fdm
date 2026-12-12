@@ -1,0 +1,13 @@
+# Experimental full-wire BdG Schur export
+
+Run `topologicalAnalysis --export-full-bdg-schur` in a simulation directory containing `input.toml`. A reproducible example is `tests/regression/configs/wire_inas_bdg_schur_export.toml`.
+
+The command requires wire confinement, topology mode `bdg`, and no `[topology.controlled_wire]` block. It uses the explicit `[bdg]` values `mu`, `delta_0` (eV), `kz` (inverse Angstrom), `B_vec` (Tesla), and `g_factor`. Both signs of `abs(kz)` are evaluated. Exactly four retained normal CB states are currently required. The complete Q complement and its pairing remain in the energy-dependent kernel.
+
+Outputs use the prefix `output/full_bdg_schur_`: `parameters.dat`, `phs-state-results.dat`, `positive-states.bin`, `negative-states.bin`, `root-status.dat`, and `scope.txt`. Check successful process exit **and** a scope file starting with `COMPLETE EXPERIMENTAL` before reading the export. `INCOMPLETE` warns that state files from an earlier run may still exist.
+
+The state files use native byte order: two int32 dimensions, real64 root energies, then complex128 states in Fortran column-major order. Full Nambu rows contain electrons followed by holes. The numerical report contains positive/negative residual and Gram errors, partner-energy and doublet-subspace errors, then two full-DENSE-fallback flags and two Ritz-refinement flags.
+
+This diagnostic uses dense Q spectral algebra and may fall back to a full dense eigensolve. It does not perform self-consistency or add the controlled synthetic Rashba term or chemical-potential offset. Only the retained roots/states are exported; this is not a complete spectrum, LDOS, topology calculation, continuum certificate, or Majorana/Tier2 acceptance. Default application paths and the controlled model are unchanged.
+
+An explicit alternative, `topologicalAnalysis --export-full-bdg-schur-rashba=0.20`, adds a proposed rank-P synthetic Rashba extension with alpha in eV Angstrom. The value must be a single finite nonnegative numeric token. Zero leaves the original builder path unchanged. The physical operator uses the existing canonical Gamma spin frame and mode Rashba procedure; it is zero on the discarded Q complement, checked by frame overlap before assembly. The canonical hole correction uses the opposite k. All pairing sectors remain unchanged. Scope records alpha and this model definition; this is not a microscopic continuum derivation. Conventional full-builder g_factor is distinct from legacy controlled g_star; no g mapping or field retuning is performed. The controlled model, its existing rejections, and Majorana/Tier2 acceptance remain unchanged.

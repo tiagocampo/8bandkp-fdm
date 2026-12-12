@@ -2,9 +2,11 @@ module magnetic_field
 
   use definitions, only: dp, e, hbar, mu_B, spatial_grid
   use sparse_matrices
+  use spin_matrices_8band, only: get_spin_matrices_8band
   implicit none
   private
 
+  public :: compute_zeeman_block_8band
   public :: add_peierls_coo, compute_zeeman_vz, compute_gauge_shifts
   public :: zeeman_entry, get_zeeman_table, init_zeeman_cache
 
@@ -33,6 +35,16 @@ module magnetic_field
   type(zeeman_entry), save :: zeeman_table_cache(8)
 
 contains
+
+  ! Explicit signed bare-spin model; SIGMA is opposite physical spin.
+  pure subroutine compute_zeeman_block_8band(B_x, B_y, B_z, g_factor, H_z)
+    real(dp), intent(in) :: B_x, B_y, B_z, g_factor
+    complex(dp), intent(out) :: H_z(8,8)
+    complex(dp) :: sx(8,8), sy(8,8), sz(8,8)
+    call get_spin_matrices_8band(sx, sy, sz)
+    H_z = -0.5_dp*g_factor*mu_B*(B_x*sx + B_y*sy + B_z*sz)
+  end subroutine compute_zeeman_block_8band
+
 
   ! ==================================================================
   ! Build the 8-entry Zeeman diagonal table.

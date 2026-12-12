@@ -64,6 +64,23 @@ contains
 
   end subroutine build_kpterm_block
 
+  subroutine store_first_derivative(kpterms, coefficients, N, term_idx, scale_factor)
+    real(dp), contiguous, intent(inout) :: kpterms(:,:,:)
+    real(dp), contiguous, intent(in) :: coefficients(:)
+    integer, intent(in) :: N, term_idx
+    real(dp), intent(in) :: scale_factor
+    real(dp) :: value
+    integer :: i
+
+    ! The legacy forward/backward DGEMV applies these same neighboring sums.
+    do i = 1, N-1
+      value = coefficients(i) + coefficients(i+1)
+      kpterms(i+1,i,term_idx) = value
+      kpterms(i,i+1,term_idx) = -value
+    end do
+    kpterms(:,:,term_idx) = kpterms(:,:,term_idx) * scale_factor
+  end subroutine store_first_derivative
+
   subroutine confinementInitialization_raw(z, int_start_pos, int_end_pos, material, nlayers,&
     & params, confDir, profile, kpterms, FDorder)
 
@@ -137,7 +154,7 @@ contains
 
     else
 
-      stop "confinement not implemented for directions other than z"
+      error stop "confinement not implemented for directions other than z"
 
     end if
 
@@ -149,23 +166,23 @@ contains
       kpterms(ii,ii,10) = kptermsProfile(ii,4) !A
     end do
 
-    ! Build tridiagonal averaging matrices (shared by both FD order paths)
-    allocate(forward(N,N))
-    allocate(backward(N,N))
-    allocate(central(N,N))
-    forward = 0.0_dp
-    backward = 0.0_dp
-    central = 0.0_dp
-
-    do ii = 1, N - 1
-      forward(ii,ii) = 1
-      forward(ii,ii+1) = 1
-    end do
-    forward(N,N) = 1
-    backward = transpose(forward)
-    central = backward + forward
-
     if (order == 2) then
+      ! Build tridiagonal averaging matrices (shared by both FD order paths)
+      allocate(forward(N,N))
+      allocate(backward(N,N))
+      allocate(central(N,N))
+      forward = 0.0_dp
+      backward = 0.0_dp
+      central = 0.0_dp
+
+      do ii = 1, N - 1
+        forward(ii,ii) = 1
+        forward(ii,ii+1) = 1
+      end do
+      forward(N,N) = 1
+      backward = transpose(forward)
+      central = backward + forward
+
       ! ---- Order 2: use existing tridiagonal approach (backward compatible) ----
 
       allocate(diag(N))
@@ -197,14 +214,10 @@ contains
         & backward, diag, offup, offdown, N, 9, 1.0_dp/(4.0_dp*delta), .False.)
 
     else
-      ! ---- Higher order: conservative variable-coefficient FD ----
-      !
-      ! Strategy: use the same tridiagonal structure as FDorder=2
-      ! (build_kpterm_block), but with higher-order half-point
-      ! interpolation of g for the 2nd-derivative terms.
-      ! This gives identical results to FDorder=2 for uniform g,
-      ! and improved accuracy at interfaces for FDorder>=4.
-      !
+      ! Higher coefficient-interpolation modes retain a second-order derivative.
+      ! Match the FDorder=2 endpoint penalties without changing the bond fluxes.
+      ! Uniform coefficients agree up to interpolation roundoff; no formal
+      ! derivative order 4--10 or continuum boundary accuracy is asserted.
       ! 2nd-derivative terms: use higher-order g_half interpolation
       ! with the staggered grid (2-point D_inner/D_outer)
       call buildStaggeredD1Inner(N, delta, 2, D_inner)
@@ -214,29 +227,25 @@ contains
       ! A*kz**2 (term 5)
       call interpolateToHalfPoints(kptermsProfile(1:N,4), N, order, g_half)
       call applyVariableCoeffStaggered(kpterms, g_half, D_inner, D_outer, N, 5)
+      kpterms(1,1,5) = kpterms(1,1,5) + (kptermsProfile(1,4))/(2.0_dp*delta**2)
+      kpterms(N,N,5) = kpterms(N,N,5) + (kptermsProfile(N,4))/(2.0_dp*delta**2)
 
       ! Q (term 7): (gamma1-2*gamma2)
       call interpolateToHalfPoints(kptermsProfile(1:N,1) - 2.0_dp*kptermsProfile(1:N,2), &
         & N, order, g_half)
       call applyVariableCoeffStaggered(kpterms, g_half, D_inner, D_outer, N, 7)
+      kpterms(1,1,7) = kpterms(1,1,7) + (kptermsProfile(1,1) - 2.0_dp*kptermsProfile(1,2))/(2.0_dp*delta**2)
+      kpterms(N,N,7) = kpterms(N,N,7) + (kptermsProfile(N,1) - 2.0_dp*kptermsProfile(N,2))/(2.0_dp*delta**2)
 
       ! T (term 8): (gamma1+2*gamma2)
       call interpolateToHalfPoints(kptermsProfile(1:N,1) + 2.0_dp*kptermsProfile(1:N,2), &
         & N, order, g_half)
       call applyVariableCoeffStaggered(kpterms, g_half, D_inner, D_outer, N, 8)
+      kpterms(1,1,8) = kpterms(1,1,8) + (kptermsProfile(1,1) + 2.0_dp*kptermsProfile(1,2))/(2.0_dp*delta**2)
+      kpterms(N,N,8) = kpterms(N,N,8) + (kptermsProfile(N,1) + 2.0_dp*kptermsProfile(N,2))/(2.0_dp*delta**2)
 
-      ! 1st-derivative terms: use same build_kpterm_block approach
-      allocate(diag(N))
-      allocate(offup(N))
-      allocate(offdown(N))
-
-      ! P*kz (term 6)
-      call build_kpterm_block(kpterms, kptermsProfile(1:N,5), central, forward, &
-        & backward, diag, offup, offdown, N, 6, 1.0_dp/(4.0_dp*delta), .False.)
-
-      ! S -> gamma3*kz (term 9)
-      call build_kpterm_block(kpterms, kptermsProfile(1:N,3), central, forward, &
-        & backward, diag, offup, offdown, N, 9, 1.0_dp/(4.0_dp*delta), .False.)
+      call store_first_derivative(kpterms, kptermsProfile(:,5), N, 6, 1.0_dp/(4.0_dp*delta))
+      call store_first_derivative(kpterms, kptermsProfile(:,3), N, 9, 1.0_dp/(4.0_dp*delta))
 
     end if
 
@@ -270,14 +279,21 @@ contains
 
     integer :: ny
 
-    ! Determine spatial DOF count from the grid.
-    ny = grid_ngrid(cfg%grid)
+    ! Size the output from the same coordinate source used below.
+    if (cfg%grid%ndim >= 1 .and. allocated(cfg%grid%z)) then
+      ny = grid_ngrid(cfg%grid)
+    else
+      ny = size(cfg%z)
+    end if
 
     ! Allocate kpterms if not already allocated (caller may pre-allocate)
     if (.not. allocated(kpterms)) then
       allocate(kpterms(ny, ny, 10))
-      kpterms = 0.0_dp
+    else if (size(kpterms,1) < ny .or. size(kpterms,2) < ny .or. size(kpterms,3) < 10) then
+      error stop 'confinementInitialization: kpterms shape mismatch'
     end if
+    ! The raw builder assigns only populated entries; clear reused storage too.
+    kpterms = 0.0_dp
 
     ! Dispatch to the raw routine using the appropriate coordinate source
     if (cfg%grid%ndim >= 1 .and. allocated(cfg%grid%z)) then
@@ -406,11 +422,15 @@ contains
     ! default one-sided closures are problematic in the multiband wire
     ! Hamiltonian. For the default second-order scheme, use cell-centered
     ! Dirichlet closures:
-    !   D1: central interior stencil with ghost-cell elimination at walls
+    !   D1: skew-adjoint centered momentum closure, zero wall diagonal
     !   D2: symmetric cell-centered Laplacian
     if (order == 2) then
       call apply_dirichlet_order2_first_derivative(D1x, dx)
       call apply_dirichlet_order2_first_derivative(D1y, dy)
+      ! Wire momentum must remain Hermitian after multiplication by -i.
+      ! Keep QW ghost elimination unchanged; this closure is wire-only.
+      D1x(1,1)=0.0_dp; D1x(nx,nx)=0.0_dp
+      D1y(1,1)=0.0_dp; D1y(ny,ny)=0.0_dp
       call apply_dirichlet_order2_second_derivative(D2x, dx)
       call apply_dirichlet_order2_second_derivative(D2y, dy)
     end if
@@ -691,36 +711,17 @@ contains
     real(kind=dp), intent(in), contiguous :: D_inner(:,:), D_outer(:,:)
     integer, intent(in) :: N, term_idx
 
-    real(kind=dp), allocatable :: temp(:,:), result(:,:)
+    real(kind=dp) :: scaled_column(N-1)
     integer :: ii, jj
 
-    ! temp(N-1, N) = diag(g_half) * D_inner
-    ! Scale each row of D_inner by g_half
-    allocate(temp(N-1, N))
-    temp = 0.0_dp
+    ! The original product uses one column of diag(g_half) * D_inner at
+    ! a time. Keep its dot product and sign while writing into the output.
     do jj = 1, N
-      do ii = 1, N - 1
-        temp(ii, jj) = g_half(ii) * D_inner(ii, jj)
-      end do
-    end do
-
-    ! result(N, N) = D_outer * temp
-    allocate(result(N, N))
-    result = 0.0_dp
-    do ii = 1, N
-      do jj = 1, N
-        result(ii, jj) = dot_product(D_outer(ii, :), temp(:, jj))
-      end do
-    end do
-
-    ! Store with negative sign (kinetic energy operator convention)
-    do jj = 1, N
+      scaled_column = g_half * D_inner(:, jj)
       do ii = 1, N
-        kpterms(ii, jj, term_idx) = -result(ii, jj)
+        kpterms(ii, jj, term_idx) = -dot_product(D_outer(ii, :), scaled_column)
       end do
     end do
-
-    deallocate(temp, result)
 
   end subroutine applyVariableCoeffStaggered
 

@@ -284,8 +284,8 @@ def main():
 
     exe = os.path.join(build_dir, "src", "bandStructure")
     if not os.path.isfile(exe):
-        print(f"SKIP: bandStructure not found at {exe}")
-        sys.exit(0)
+        print(f"ERROR: required executable not found: {exe}")
+        sys.exit(1)
 
     if not verify_landau_dense_vs_feast(build_dir, source_dir):
         print("\nFAIL: Landau FEAST-vs-DENSE mismatch or FEAST path not "

@@ -1,44 +1,15 @@
 #!/usr/bin/env python3
 # COVERAGE: observable=particle_hole_pairing geometry=QW material=InAsW tier=required
-# COVERAGE: observable=majorana_number geometry=QW material=InAsW tier=required
-# COVERAGE: observable=majorana_polarization geometry=QW material=InAsW tier=required
-"""Issue 05 / Unit U7: Dense-QW BdG rung end-to-end certification.
+"""Dense-QW BdG finite-field spectral regression.
 
-Drives `topologicalAnalysis` in mode=bdg on a quantum-well fixture across a
-B-field sweep and asserts the four regimes of the class-D topological
-transition:
+Checks eigenvalue particle-hole pairing and a decrease/closure/reopening
+pattern within a fixed field interval. These spectral checks do not compute
+or certify a Majorana invariant or polarization. Those physical requirements
+remain separate; reopening alone is not a topological certificate.
 
-  1. Particle-hole pairing: for every B, the 16N BdG eigenvalues are
-     symmetric about zero within machine precision (covers AE4;
-     consumed by Issue 00's evaluator and pinned by Issue 03's hole-block
-     unification).
-  2. Trivial regime (B << B_crit): the SC minigap opens to O(delta_0)
-     and shrinks monotonically as B grows toward B_crit.
-  3. Transition (B ~ B_crit): the minigap collapses by an order of
-     magnitude or more -- the gap-closure signature.
-  4. Topological regime (B >> B_crit): the minigap REOPENS and grows
-     with B. The combination of monotonic decrease + closure + reopening
-     is the canonical class-D topological transition signature (covers
-     AE2).
-
-The B-sweep uses B_vec = [Bx, 0, 0] (transverse, required by
-validate_semantic for the BdG Peierls path; axial B is rejected).
-mu = 0.057 eV sits just inside the QW conduction subband edge (edge =
-+0.057 eV from a DENSE-FULL normal solve on the same fixture); the
-relevant energy scale is the SOC-splitting (~1 meV), which puts the
-topological transition in the [1, 3] T window at delta_0 = 0.5 meV.
-
-Even fd_step (>= 6) is required so k_par = pi/a is a real
-PHS-invariant TRIM point (Issue 01 AC). The fixture uses fd_step = 8.
-
-The verifier parses `topology_result.dat` (min_gap) and
-`bdg_eigenvalues.dat` (full 16N spectrum) from each `run_bdg_qw`
-invocation. It does NOT call kitaev_majorana_number or
-majorana_polarization directly: those pure-function seams are exercised
-by their pFUnit tests (Issue 01 / 04) and by Issue 07's slim Pfaffian
-witness. The topological signature here is the gap-structure pattern
-(open -> close -> reopen), which is the executable-level observable
-that consumes Issue 00's evaluator output (min_gap).
+The fixed historical fixture spans 0..4 T. Its expected field scale predates
+the approved signed bare-spin normalization; retain its criteria and report
+failure if the interval does not contain a resolved interior minimum.
 
 Args: <topologicalAnalysis_exe> <config_file>
 """
@@ -57,8 +28,7 @@ EXE = str(Path(sys.argv[1]).resolve())
 CONFIG = Path(sys.argv[2])
 OMP = "4"
 
-# B-sweep grid: 9 points spanning [0, 4] T. The topological transition
-# sits at B_crit ~ 2 T for mu = 0.057 eV (just inside the QW CB edge).
+# Fixed historical field interval; do not expand it to manufacture reopening.
 B_VALUES = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
 
 # Tolerance tiers
@@ -181,6 +151,11 @@ def main():
     gap_min = min_gaps[i_min]
     gap_at_0 = results[0]["min_gap"]
     gap_at_max = results[-1]["min_gap"]
+    if i_min in (0, len(results) - 1):
+        print(f"FAIL: minimum gap lies at sweep boundary B={B_crit} T; "
+              "an interior closure and subsequent reopening are not resolved. "
+              "No Majorana or topological certification follows.")
+        return 1
     print(f"B_crit(approx) = {B_crit:.1f} T  "
           f"(minigap={gap_min*1000:.4f} meV; "
           f"gap(0)={gap_at_0*1000:.4f} meV, gap(4T)={gap_at_max*1000:.4f} meV)")
@@ -207,7 +182,7 @@ def main():
               f"{gap_at_max*1000:.4f} meV "
               f"(need >= {TOL_GAP_OPEN * gap_at_0 * 1000:.3f} meV)")
         return 1
-    print(f"PASS: topological reopening (gap(4T)={gap_at_max*1000:.4f} meV "
+    print(f"PASS: gap reopening (gap(4T)={gap_at_max*1000:.4f} meV "
           f">= {TOL_GAP_OPEN * gap_at_0 * 1000:.3f} meV)")
 
     # Assertion 4: gap structure is open->close->reopen (monotonic in
@@ -232,7 +207,7 @@ def main():
           f"(open @ B=0 -> close @ B_crit={B_crit} -> reopen @ B=4T)")
 
     print()
-    print(f"PASS: dense-QW BdG rung (Issue 05 / U7)")
+    print(f"PASS: dense-QW BdG spectral rung (no Majorana certification)")
     print(f"  B_crit ~ {B_crit:.1f} T (gap minimum)")
     print(f"  gap(0)  = {gap_at_0*1000:.4f} meV (trivial)")
     print(f"  gap(B_crit) = {gap_min*1000:.4f} meV (transition)")

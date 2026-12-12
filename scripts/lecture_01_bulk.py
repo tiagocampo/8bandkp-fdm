@@ -11,6 +11,10 @@ results from Kane theory:
   3. InAs band gap: verifies E_g = 0.417 eV at the Gamma point.
   4. Overlay plot: code E(k) vs parabolic Kane dispersion for GaAs CB,
      illustrating non-parabolicity deviation.
+
+Evidence ledger: F01-GAMMA/F01-MASS/F01-DIRECTIONS/F01-STRAIN/F01-DECOMPOSITION/F01-INAS/F01-NEXTNANO.
+A nonzero exit status is the hard stop for validation claims; generated plots
+are derived illustrations, not evidence by themselves.
 """
 import os
 import sys

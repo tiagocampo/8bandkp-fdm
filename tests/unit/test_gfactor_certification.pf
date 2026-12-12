@@ -1,0 +1,988 @@
+module test_gfactor_certification
+  use funit
+  use, intrinsic :: ieee_arithmetic, only: ieee_quiet_nan, ieee_value
+  use definitions, only: dp, g_free, paramStruct, wavevector
+  use parameters, only: paramDatabase
+  use confinement_init, only: confinementInitialization_raw
+  use hamiltonianConstructor, only: ZB8bandQW
+  use velocity_observables, only: velocity_operator, velocity_operator_free, &
+    velocity_operator_from_dense
+  use gfactorFunctions, only: get_spin_operators, get_spin_operators_qw
+  use eigensolver, only: eigensolver_result, eigensolver_result_free, EIGEN_MODE_FULL, &
+    EIGEN_MODE_INDEX, EIGEN_MODE_ENERGY, EIGEN_PROVENANCE_FULL, EIGEN_PROVENANCE_INDEX, &
+    EIGEN_PROVENANCE_ENERGY, EIGEN_PROVENANCE_UNKNOWN, EIGEN_STATUS_CONVERGED, &
+    EIGEN_STATUS_WARNING
+  use kramers_convention, only: qw_kramers_phase, qw_spin_phase, &
+    wire_kramers_phase, wire_spin_phase
+  use gfactor_certification, only: gfactor_target, gfactor_result, &
+    apply_time_reversal, select_certified_gfactor_target, &
+    select_certified_wire_gfactor_target, compute_certified_lowdin_gfactor, &
+    GF_WIRE_PARTNER_OVERLAP_FLOOR, linear_response_splitting_g
+  implicit none
+
+contains
+
+  @test
+  subroutine test_qw_time_reversal_phase_is_kramers()
+    complex(kind=dp) :: state(16), transformed(16), twice_transformed(16)
+    integer :: i
+
+    do i = 1, 16
+      state(i) = cmplx(real(i, kind=dp), -0.25_dp * real(i, kind=dp), kind=dp)
+    end do
+    call apply_time_reversal(state, transformed, qw_kramers_phase)
+    call apply_time_reversal(transformed, twice_transformed, qw_kramers_phase)
+
+    do i = 1, 16
+      @assertEqual(-state(i), twice_transformed(i), tolerance=1.0e-14_dp)
+    end do
+  end subroutine test_qw_time_reversal_phase_is_kramers
+
+  @test
+  subroutine test_qw_hamiltonian_and_spin_time_reversal_covariance()
+    integer, parameter :: ngrid = 7
+    type(paramStruct) :: params(1)
+    character(len=255) :: material(1)
+    integer :: int_start(1), int_end(1), i, direction
+    real(kind=dp) :: z(ngrid)
+    real(kind=dp), allocatable :: profile(:,:), kpterms(:,:,:)
+    complex(kind=dp), allocatable :: hamiltonian(:,:), spin(:,:,:)
+    complex(kind=dp) :: state(8 * ngrid), transformed(8 * ngrid)
+    complex(kind=dp) :: lhs(8 * ngrid), rhs(8 * ngrid), hstate(8 * ngrid)
+    type(wavevector) :: wv
+    real(kind=dp) :: residual
+
+    material(1) = 'GaAs'
+    call paramDatabase(material, 1, params)
+    do i = 1, ngrid
+      z(i) = real(i - 1, kind=dp)
+    end do
+    int_start = [1]
+    int_end = [ngrid]
+    allocate(kpterms(ngrid, ngrid, 10))
+    kpterms = 0.0_dp
+    call confinementInitialization_raw(z, int_start, int_end, material, 1, params, &
+      'z', profile, kpterms, FDorder=2)
+
+    wv%kx = 0.0_dp
+    wv%ky = 0.0_dp
+    wv%kz = 0.0_dp
+    allocate(hamiltonian(8 * ngrid, 8 * ngrid))
+    call ZB8bandQW(hamiltonian, wv, profile, kpterms)
+    do i = 1, 8 * ngrid
+      state(i) = cmplx(real(i, kind=dp), -0.125_dp * real(i, kind=dp), kind=dp)
+    end do
+    hstate = matmul(hamiltonian, state)
+    call apply_time_reversal(hstate, lhs, qw_kramers_phase)
+    call apply_time_reversal(state, transformed, qw_kramers_phase)
+    rhs = matmul(hamiltonian, transformed)
+    residual = maxval(abs(lhs - rhs))
+    @assertLessThan(residual, 1.0e-10_dp)
+
+    call get_spin_operators_qw(spin, ngrid)
+    call apply_time_reversal(state, transformed, qw_kramers_phase)
+    do direction = 1, 3
+      hstate = matmul(spin(:,:,direction), state)
+      call apply_time_reversal(hstate, lhs, qw_kramers_phase)
+      rhs = -matmul(spin(:,:,direction), transformed)
+      residual = maxval(abs(lhs - rhs))
+      @assertLessThan(residual, 1.0e-10_dp)
+    end do
+
+    deallocate(hamiltonian, spin, profile, kpterms)
+  end subroutine test_qw_hamiltonian_and_spin_time_reversal_covariance
+
+  @test
+  subroutine test_qw_spin_operators_preserve_band_major_blocks()
+    complex(kind=dp) :: spin_8(8,8,3)
+    complex(kind=dp), allocatable :: spin_qw(:,:,:)
+    integer :: site, band_i, band_j, direction, row, col
+    complex(kind=dp) :: expected
+
+    call get_spin_operators(spin_8)
+    call get_spin_operators_qw(spin_qw, 2)
+
+    @assertEqual(16, size(spin_qw, 1))
+    @assertEqual(16, size(spin_qw, 2))
+    @assertEqual(3, size(spin_qw, 3))
+    do direction = 1, 3
+      do site = 1, 2
+        do band_i = 1, 8
+          do band_j = 1, 8
+            row = (band_i - 1) * 2 + site
+            col = (band_j - 1) * 2 + site
+            expected = qw_spin_phase(band_i) * spin_8(band_i, band_j, direction) * conjg(qw_spin_phase(band_j))
+            @assertEqual(expected, spin_qw(row, col, direction), tolerance=1.0e-14_dp)
+          end do
+        end do
+      end do
+      @assertEqual(cmplx(0.0_dp, 0.0_dp, kind=dp), spin_qw(1, 2, direction), tolerance=1.0e-14_dp)
+    end do
+    deallocate(spin_qw)
+  end subroutine test_qw_spin_operators_preserve_band_major_blocks
+
+  @test
+  subroutine test_wire_kramers_phase_aliases_qw()
+    integer :: i
+
+    @assertEqual(8, size(wire_kramers_phase))
+    @assertEqual(8, size(wire_spin_phase))
+    do i = 1, 8
+      @assertEqual(qw_kramers_phase(i), wire_kramers_phase(i), tolerance=1.0e-15_dp)
+      @assertEqual(qw_spin_phase(i), wire_spin_phase(i), tolerance=1.0e-15_dp)
+    end do
+  end subroutine test_wire_kramers_phase_aliases_qw
+
+  subroutine make_edge_spectrum(energies, states)
+    real(kind=dp), allocatable, intent(out) :: energies(:)
+    complex(kind=dp), allocatable, intent(out) :: states(:,:)
+
+    allocate(energies(8), states(16,8))
+    energies = [-2.0_dp, -2.0_dp, 0.5_dp, 0.5_dp, -1.0_dp, -1.0_dp, &
+      0.1_dp, 0.1_dp]
+    states = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    states(1,1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(7,2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(13,3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(15,4) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(3,5) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(5,6) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(14,7) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(16,8) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+  end subroutine make_edge_spectrum
+
+  subroutine make_complete_spectrum(energies, states)
+    real(kind=dp), allocatable, intent(out) :: energies(:)
+    complex(kind=dp), allocatable, intent(out) :: states(:,:)
+    integer :: i
+
+    allocate(energies(16), states(16,16))
+    energies = [-12.0_dp, -11.0_dp, -10.0_dp, -9.0_dp, -8.0_dp, -7.0_dp, &
+      -6.0_dp, -5.0_dp, -4.0_dp, -3.0_dp, -2.0_dp, -1.0_dp, &
+      1.0_dp, 1.0_dp, 1.5_dp, 1.5_dp]
+    states = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    states(13,13) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(15,14) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(14,15) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(16,16) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    do i = 1, 12
+      states(i,i) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    end do
+  end subroutine make_complete_spectrum
+
+  subroutine make_complete_solver_result(energies, states, result)
+    real(kind=dp), intent(in) :: energies(:)
+    complex(kind=dp), intent(in) :: states(:,:)
+    type(eigensolver_result), intent(out) :: result
+    integer :: i, n
+
+    result%was_freed = .false.
+    n = size(energies)
+    result%matrix_dimension = n
+    result%nev_found = n
+    result%returned_count = n
+    result%converged = .true.
+    result%provenance = EIGEN_PROVENANCE_FULL
+    result%requested_mode = EIGEN_MODE_FULL
+    result%requested_il = 1
+    result%requested_iu = n
+    result%requested_count = n
+    result%returned_il = 1
+    result%returned_iu = n
+    result%status_quality = EIGEN_STATUS_CONVERGED
+    result%selection_complete = .true.
+    result%numerically_certified = .true.
+    result%max_scaled_residual = 0.0_dp
+    result%max_normalization_error = 0.0_dp
+    result%max_orthogonality_error = 0.0_dp
+    result%backend_name = 'dense LAPACK'
+    allocate(result%eigenvalues(n), result%eigenvectors(size(states,1),n), result%global_indices(n))
+    result%eigenvalues = energies
+    result%eigenvectors = states
+    do i = 1, n
+      result%global_indices(i) = i
+    end do
+  end subroutine make_complete_solver_result
+
+  subroutine make_spin_operators(spin)
+    complex(kind=dp), intent(out) :: spin(16,16,3)
+
+    spin = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    spin(13,15,1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    spin(15,13,1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    spin(13,15,2) = cmplx(0.0_dp, -1.0_dp, kind=dp)
+    spin(15,13,2) = cmplx(0.0_dp, 1.0_dp, kind=dp)
+    spin(13,13,3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    spin(15,15,3) = cmplx(-1.0_dp, 0.0_dp, kind=dp)
+  end subroutine make_spin_operators
+
+  subroutine make_velocity_operators(velocity)
+    type(velocity_operator), intent(out) :: velocity(3)
+    complex(kind=dp) :: source(16,16)
+    integer :: direction
+
+    do direction = 1, 3
+      source = cmplx(0.0_dp, 0.0_dp, kind=dp)
+      select case (direction)
+      case (1)
+        source(13,15) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+        source(15,13) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+      case (2)
+        source(13,15) = cmplx(0.0_dp, -1.0_dp, kind=dp)
+        source(15,13) = cmplx(0.0_dp, 1.0_dp, kind=dp)
+      case (3)
+        source(13,13) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+        source(15,15) = cmplx(-1.0_dp, 0.0_dp, kind=dp)
+      end select
+      call velocity_operator_from_dense(velocity(direction), source, &
+        char(iachar('x') + direction - 1), 'k-derivative', 'bulk')
+    end do
+  end subroutine make_velocity_operators
+
+  subroutine free_velocity_operators(velocity)
+    type(velocity_operator), intent(inout) :: velocity(3)
+    integer :: direction
+
+    do direction = 1, 3
+      call velocity_operator_free(velocity(direction))
+    end do
+  end subroutine free_velocity_operators
+
+  subroutine assert_complement_rejection(target, solver_result, velocity, spin, expected_gate)
+    type(gfactor_target), intent(in) :: target
+    type(eigensolver_result), intent(in) :: solver_result
+    type(velocity_operator), intent(inout) :: velocity(3)
+    complex(kind=dp), intent(in), contiguous :: spin(:,:,:)
+    character(len=*), intent(in) :: expected_gate
+    type(gfactor_result) :: result
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertFalse(ok)
+    @assertFalse(result%certified)
+    @assertFalse(result%complete_complement)
+    @assertFalse(result%solver_complete)
+    @assertEqual('expected-rejection', trim(result%evidence_status))
+    @assertTrue(index(diagnostic, expected_gate) > 0, message=trim(diagnostic))
+  end subroutine assert_complement_rejection
+
+  @test
+  subroutine test_target_selection_uses_independent_physical_edges()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call make_edge_spectrum(energies, states)
+
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertEqual(7, target%state_indices(1))
+    @assertEqual(8, target%state_indices(2))
+    @assertEqual(1.0_dp, target%cb_weights(1), tolerance=1.0e-14_dp)
+    @assertEqual(1.0_dp, target%cb_pair_weight, tolerance=1.0e-14_dp)
+    @assertEqual('CB-leading', trim(target%identity))
+    @assertTrue(index(target%diagnostic, 'pair CB/VB') > 0, message=trim(target%diagnostic))
+
+    call select_certified_gfactor_target(energies, states, 1, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertEqual(5, target%state_indices(1))
+    @assertEqual(6, target%state_indices(2))
+
+    deallocate(energies, states)
+  end subroutine test_target_selection_uses_independent_physical_edges
+
+  @test
+  subroutine test_lowdin_rejects_relabelled_physical_ordinal()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:)
+    complex(kind=dp) :: spin(16,16,3)
+    type(velocity_operator) :: velocity(3)
+    type(gfactor_target) :: target
+    type(gfactor_result) :: result
+    type(eigensolver_result) :: solver_result
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call make_complete_spectrum(energies, states)
+    call make_spin_operators(spin)
+    call make_velocity_operators(velocity)
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+
+    target%state_indices = [15, 16]
+    target%state_energies = energies(target%state_indices)
+    target%cb_weights = [1.0_dp, 1.0_dp]
+    target%vb_weights = [0.0_dp, 0.0_dp]
+    target%cb_pair_weight = 1.0_dp
+    target%vb_pair_weight = 0.0_dp
+    target%pair_spread = 0.0_dp
+
+    call make_complete_solver_result(energies, states, solver_result)
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'ordinal') > 0, message=trim(diagnostic))
+
+    deallocate(energies, states)
+    call eigensolver_result_free(solver_result)
+    call free_velocity_operators(velocity)
+  end subroutine test_lowdin_rejects_relabelled_physical_ordinal
+
+  @test
+  subroutine test_target_selection_rejects_mixed_character_tie()
+    real(kind=dp) :: energies(2)
+    complex(kind=dp) :: states(16,2)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+    real(kind=dp) :: half
+
+    half = sqrt(0.5_dp)
+    energies = [0.0_dp, 0.0_dp]
+    states = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    states(1,1) = cmplx(half, 0.0_dp, kind=dp)
+    states(13,1) = cmplx(half, 0.0_dp, kind=dp)
+    states(7,2) = cmplx(half, 0.0_dp, kind=dp)
+    states(15,2) = cmplx(half, 0.0_dp, kind=dp)
+
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'dominance') > 0, message=trim(diagnostic))
+  end subroutine test_target_selection_rejects_mixed_character_tie
+
+  @test
+  subroutine test_target_selection_rejects_unresolved_cluster()
+    real(kind=dp) :: energies(3)
+    complex(kind=dp) :: states(16,3)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    energies = [1.0_dp, 1.0_dp, 1.0_dp]
+    states = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    states(13,1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(15,2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(14,3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'unresolved') > 0, message=trim(diagnostic))
+    @assertTrue(index(diagnostic, 'available_pairs=') > 0, message=trim(diagnostic))
+    @assertTrue(index(diagnostic, 'unresolved_cluster') > 0, message=trim(diagnostic))
+  end subroutine test_target_selection_rejects_unresolved_cluster
+
+  @test
+  subroutine test_unresolved_cluster_precedes_candidate()
+    real(kind=dp) :: energies(5)
+    complex(kind=dp) :: states(16,5)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    energies = [0.0_dp, 0.0_dp, 0.0_dp, 1.0_dp, 1.0_dp]
+    states = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    states(13,1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(14,2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(15,3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(13,4) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(15,5) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'precedes') > 0, message=trim(diagnostic))
+  end subroutine test_unresolved_cluster_precedes_candidate
+
+  @test
+  subroutine test_target_selection_rejects_non_kramers_pair()
+    real(kind=dp) :: energies(2)
+    complex(kind=dp) :: states(16,2)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    energies = [1.0_dp, 1.0_dp]
+    states = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    states(13,1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    states(14,2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'time-reversal') > 0, message=trim(diagnostic))
+  end subroutine test_target_selection_rejects_non_kramers_pair
+
+  @test
+  subroutine test_lowdin_uses_complete_complement_and_is_basis_covariant()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:)
+    complex(kind=dp), allocatable :: rotated(:,:)
+    complex(kind=dp) :: spin(16,16,3)
+    type(velocity_operator) :: velocity(3)
+    type(gfactor_target) :: target, rotated_target
+    type(gfactor_result) :: result, rotated_result
+    type(eigensolver_result) :: solver_result, rotated_solver_result
+    character(len=1024) :: diagnostic
+    logical :: ok
+    real(kind=dp) :: half
+
+    call make_complete_spectrum(energies, states)
+    call make_spin_operators(spin)
+    call make_velocity_operators(velocity)
+    half = sqrt(0.5_dp)
+
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    call make_complete_solver_result(energies, states, solver_result)
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertTrue(result%certified)
+    @assertTrue(result%solver_complete)
+    @assertTrue(result%complete_complement)
+    @assertEqual('certified', trim(result%evidence_status))
+    @assertTrue(index(result%completeness_certificate, 'mode=FULL') > 0, message=trim(result%completeness_certificate))
+    @assertTrue(index(result%completeness_certificate, 'matrix_dimension=16') > 0, message=trim(result%completeness_certificate))
+    @assertEqual(14, result%complement_count)
+    @assertEqual(g_free, result%g_components(1), tolerance=1.0e-10_dp)
+    @assertEqual(g_free, result%g_components(2), tolerance=1.0e-10_dp)
+    @assertEqual(g_free, result%g_components(3), tolerance=1.0e-10_dp)
+    @assertTrue(result%covariance_residual < 1.0e-10_dp)
+    @assertEqual(0, result%which_band)
+    @assertEqual(1, result%band_idx)
+    @assertEqual(target%state_indices, result%state_indices)
+    @assertEqual(1.0_dp, result%target_energy, tolerance=1.0e-14_dp)
+    @assertEqual(target%pair_spread, result%pair_spread, tolerance=1.0e-14_dp)
+    @assertEqual(target%cb_pair_weight, result%cb_pair_weight, tolerance=1.0e-14_dp)
+    @assertEqual(target%vb_pair_weight, result%vb_pair_weight, tolerance=1.0e-14_dp)
+    @assertEqual('CB-leading', trim(result%target_identity))
+    @assertTrue(index(result%diagnostic, 'confinement=bulk') > 0, message=trim(result%diagnostic))
+    @assertTrue(index(result%diagnostic, 'pair_spread=') > 0, message=trim(result%diagnostic))
+    @assertTrue(index(result%operator_provenance, 'adapter=k-derivative') > 0, message=trim(result%operator_provenance))
+    @assertTrue(index(result%operator_provenance, 'format=dense') > 0, message=trim(result%operator_provenance))
+
+    allocate(rotated(16,16))
+    rotated = states
+    rotated(:,13) = half * (states(:,13) + states(:,14))
+    rotated(:,14) = half * (-states(:,13) + states(:,14))
+    call select_certified_gfactor_target(energies, rotated, 0, 1, rotated_target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    call make_complete_solver_result(energies, rotated, rotated_solver_result)
+    call compute_certified_lowdin_gfactor(rotated_target, rotated_solver_result, velocity, spin, &
+      'bulk', rotated_result, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertEqual(result%g_components, rotated_result%g_components, tolerance=1.0e-10_dp)
+
+    deallocate(energies, states, rotated)
+    call eigensolver_result_free(solver_result)
+    call eigensolver_result_free(rotated_solver_result)
+    call free_velocity_operators(velocity)
+  end subroutine test_lowdin_uses_complete_complement_and_is_basis_covariant
+
+  @test
+  subroutine test_lowdin_rejects_incomplete_complement()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:)
+    complex(kind=dp) :: spin(16,16,3)
+    type(velocity_operator) :: velocity(3)
+    type(gfactor_target) :: target
+    type(gfactor_result) :: result
+    type(eigensolver_result) :: solver_result
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call make_complete_spectrum(energies, states)
+    call make_spin_operators(spin)
+    call make_velocity_operators(velocity)
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%matrix_dimension = 0
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'matrix dimension') > 0, message=trim(diagnostic))
+
+    call make_complete_solver_result(energies, states, solver_result)
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertTrue(result%complete_complement)
+
+    deallocate(energies, states)
+    call eigensolver_result_free(solver_result)
+    call free_velocity_operators(velocity)
+  end subroutine test_lowdin_rejects_incomplete_complement
+
+  @test
+  subroutine test_lowdin_rejects_invalid_complement_provenance()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:)
+    complex(kind=dp) :: spin(16,16,3)
+    type(velocity_operator) :: velocity(3)
+    type(gfactor_target) :: target
+    type(gfactor_result) :: result
+    type(eigensolver_result) :: solver_result
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call make_complete_spectrum(energies, states)
+    call make_spin_operators(spin)
+    call make_velocity_operators(velocity)
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+
+    ! A partial result cannot supply the Lowdin complement even when its
+    ! arrays happen to contain the expected number of columns.
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%returned_count = 15
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'returned count')
+
+    ! A positive dimension does not make an unallocated payload complete.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    deallocate(solver_result%global_indices)
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'storage is missing')
+
+    ! The matrix payload must be square and match matrix_dimension.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    deallocate(solver_result%eigenvectors)
+    allocate(solver_result%eigenvectors(15,16))
+    solver_result%eigenvectors = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'storage is not')
+
+    ! Returned-state ordinal coverage is part of the typed machine contract.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%global_indices(2) = 1
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'global-index')
+
+    ! Returned range metadata is independently checked, not inferred from
+    ! the global-index payload.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%returned_il = 2
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'returned global range')
+
+    ! Non-finite eigenvalue payloads must fail before any response assembly.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%eigenvalues(1) = ieee_value(0.0_dp, ieee_quiet_nan)
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'non-finite')
+
+    ! Non-finite eigenvector payloads are rejected by the same typed gate.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%eigenvectors(1,1) = cmplx(ieee_value(0.0_dp, ieee_quiet_nan), 0.0_dp, kind=dp)
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'non-finite')
+
+    ! Each quality flag is independently required.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%converged = .false.
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'converged=false')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%selection_complete = .false.
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'selection_complete=false')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%numerically_certified = .false.
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'numerically_certified=false')
+
+    ! Warning-quality status is not accepted even when all Boolean flags pass.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%status_quality = EIGEN_STATUS_WARNING
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'status_quality=2')
+
+    ! Each quality metric has its own finite/threshold branch.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%max_scaled_residual = 1.0_dp
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'residual metric')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%max_normalization_error = 1.0_dp
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'normalization metric')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%max_orthogonality_error = 1.0_dp
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'orthogonality metric')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%max_orthogonality_error = ieee_value(0.0_dp, ieee_quiet_nan)
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'orthogonality metric')
+
+    ! Contradictory and unknown selection metadata must fail closed.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_count = 15
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'FULL requested coverage is contradictory')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%provenance = EIGEN_PROVENANCE_UNKNOWN
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'FULL requested coverage is contradictory')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = 99
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'mode is missing or invalid')
+
+    ! INDEX accepts only the exact full requested range.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = EIGEN_MODE_INDEX
+    solver_result%provenance = EIGEN_PROVENANCE_INDEX
+    solver_result%requested_il = 2
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'INDEX requested coverage is contradictory')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = EIGEN_MODE_INDEX
+    solver_result%provenance = EIGEN_PROVENANCE_INDEX
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertTrue(result%complete_complement)
+
+    ! ENERGY accepts an ordered inclusive window only when it covers every
+    ! returned state and carries the matching provenance/count.
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = EIGEN_MODE_ENERGY
+    solver_result%provenance = EIGEN_PROVENANCE_ENERGY
+    solver_result%requested_emin = -13.0_dp
+    solver_result%requested_emax = 2.0_dp
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertTrue(result%complete_complement)
+    @assertTrue(index(result%completeness_certificate, 'mode=ENERGY') > 0, message=trim(result%completeness_certificate))
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = EIGEN_MODE_ENERGY
+    solver_result%provenance = EIGEN_PROVENANCE_ENERGY
+    solver_result%requested_emin = 2.0_dp
+    solver_result%requested_emax = -13.0_dp
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'ENERGY requested window')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = EIGEN_MODE_ENERGY
+    solver_result%provenance = EIGEN_PROVENANCE_ENERGY
+    solver_result%requested_emin = ieee_value(0.0_dp, ieee_quiet_nan)
+    solver_result%requested_emax = 2.0_dp
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'ENERGY requested window')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = EIGEN_MODE_ENERGY
+    solver_result%provenance = EIGEN_PROVENANCE_ENERGY
+    solver_result%requested_emin = -13.0_dp
+    solver_result%requested_emax = 1.25_dp
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'ENERGY eigenvalue')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = EIGEN_MODE_ENERGY
+    solver_result%provenance = EIGEN_PROVENANCE_FULL
+    solver_result%requested_emin = -13.0_dp
+    solver_result%requested_emax = 2.0_dp
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'ENERGY requested count or provenance')
+
+    call eigensolver_result_free(solver_result)
+    call make_complete_solver_result(energies, states, solver_result)
+    solver_result%requested_mode = EIGEN_MODE_ENERGY
+    solver_result%provenance = EIGEN_PROVENANCE_ENERGY
+    solver_result%requested_count = 15
+    solver_result%requested_emin = -13.0_dp
+    solver_result%requested_emax = 2.0_dp
+    call assert_complement_rejection(target, solver_result, velocity, spin, 'ENERGY requested count or provenance')
+
+    deallocate(energies, states)
+    call eigensolver_result_free(solver_result)
+    call free_velocity_operators(velocity)
+  end subroutine test_lowdin_rejects_invalid_complement_provenance
+
+  @test
+  subroutine test_lowdin_rejects_nonfinite_target_metadata()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:)
+    complex(kind=dp) :: spin(16,16,3)
+    type(velocity_operator) :: velocity(3)
+    type(gfactor_target) :: target
+    type(gfactor_result) :: result
+    type(eigensolver_result) :: solver_result
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call make_complete_spectrum(energies, states)
+    call make_spin_operators(spin)
+    call make_velocity_operators(velocity)
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    target%pair_spread = ieee_value(0.0_dp, ieee_quiet_nan)
+
+    call make_complete_solver_result(energies, states, solver_result)
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'non-finite') > 0, message=trim(diagnostic))
+
+    deallocate(energies, states)
+    call eigensolver_result_free(solver_result)
+    call free_velocity_operators(velocity)
+  end subroutine test_lowdin_rejects_nonfinite_target_metadata
+
+  @test
+  subroutine test_lowdin_rejects_adapter_mismatch()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:)
+    complex(kind=dp) :: spin(16,16,3)
+    type(velocity_operator) :: velocity(3)
+    type(gfactor_target) :: target
+    type(gfactor_result) :: result
+    type(eigensolver_result) :: solver_result
+    character(len=1024) :: diagnostic
+    logical :: ok
+    integer :: direction
+
+    call make_complete_spectrum(energies, states)
+    call make_spin_operators(spin)
+    call make_velocity_operators(velocity)
+    do direction = 1, 3
+      velocity(direction)%confinement = 'qw'
+      velocity(direction)%source_adapter = 'commutator'
+    end do
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+
+    call make_complete_solver_result(energies, states, solver_result)
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'qw', result, ok, diagnostic)
+    @assertFalse(ok)
+    @assertFalse(result%complete_complement)
+    @assertFalse(result%solver_complete)
+    @assertEqual(0, result%complement_count)
+    @assertEqual('', trim(result%completeness_certificate))
+    @assertTrue(index(diagnostic, 'adapter') > 0, message=trim(diagnostic))
+    @assertTrue(index(diagnostic, 'commutator') > 0, message=trim(diagnostic))
+
+    deallocate(energies, states)
+    call eigensolver_result_free(solver_result)
+    call free_velocity_operators(velocity)
+  end subroutine test_lowdin_rejects_adapter_mismatch
+
+  @test
+  subroutine test_lowdin_rejects_axis_slot_mismatch()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:)
+    complex(kind=dp) :: spin(16,16,3)
+    type(velocity_operator) :: velocity(3)
+    type(gfactor_target) :: target
+    type(gfactor_result) :: result
+    type(eigensolver_result) :: solver_result
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call make_complete_spectrum(energies, states)
+    call make_spin_operators(spin)
+    call make_velocity_operators(velocity)
+    velocity(1)%axis = 'z'
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+
+    call make_complete_solver_result(energies, states, solver_result)
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'axis metadata') > 0, message=trim(diagnostic))
+
+    deallocate(energies, states)
+    call eigensolver_result_free(solver_result)
+    call free_velocity_operators(velocity)
+  end subroutine test_lowdin_rejects_axis_slot_mismatch
+
+  @test
+  subroutine test_lowdin_rejects_near_zero_denominator_and_zero_spin()
+    real(kind=dp), allocatable :: energies(:)
+    complex(kind=dp), allocatable :: states(:,:), spin(:,:,:)
+    type(velocity_operator) :: velocity(3)
+    type(gfactor_target) :: target
+    type(gfactor_result) :: result
+    type(eigensolver_result) :: solver_result
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    allocate(spin(16,16,3))
+    call make_complete_spectrum(energies, states)
+    energies(1) = 1.0_dp + 1.0e-8_dp
+    call make_spin_operators(spin)
+    call make_velocity_operators(velocity)
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+
+    call make_complete_solver_result(energies, states, solver_result)
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic, denominator_tolerance=1.0e-6_dp)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'denominator') > 0, message=trim(diagnostic))
+
+    deallocate(energies, states)
+    call make_complete_spectrum(energies, states)
+    spin = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    call select_certified_gfactor_target(energies, states, 0, 1, target, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    call make_complete_solver_result(energies, states, solver_result)
+    call compute_certified_lowdin_gfactor(target, solver_result, velocity, spin, &
+      'bulk', result, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'spin') > 0, message=trim(diagnostic))
+
+    deallocate(energies, states, spin)
+    call eigensolver_result_free(solver_result)
+    call free_velocity_operators(velocity)
+  end subroutine test_lowdin_rejects_near_zero_denominator_and_zero_spin
+
+  @test
+  subroutine test_wire_selector_rejects_non_eigenstate_tr_partner()
+    real(dp) :: energies(8)
+    complex(dp) :: states(8,8)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+    integer :: i
+    energies = [-6.0_dp,-5.0_dp,-4.0_dp,-3.0_dp,-2.0_dp,-1.0_dp,1.0_dp,1.0035_dp]
+    states = 0
+    do i = 1,8
+      states(i,i) = 1
+    end do
+    ! Full orthonormal eigensystem, perfect TR partner overlap, but unequal energy.
+    call select_certified_wire_gfactor_target(energies, states, 0, 1, target, ok, diagnostic, &
+      time_reversal_phase=wire_kramers_phase)
+    @assertFalse(ok)
+    @assertFalse(target%certified)
+    @assertTrue(index(diagnostic,'energy eigensubspace') > 0, message=trim(diagnostic))
+  end subroutine test_wire_selector_rejects_non_eigenstate_tr_partner
+
+  @test
+  subroutine test_wire_selector_accepts_degenerate_spread_partner()
+    real(dp) :: energies(3)
+    complex(dp) :: states(16,3)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+    ! A valid TR partner may be distributed across a degenerate returned basis.
+    energies = 1
+    states = 0
+    states(13,1) = 1
+    states(15,2) = sqrt(.3_dp); states(16,2) = sqrt(.7_dp)
+    states(15,3) = sqrt(.7_dp); states(16,3) = -sqrt(.3_dp)
+    call select_certified_wire_gfactor_target(energies, states, 0, 1, target, ok, diagnostic, &
+      time_reversal_phase=wire_kramers_phase)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertTrue(target%state_indices(1)/=target%state_indices(2), message='two distinct columns excluded from complement')
+    @assertTrue(allocated(target%pair_vectors))
+    @assertEqual(1.0_dp, abs(target%pair_vectors(15,2)), tolerance=1e-12_dp)
+  end subroutine test_wire_selector_accepts_degenerate_spread_partner
+
+  @test
+  subroutine test_wire_selector_rejects_below_floor()
+    ! Confirms the partner-overlap floor is enforced: when no eigenstate
+    ! reaches GF_WIRE_PARTNER_OVERLAP_FLOOR (squared) and the manifold is
+    ! non-degenerate (no fallback), the selector must reject.  Pins the
+    ! floor from below so the relaxation does not become a free pass.
+    real(kind=dp) :: energies(3)
+    complex(kind=dp) :: states(16,3)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    energies = [1.0_dp, 1.5_dp, -1.0_dp]
+    states = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    ! psi_1: sqrt(0.6)|7,1> + sqrt(0.4)|7,2>
+    states(13, 1) = cmplx(sqrt(0.6_dp), 0.0_dp, kind=dp)
+    states(14, 1) = cmplx(sqrt(0.4_dp), 0.0_dp, kind=dp)
+    ! psi_2: orthogonal to TR(psi_1) in span{|8,1>,|8,2>}.  TR(psi_1) =
+    ! sqrt(0.6)|8,1> + sqrt(0.4)|8,2>.  The orthogonal partner in the
+    ! same span is sqrt(0.4)|8,1> - sqrt(0.6)|8,2>, giving squared
+    ! overlap 0.0 with TR(psi_1) -- below the wire floor.
+    states(15, 2) = cmplx(sqrt(0.4_dp), 0.0_dp, kind=dp)
+    states(16, 2) = cmplx(-sqrt(0.6_dp), 0.0_dp, kind=dp)
+    states(1, 3) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+
+    call select_certified_wire_gfactor_target(energies, states, 0, 1, target, ok, diagnostic, time_reversal_phase=wire_kramers_phase)
+    @assertFalse(ok, message='partner below floor must be rejected')
+    @assertTrue(index(diagnostic, 'no Kramers partner') > 0, message=trim(diagnostic))
+  end subroutine test_wire_selector_rejects_below_floor
+
+  @test
+  subroutine test_wire_selector_honors_physical_doublet_ordinal()
+    real(kind=dp) :: energies(5)
+    complex(kind=dp) :: states(32,5)
+    type(gfactor_target) :: target
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    ! Two distinct conduction Kramers pairs on a four-site wire mesh.
+    ! The first pair occupies site 1; the second occupies site 2.  A
+    ! physical band_idx=2 request must select the second pair, not merely
+    ! stamp the first pair with ordinal 2 in the metadata.
+    energies = [0.10_dp, 0.10_dp, 0.20_dp, 0.20_dp, -1.0_dp]
+    states = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    states(25, 1) = cmplx(1.0_dp, 0.0_dp, kind=dp) ! band 7, site 1
+    states(29, 2) = cmplx(1.0_dp, 0.0_dp, kind=dp) ! band 8, site 1
+    states(26, 3) = cmplx(1.0_dp, 0.0_dp, kind=dp) ! band 7, site 2
+    states(30, 4) = cmplx(1.0_dp, 0.0_dp, kind=dp) ! band 8, site 2
+    states(1, 5) = cmplx(1.0_dp, 0.0_dp, kind=dp)  ! valence filler
+
+    call select_certified_wire_gfactor_target(energies, states, 0, 2, target, ok, diagnostic, &
+      time_reversal_phase=wire_kramers_phase)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertEqual(0.20_dp, target%state_energies(1), tolerance=1.0e-14_dp)
+    @assertEqual(0.20_dp, target%state_energies(2), tolerance=1.0e-14_dp)
+    @assertTrue(allocated(target%pair_vectors), message='wire selector must expose the selected Kramers pair')
+    @assertEqual(1.0_dp, abs(target%pair_vectors(26,1)), tolerance=1.0e-14_dp)
+    @assertEqual(0.0_dp, abs(target%pair_vectors(25,1)), tolerance=1.0e-14_dp)
+  end subroutine test_wire_selector_honors_physical_doublet_ordinal
+
+  @test
+  subroutine test_linear_response_gap_distinguishes_projected_spin()
+    complex(kind=dp) :: response(2,2), spin(2,2), rotated(2,2), rotation(2,2)
+    real(kind=dp) :: coefficient, angle
+
+    spin = cmplx(0.0_dp, 0.0_dp, dp)
+    spin(1,1) = 0.4_dp
+    spin(2,2) = -0.4_dp
+    response = -0.5_dp * g_free * spin
+    coefficient = -2.0_dp * real(sum(response*conjg(spin)),dp) / sum(abs(spin)**2)
+    @assertEqual(g_free, coefficient, tolerance=1.0e-14_dp)
+    @assertEqual(0.4_dp*g_free, linear_response_splitting_g(response), tolerance=1.0e-14_dp)
+    ! A scalar shift cannot change an energy gap.
+    response(1,1) = response(1,1) + 3.0_dp
+    response(2,2) = response(2,2) + 3.0_dp
+    angle = 0.37_dp
+    rotation(1,:) = [cmplx(cos(angle),0.0_dp,dp), cmplx(0.0_dp,sin(angle),dp)]
+    rotation(2,:) = [cmplx(0.0_dp,sin(angle),dp), cmplx(cos(angle),0.0_dp,dp)]
+    rotated = matmul(conjg(transpose(rotation)),matmul(response,rotation))
+    @assertEqual(0.4_dp*g_free, linear_response_splitting_g(rotated), tolerance=1.0e-14_dp)
+    ! Generic Hermitian off-diagonal response need not align with projected spin.
+    response = cmplx(0.0_dp,0.0_dp,dp)
+    response(1,2) = cmplx(0.3_dp,0.4_dp,dp)
+    response(2,1) = conjg(response(1,2))
+    @assertEqual(1.0_dp, linear_response_splitting_g(response), tolerance=1.0e-14_dp)
+  end subroutine test_linear_response_gap_distinguishes_projected_spin
+
+end module test_gfactor_certification

@@ -1,0 +1,45 @@
+# Normal-state DENSE/FEAST observable diagnostic, no Majorana acceptance.
+# 55A cell-face Dirichlet FD2; ENERGY window contains exactly six states.
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+
+[wave_vector]
+mode = "k0"
+max = 0.01
+nsteps = 1
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 11
+ny = 11
+dx = 5.0
+dy = 5.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 55.0
+height = 55.0
+
+[[region]]
+material = "InAs"
+inner = 0.0
+outer = 100.0
+
+[solver]
+method = "DENSE"
+mode = "FULL"
+
+[bdg]
+mu = 0.85912058765156885
+delta_0 = 0.0002
+kz = 0.015
+B_vec = [0.005, 0.0, 0.0]
+g_factor = 15.0
+
+[topology]
+mode = "bdg"
+

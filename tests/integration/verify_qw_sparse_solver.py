@@ -7,10 +7,13 @@ for each, and confirms eigenvalues match exactly.
 
 This validates that the [solver] TOML section correctly configures the
 polymorphic eigensolver and produces identical results to the smart defaults.
+The FEAST fast-path comparison uses the same gap-window QW geometry for both
+backends, with FEAST+ENERGY selecting through its AUTO envelope and the dense
+reference explicitly using the documented native QW DENSE+INDEX mode.
 
 Usage: verify_qw_sparse_solver.py <build_dir> <source_dir>
 
-# COVERAGE: observable=qw_solver_dispatch_index geometry=qw material=GaAs/AlGaAs
+# COVERAGE: observable=qw_solver_dispatch_index geometry=QW material=GaAs/AlGaAs
 """
 
 import os
@@ -124,6 +127,17 @@ emax = 0.0
 m0 = 328
 """
 
+# Explicit dense reference for the same QW geometry and requested gap window.
+# Keep DENSE on its documented native QW mode: INDEX selects [il, iu]
+# directly. Do not create this by changing only FEAST -> DENSE; that would
+# leave FEAST's ENERGY AUTO sentinel (emin = emax = 0), which is not a valid
+# strict DENSE ENERGY request.
+QW_DENSE_FASTPATH_CONFIG = QW_FASTPATH_CONFIG.replace(
+    '[solver]\nmethod = "FEAST"\nmode = "ENERGY"\n'
+    'emin = 0.0\nemax = 0.0\nm0 = 328\n',
+    '[solver]\nmethod = "DENSE"\nmode = "INDEX"\n'
+)
+
 
 def verify_qw_fastpath(build_dir, source_dir):
     """Run a 3-kpoint QW FEAST sweep; k-points 2,3 take the value-only
@@ -165,26 +179,30 @@ def verify_qw_fastpath(build_dir, source_dir):
         return True
 
 
-def verify_qw_fastpath_vs_dense(build_dir, source_dir):
-    """Run the same QW sweep with method=FEAST (fast path active on
-    k-points 2,3) and method=DENSE (no CSR fast path), then assert each
-    k-point's retained eigenvalues match to 1e-8. This is the rigorous
-    two-paths-same-result equivalence gate."""
+def verify_qw_fastpath_vs_dense(build_dir, source_dir, fdorder=2):
+    """Compare FEAST+ENERGY with an explicit DENSE+INDEX reference.
+
+    Both configs describe the same QW and requested gap-window bands;
+    k-points 2,3 exercise the FEAST CSR value-only fast path. The dense
+    reference uses INDEX explicitly so the strict dense result contract is
+    tested without inheriting FEAST's ENERGY AUTO sentinel.
+    """
     import math
     print("\n" + "=" * 60)
-    print("QW fast-path equivalence: FEAST (fast) vs DENSE reference")
+    print("QW fast-path equivalence: FEAST (fast) vs DENSE INDEX reference")
     print("=" * 60)
     with tempfile.TemporaryDirectory(prefix="qw_equiv_") as work:
         # FEAST run (uses the fast path for k >= 2)
         cfgf = os.path.join(work, "feast.toml")
         with open(cfgf, "w") as f:
-            f.write(QW_FASTPATH_CONFIG)
+            f.write(QW_FASTPATH_CONFIG.replace("FDorder = 2", f"FDorder = {fdorder}"))
         rc, ofeast = run_exe(build_dir, "bandStructure", cfgf, work)
         if rc != 0:
             print("  FAIL: FEAST run exited nonzero")
             return False
-        # DENSE reference (same energy window; no CSR fast path)
-        dcfg = QW_FASTPATH_CONFIG.replace('method = "FEAST"', 'method = "DENSE"')
+        # DENSE reference: same geometry and gap-window band request, using
+        # the documented native QW DENSE INDEX mode (no CSR fast path).
+        dcfg = QW_DENSE_FASTPATH_CONFIG.replace("FDorder = 2", f"FDorder = {fdorder}")
         cfgd = os.path.join(work, "dense.toml")
         with open(cfgd, "w") as f:
             f.write(dcfg)
@@ -197,17 +215,20 @@ def verify_qw_fastpath_vs_dense(build_dir, source_dir):
         if not feast_rows or not dense_rows:
             print("  FAIL: could not parse eigenvalues")
             return False
-        if len(feast_rows) != len(dense_rows):
-            print(f"  FAIL: k-point count mismatch {len(feast_rows)} vs {len(dense_rows)}")
+        expected_k = (0.0, 0.05, 0.1)  # Declared three-point kx fixture.
+        if len(feast_rows) != len(expected_k) or len(dense_rows) != len(expected_k):
+            print(f"  FAIL: incomplete k-point sweep {len(feast_rows)} vs {len(dense_rows)}")
             return False
         worst = 0.0
         for ki, (fr, dr) in enumerate(zip(feast_rows, dense_rows)):
             fe, de = fr[1], dr[1]
-            m = min(len(fe), len(de))
-            if m == 0:
-                print(f"  FAIL: k={ki} produced zero eigenvalues")
-                return False
-            for a, b in zip(fe[:m], de[:m]):
+            for row in (fr, dr):
+                if (len(row[1]) != 12 or not all(math.isfinite(v) for v in [row[0], *row[1]])
+                        or abs(row[0] - expected_k[ki]) > 1.0e-12
+                        or any(b < a - 1.0e-12 for a, b in zip(row[1], row[1][1:]))):
+                    print(f"  FAIL: k={ki} invalid coordinate or retained eight-VB/four-CB spectrum")
+                    return False
+            for a, b in zip(fe, de):
                 d = abs(a - b)
                 if d > worst:
                     worst = d
@@ -229,8 +250,8 @@ def main():
     source_dir = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.getcwd()
     exe = os.path.join(build_dir, "src", "bandStructure")
     if not os.path.isfile(exe):
-        print(f"SKIP: bandStructure not found at {exe}")
-        sys.exit(0)
+        print(f"ERROR: required executable not found: {exe}")
+        sys.exit(1)
 
     print("=" * 60)
     print("QW solver dispatch: default vs explicit [solver] DENSE INDEX")
@@ -306,8 +327,10 @@ def main():
     # ── Fast-path checks (multi-kpoint FEAST sweep) ───────────────
     if not verify_qw_fastpath(build_dir, source_dir):
         sys.exit(1)
-    if not verify_qw_fastpath_vs_dense(build_dir, source_dir):
-        sys.exit(1)
+    for fdorder in (2, 4, 6, 8, 10):
+        print(f"Coefficient interpolation mode FDorder={fdorder}")
+        if not verify_qw_fastpath_vs_dense(build_dir, source_dir, fdorder):
+            sys.exit(1)
 
     # ── Summary ────────────────────────────────────────────────────
     print()

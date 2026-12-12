@@ -14,7 +14,7 @@ physically reasonable.
 Usage: verify_solver_defaults.py <build_dir> <source_dir>
 
 # COVERAGE: observable=eigensolver_defaults geometry=bulk material=GaAs
-# COVERAGE: observable=eigensolver_defaults geometry=qw material=GaAs
+# COVERAGE: observable=eigensolver_defaults geometry=QW material=GaAs
 # COVERAGE: observable=eigensolver_defaults geometry=wire material=GaAs
 # COVERAGE: observable=eigensolver_defaults geometry=landau material=InAs
 """
@@ -167,8 +167,8 @@ def main():
     # source_dir not directly used but kept for consistent interface
     exe = os.path.join(build_dir, "src", "bandStructure")
     if not os.path.isfile(exe):
-        print(f"SKIP: bandStructure not found at {exe}")
-        sys.exit(0)
+        print(f"ERROR: required executable not found: {exe}")
+        sys.exit(1)
 
     print("=" * 60)
     print("Solver defaults: verify smart dispatch without [solver] section")

@@ -2,6 +2,7 @@
 # Preserves familiar make targets: all, run, clean, test
 
 BUILD_DIR := build
+PFUNIT_DIR ?= $(HOME)/.local/pfunit/PFUNIT-4.16/cmake
 
 all: $(BUILD_DIR)/build.ninja
 	cmake --build $(BUILD_DIR)
@@ -13,21 +14,30 @@ run: all
 	./$(BUILD_DIR)/src/bandStructure
 
 test:
-	CMPLR_ROOT=/opt/intel/oneapi/compiler/2025.0 cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl -DBUILD_TESTING=ON
+	CMPLR_ROOT=/opt/intel/oneapi/compiler/2025.0 cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl -DBUILD_TESTING=ON -DPFUNIT_DIR=$(PFUNIT_DIR)
 	cmake --build $(BUILD_DIR)
 	cd $(BUILD_DIR) && ctest --output-on-failure
 
+coverage:
+	ctest --test-dir $(BUILD_DIR) --output-on-failure --output-junit $(BUILD_DIR)/coverage-junit.xml; \
+	ctest_rc=$$?; \
+	python3 tests/integration/coverage_matrix.py --source-dir . --build-dir $(BUILD_DIR) --results-file $(BUILD_DIR)/coverage-junit.xml; \
+	matrix_rc=$$?; \
+	test $$ctest_rc -eq 0 && test $$matrix_rc -eq 0
+
 gfactor: all
 	./$(BUILD_DIR)/src/gfactorCalculation
+
+test-fd-sign:
+	CMPLR_ROOT=/opt/intel/oneapi/compiler/2025.0 cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl -DBUILD_TESTING=ON -DPFUNIT_DIR=$(PFUNIT_DIR)
+	cmake --build $(BUILD_DIR) --target fd_sign_compare
+	./$(BUILD_DIR)/tests/fd_sign_compare
 
 clean:
 	rm -rf $(BUILD_DIR)
 
 clean_all: clean
 	rm -f *.txt fort.* *dat
-
-test-fd-sign:
-	@echo "Build and run manually: gfortran tests/fd_sign_compare.f90 -o build/fd_sign_compare && ./build/fd_sign_compare"
 
 lecture-00: all
 	python3 scripts/lecture_00_quickstart.py
@@ -73,4 +83,4 @@ lecture-13: all
 
 lectures: lecture-00 lecture-01 lecture-02 lecture-03 lecture-04 lecture-05 lecture-06 lecture-07 lecture-08 lecture-09 lecture-10 lecture-11 lecture-12 lecture-13
 
-.PHONY: all run test gfactor clean clean_all test-fd-sign lecture-00 lecture-01 lecture-02 lecture-03 lecture-04 lecture-05 lecture-06 lecture-07 lecture-08 lecture-09 lecture-10 lecture-11 lecture-12 lecture-13 lectures
+.PHONY: all run test coverage gfactor test-fd-sign clean clean_all lecture-00 lecture-01 lecture-02 lecture-03 lecture-04 lecture-05 lecture-06 lecture-07 lecture-08 lecture-09 lecture-10 lecture-11 lecture-12 lecture-13 lectures

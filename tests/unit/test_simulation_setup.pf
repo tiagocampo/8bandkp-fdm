@@ -4,9 +4,132 @@ module test_simulation_setup
   use parameters
   use simulation_setup_mod
   use strain_solver, only: strain_result, strain_result_free
+  use sparse_matrices, only: csr_add, csr_clone_structure, csr_free, csr_matrix, &
+    & csr_to_dense_work, dense_to_csr
+  use hamiltonian_wire, only: build_velocity_matrices
+  use hamiltonianConstructor, only: ZB8bandBulk, ZB8bandLandau, ZB8bandQW
+  use hamiltonian_qw, only: qw_workspace, qw_workspace_free, ZB8bandQW_csr
+  use confinement_init, only: confinementInitialization_landau
+  use eigensolver, only: eigensolver_result, eigensolver_result_free, EIGEN_PROVENANCE_FULL
   implicit none
 
 contains
+
+  ! A4 gate: migrated production dense feeds must contain no legacy-filter
+  ! nonzero. The QW CSR workspace's 1e-300 sentinel conversion is a separate
+  ! structural path and is explicitly classified as exempt below.
+  @test
+  subroutine test_a4_production_dense_feed_audit()
+    type(simulation_config) :: bulk_cfg, qw_cfg, landau_cfg
+    type(simulation_setup) :: bulk_setup, qw_setup
+    type(csr_matrix) :: qw_dense_csr, feast_csr, sentinel_csr
+    type(qw_workspace) :: sentinel_ws
+    type(wavevector) :: kv
+    complex(kind=dp), allocatable :: dense(:,:), landau_dense(:,:)
+    real(kind=dp), allocatable :: landau_profile(:,:), landau_kpterms(:,:,:)
+    type(paramStruct) :: landau_params(1)
+    character(len=255) :: landau_material(1)
+    real(kind=dp) :: minimum
+    integer :: subthreshold, i, nland
+
+    call make_bulk_gaas_config(bulk_cfg)
+    call simulation_setup_init(bulk_cfg, bulk_setup)
+    allocate(dense(8, 8))
+    kv = wavevector(1.0_dp, 0.0_dp, 0.0_dp)
+    call ZB8bandBulk(dense, kv, bulk_cfg%params(1), cfg=bulk_cfg, g='g')
+    call audit_a4_dense_feed(dense, 'setup velocity bulk', minimum, subthreshold)
+    @assertTrue(subthreshold == 0, message='setup velocity bulk has legacy sub-1e-10 nonzero')
+    deallocate(dense)
+    call simulation_setup_free(bulk_setup)
+
+    call make_qw_gaas_config(qw_cfg)
+    call simulation_setup_init(qw_cfg, qw_setup)
+    allocate(dense(qw_setup%N, qw_setup%N))
+    kv = wavevector(0.0_dp, 0.0_dp, 0.0_dp)
+    call ZB8bandQW(dense, kv, qw_setup%profile, qw_setup%kpterms, cfg=qw_cfg)
+    call audit_a4_dense_feed(dense, 'temporary H / FEAST dense entry', minimum, subthreshold)
+    @assertTrue(subthreshold == 0, message='temporary H / FEAST feed has legacy sub-1e-10 nonzero')
+    call dense_to_csr(feast_csr, dense)
+    call csr_free(feast_csr)
+
+    kv = wavevector(1.0_dp, 0.0_dp, 0.0_dp)
+    call ZB8bandQW(dense, kv, qw_setup%profile, qw_setup%kpterms, cfg=qw_cfg, g='g')
+    call audit_a4_dense_feed(dense, 'setup velocity QW', minimum, subthreshold)
+    @assertTrue(subthreshold == 0, message='setup velocity QW has legacy sub-1e-10 nonzero')
+    call ZB8bandQW(dense, kv, qw_setup%profile, qw_setup%kpterms, cfg=qw_cfg, &
+      sparse=.true., HT_csr=qw_dense_csr)
+    call audit_a4_dense_feed(dense, 'QW sparse production dense feed', minimum, subthreshold)
+    @assertTrue(subthreshold == 0, message='QW sparse feed has legacy sub-1e-10 nonzero')
+    call csr_free(qw_dense_csr)
+
+    call ZB8bandQW_csr(sentinel_csr, kv, qw_setup%profile, qw_setup%kpterms, &
+      qw_cfg, ws=sentinel_ws)
+    @assertTrue(sentinel_ws%initialized, message='QW sentinel workspace initialized')
+    write(*, '(A)') 'A4 audit: QW 1e-300 block-sentinel path exempt (dense_to_csr_block)'
+    call csr_free(sentinel_csr)
+    call qw_workspace_free(sentinel_ws)
+    deallocate(dense)
+    call simulation_setup_free(qw_setup)
+
+    nland = 11
+    allocate(landau_profile(nland, 3), landau_kpterms(nland, nland, 10))
+    allocate(landau_dense(8*nland, 8*nland))
+    landau_dense = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    landau_material(1) = 'InAs'
+    call paramDatabase(landau_material, 1, landau_params)
+    do i = 1, nland
+      landau_profile(i, :) = 0.0_dp
+    end do
+    landau_kpterms = 0.0_dp
+    block
+      real(kind=dp) :: x_grid(nland)
+      do i = 1, nland
+        x_grid(i) = real(i - 1, kind=dp) * 10.0_dp
+      end do
+      call confinementInitialization_landau(x_grid, landau_material, landau_params, &
+        landau_profile, landau_kpterms)
+      landau_cfg%confinement = 'landau'
+      landau_cfg%bdg%B_vec = [0.0_dp, 0.0_dp, 5.0_dp]
+      landau_cfg%bdg%g_factor = 2.0_dp
+      landau_cfg%bdg%enabled = .false.
+      call ZB8bandLandau(landau_dense, wavevector(0.0_dp, 0.0_dp, 0.0_dp), &
+        landau_profile, landau_kpterms, x_grid, cfg=landau_cfg)
+      call audit_a4_dense_feed(landau_dense, 'Landau endpoint k=0', minimum, subthreshold)
+      @assertTrue(subthreshold == 0, message='Landau k=0 feed has legacy sub-1e-10 nonzero')
+      call ZB8bandLandau(landau_dense, wavevector(0.0_dp, 0.0_dp, 0.1_dp), &
+        landau_profile, landau_kpterms, x_grid, cfg=landau_cfg)
+      call audit_a4_dense_feed(landau_dense, 'Landau endpoint k=max', minimum, subthreshold)
+      @assertTrue(subthreshold == 0, message='Landau k=max feed has legacy sub-1e-10 nonzero')
+      call audit_a4_dense_feed(landau_dense, 'FEAST dense entry', minimum, subthreshold)
+      @assertTrue(subthreshold == 0, message='FEAST dense entry has legacy sub-1e-10 nonzero')
+      call dense_to_csr(feast_csr, landau_dense)
+      call csr_free(feast_csr)
+    end block
+    deallocate(landau_dense, landau_profile, landau_kpterms)
+  end subroutine test_a4_production_dense_feed_audit
+
+  subroutine audit_a4_dense_feed(dense, label, minimum, subthreshold)
+    complex(kind=dp), intent(in) :: dense(:,:)
+    character(len=*), intent(in) :: label
+    real(kind=dp), intent(out) :: minimum
+    integer, intent(out) :: subthreshold
+    integer :: i, j
+    real(kind=dp) :: magnitude
+
+    minimum = huge(1.0_dp)
+    subthreshold = 0
+    do j = 1, size(dense, 2)
+      do i = 1, size(dense, 1)
+        magnitude = abs(dense(i, j))
+        if (magnitude > 0.0_dp) then
+          minimum = min(minimum, magnitude)
+          if (magnitude < 1.0e-10_dp) subthreshold = subthreshold + 1
+        end if
+      end do
+    end do
+    write(*, '(A,1x,A,1x,A,ES12.4,1x,A,I0)') 'A4 audit:', trim(label), &
+      'minimum_nonzero=', minimum, 'legacy_interval_count=', subthreshold
+  end subroutine audit_a4_dense_feed
 
   ! Vertical slice 1: Bulk init — simulation_setup_init with bulk GaAs config
   @test
@@ -69,6 +192,7 @@ contains
     type(simulation_setup) :: setup
     real(kind=dp), allocatable :: evals(:)
     complex(kind=dp), allocatable :: evecs(:,:)
+    type(eigensolver_result) :: solver_result
     type(wavevector) :: kv
     real(kind=dp) :: eg_gaas, eg_computed
 
@@ -82,7 +206,10 @@ contains
     kv%ky = 0.0_dp
     kv%kz = 0.0_dp
 
-    call setup_solve_gamma_point(setup, cfg, kv, evals, evecs)
+    call setup_solve_gamma_point(setup, cfg, kv, evals, evecs, solver_result)
+    @assertEqual(8, solver_result%matrix_dimension)
+    @assertEqual(8, solver_result%returned_count)
+    @assertEqual(EIGEN_PROVENANCE_FULL, solver_result%provenance)
 
     ! GaAs bandgap ~1.519 eV (Vurgaftman 2001)
     ! CB minimum = evals(7) (7th eigenvalue sorted ascending)
@@ -96,6 +223,7 @@ contains
     @assertTrue(abs(evals(6)) < 0.5_dp)
 
     deallocate(evals, evecs)
+    call eigensolver_result_free(solver_result)
     call simulation_setup_free(setup)
   end subroutine test_bulk_solve_k0
 
@@ -177,6 +305,17 @@ contains
     @assertTrue(allocated(setup%eigen_solver))
 
     call simulation_setup_free(setup)
+
+#ifdef USE_MKL_FEAST
+    cfg%solver%method = 'FEAST'
+    call simulation_setup_init(cfg, setup)
+    @assertTrue(setup%qw_sparse)
+    @assertFalse(allocated(setup%HT))
+    call setup_build_H(setup, cfg, wavevector(0.0_dp, 0.0_dp, 0.0_dp))
+    @assertEqual(expected_N, setup%HT_csr_ptr%nrows)
+    @assertFalse(allocated(setup%HT))
+    call simulation_setup_free(setup)
+#endif
   end subroutine test_qw_init
 
 
@@ -191,6 +330,11 @@ contains
     call setup_build_velocity_matrices(setup, cfg)
 
     @assertTrue(setup%vel_built)
+    @assertTrue(setup%velocity_observables_built)
+    @assertTrue(setup%velocity(1)%validated)
+    @assertEqual('k-derivative', trim(setup%velocity(1)%source_adapter))
+    @assertEqual('k-derivative', trim(setup%velocity(2)%source_adapter))
+    @assertEqual('k-derivative', trim(setup%velocity(3)%source_adapter))
 
     ! Each velocity matrix should be 8x8 CSR
     @assertEqual(8, setup%vel(1)%nrows)
@@ -227,6 +371,10 @@ contains
     expected_N = cfg%grid%npoints() * 8
 
     @assertTrue(setup%vel_built)
+    @assertTrue(setup%velocity_observables_built)
+    @assertEqual('k-derivative', trim(setup%velocity(1)%source_adapter))
+    @assertEqual('k-derivative', trim(setup%velocity(2)%source_adapter))
+    @assertEqual('k-derivative', trim(setup%velocity(3)%source_adapter))
 
     ! Each velocity matrix should be expected_N x expected_N CSR
     @assertEqual(expected_N, setup%vel(1)%nrows)
@@ -249,6 +397,168 @@ contains
 
     call simulation_setup_free(setup)
   end subroutine test_qw_velocity_matrices
+
+
+  ! Optical velocities must be built at the integration point, not at Gamma.
+  ! The full Hamiltonian is at most quadratic in each free k component, so a
+  ! centered difference is the direct finite-k contract for every free axis.
+  @test
+  subroutine test_bulk_optical_vel_at_nonzero_k()
+    type(simulation_config) :: cfg
+    type(simulation_setup) :: setup
+    type(wavevector) :: kvec
+    complex(kind=dp), allocatable :: dH(:,:), velocity_dense(:,:)
+    integer :: axis
+
+    call make_bulk_gaas_config(cfg)
+    call simulation_setup_init(cfg, setup)
+    kvec = wavevector(0.017_dp, -0.011_dp, 0.023_dp)
+
+    call setup_build_optical_velocity_matrices_at_k(setup, cfg, kvec)
+
+    allocate(dH(setup%N, setup%N), velocity_dense(setup%N, setup%N))
+    do axis = 1, 3
+      call central_difference_dense(setup, cfg, kvec, axis, dH)
+      call csr_to_dense_work(setup%vel(axis), velocity_dense, setup%N)
+      @assertTrue(maxval(abs(velocity_dense - dH)) < 1.0e-8_dp)
+      @assertTrue(maxval(abs(velocity_dense - transpose(conjg(dH)))) < 1.0e-8_dp)
+    end do
+
+    deallocate(dH, velocity_dense)
+    call simulation_setup_free(setup)
+  end subroutine test_bulk_optical_vel_at_nonzero_k
+
+
+  @test
+  subroutine test_qw_optical_vel_at_nonzero_k()
+    type(simulation_config) :: cfg
+    type(simulation_setup) :: setup
+    type(wavevector) :: kvec
+    type(csr_matrix) :: H_csr, comm_vel(3)
+    complex(kind=dp), allocatable :: dH(:,:), H_current(:,:), velocity_dense(:,:), comm_dense(:,:)
+    integer :: axis
+
+    call make_qw_gaas_config(cfg)
+    call simulation_setup_init(cfg, setup)
+    kvec = wavevector(0.017_dp, -0.011_dp, 0.0_dp)
+
+    call setup_build_optical_velocity_matrices_at_k(setup, cfg, kvec)
+
+    allocate(dH(setup%N, setup%N), H_current(setup%N, setup%N), &
+      & velocity_dense(setup%N, setup%N), comm_dense(setup%N, setup%N))
+    do axis = 1, 2
+      call central_difference_dense(setup, cfg, kvec, axis, dH)
+      call csr_to_dense_work(setup%vel(axis), velocity_dense, setup%N)
+      @assertTrue(maxval(abs(velocity_dense - dH)) < 1.0e-8_dp)
+      @assertTrue(maxval(abs(velocity_dense - transpose(conjg(dH)))) < 1.0e-8_dp)
+    end do
+
+    call setup_build_H(setup, cfg, kvec, H_current)
+    call dense_to_csr(H_csr, H_current)
+    call build_velocity_matrices(H_csr, cfg%grid, comm_vel)
+    call csr_to_dense_work(setup%vel(3), velocity_dense, setup%N)
+    call csr_to_dense_work(comm_vel(3), comm_dense, setup%N)
+    @assertTrue(maxval(abs(velocity_dense - comm_dense)) < 1.0e-12_dp)
+
+    do axis = 1, 3
+      call csr_free(comm_vel(axis))
+    end do
+    call csr_free(H_csr)
+    deallocate(dH, H_current, velocity_dense, comm_dense)
+    call simulation_setup_free(setup)
+  end subroutine test_qw_optical_vel_at_nonzero_k
+
+
+  @test
+  subroutine test_wire_optical_vel_at_nonzero_k()
+    type(simulation_config) :: cfg
+    type(simulation_setup) :: setup
+    type(wavevector) :: kvec, kplus, kminus
+    type(csr_matrix) :: H_plus, H_minus, dH_csr, comm_vel_x, comm_vel_y
+    complex(kind=dp), allocatable :: derivative_dense(:,:), velocity_dense(:,:), comm_dense(:,:)
+    real(kind=dp), parameter :: h = 1.0e-6_dp
+    integer :: axis
+
+    call make_wire_gaas_config(cfg)
+    call simulation_setup_init(cfg, setup)
+    kvec = wavevector(0.0_dp, 0.0_dp, 0.023_dp)
+
+    call setup_build_optical_velocity_matrices_at_k(setup, cfg, kvec)
+    allocate(derivative_dense(setup%N, setup%N), velocity_dense(setup%N, setup%N), &
+      & comm_dense(setup%N, setup%N))
+
+    kplus = kvec
+    kminus = kvec
+    kplus%kz = kplus%kz + h
+    kminus%kz = kminus%kz - h
+    call setup_build_H(setup, cfg, kplus)
+    call csr_clone_structure(setup%HT_csr_ptr, H_plus)
+    H_plus%values = setup%HT_csr_ptr%values
+    call setup_build_H(setup, cfg, kminus)
+    call csr_clone_structure(setup%HT_csr_ptr, H_minus)
+    H_minus%values = setup%HT_csr_ptr%values
+    call csr_add(H_plus, H_minus, dH_csr, alpha=cmplx(1.0_dp / (2.0_dp*h), 0.0_dp, dp), &
+      & beta=cmplx(-1.0_dp / (2.0_dp*h), 0.0_dp, dp))
+    call csr_to_dense_work(dH_csr, derivative_dense, setup%N)
+    call csr_to_dense_work(setup%vel(3), velocity_dense, setup%N)
+    @assertTrue(maxval(abs(velocity_dense - derivative_dense)) < 1.0e-8_dp)
+    @assertTrue(maxval(abs(velocity_dense - transpose(conjg(derivative_dense)))) < 1.0e-8_dp)
+
+    call setup_build_H(setup, cfg, kvec)
+    call build_velocity_matrices(setup%HT_csr_ptr, cfg%grid, comm_vel_x, comm_vel_y)
+    do axis = 1, 2
+      call csr_to_dense_work(setup%vel(axis), velocity_dense, setup%N)
+      if (axis == 1) then
+        call csr_to_dense_work(comm_vel_x, comm_dense, setup%N)
+      else
+        call csr_to_dense_work(comm_vel_y, comm_dense, setup%N)
+      end if
+      @assertTrue(maxval(abs(velocity_dense - comm_dense)) < 1.0e-12_dp)
+    end do
+
+    call csr_free(H_plus)
+    call csr_free(H_minus)
+    call csr_free(dH_csr)
+    call csr_free(comm_vel_x)
+    call csr_free(comm_vel_y)
+    deallocate(derivative_dense, velocity_dense, comm_dense)
+    call simulation_setup_free(setup)
+  end subroutine test_wire_optical_vel_at_nonzero_k
+
+
+  subroutine central_difference_dense(setup, cfg, kvec, axis, dH)
+    type(simulation_setup), intent(inout) :: setup
+    type(simulation_config), intent(in) :: cfg
+    type(wavevector), intent(in) :: kvec
+    integer, intent(in) :: axis
+    complex(kind=dp), intent(out) :: dH(:,:)
+
+    type(wavevector) :: kplus, kminus
+    complex(kind=dp), allocatable :: H_plus(:,:), H_minus(:,:)
+    real(kind=dp), parameter :: h = 1.0e-6_dp
+
+    kplus = kvec
+    kminus = kvec
+    select case (axis)
+    case (1)
+      kplus%kx = kplus%kx + h
+      kminus%kx = kminus%kx - h
+    case (2)
+      kplus%ky = kplus%ky + h
+      kminus%ky = kminus%ky - h
+    case (3)
+      kplus%kz = kplus%kz + h
+      kminus%kz = kminus%kz - h
+    case default
+      error stop 'central_difference_dense: invalid axis'
+    end select
+
+    allocate(H_plus(setup%N, setup%N), H_minus(setup%N, setup%N))
+    call setup_build_H(setup, cfg, kplus, H_plus)
+    call setup_build_H(setup, cfg, kminus, H_minus)
+    dH = (H_plus - H_minus) / (2.0_dp * h)
+    deallocate(H_plus, H_minus)
+  end subroutine central_difference_dense
 
 
   ! Helper: build a minimal bulk GaAs config (shared across tests)
@@ -432,6 +742,10 @@ contains
     call setup_build_velocity_matrices(setup, cfg)
 
     @assertTrue(setup%vel_built)
+    @assertTrue(setup%velocity_observables_built)
+    @assertEqual('commutator', trim(setup%velocity(1)%source_adapter))
+    @assertEqual('commutator', trim(setup%velocity(2)%source_adapter))
+    @assertEqual('k-derivative-g3', trim(setup%velocity(3)%source_adapter))
 
     ! vel(1) = vx, vel(2) = vy
     @assertEqual(expected_Ntot, setup%vel(1)%nrows)

@@ -3,10 +3,33 @@ module test_bdg_evaluator
   use funit
   use definitions, only: dp
   use bdg_observables, only: bdg_eval_params_t, bdg_eval_result_t, eval_bdg_point, q_zero_tol, &
-       bdg_default_pfaffian_floor, bdg_pfaffian_params_t
+       bdg_default_pfaffian_floor, bdg_pfaffian_params_t, bdg_sample_spectrum_usable
   implicit none
 
 contains
+
+  @test
+  subroutine test_sampled_gap_rejects_incomplete_later_slices()
+    integer :: k, first_bad
+    logical :: converged(3)
+    integer :: found(3), capacity(3)
+
+    converged=.true.;found=[4,4,4];capacity=[8,8,8]
+    do k=1,3
+      @assertTrue(bdg_sample_spectrum_usable(converged(k),found(k),capacity(k),16))
+    enddo
+    converged(2)=.false.
+    first_bad=0
+    do k=1,3
+      if(.not.bdg_sample_spectrum_usable(converged(k),found(k),capacity(k),16))then
+        first_bad=k;exit
+      endif
+    enddo
+    @assertEqual(2,first_bad)
+    @assertFalse(bdg_sample_spectrum_usable(.true.,0,8,16))
+    @assertFalse(bdg_sample_spectrum_usable(.true.,8,8,16))
+    @assertTrue(bdg_sample_spectrum_usable(.true.,16,16,16))
+  end subroutine
 
   @test
   subroutine test_eval_minigap_symmetric_spectrum()

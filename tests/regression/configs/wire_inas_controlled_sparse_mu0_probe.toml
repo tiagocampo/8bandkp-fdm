@@ -1,0 +1,61 @@
+# Controlled Majorana Stage 1 baseline configuration:
+# Homogeneous 55x55 A InAs rectangular nanowire under Dirichlet boundary conditions
+# Transverse mode-space projection with synthetic Rashba SOC and Kramers pairing
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+
+[wave_vector]
+mode = "k0"
+max = 0.01
+nsteps = 1
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 11
+ny = 11
+dx = 5.0
+dy = 5.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 55.0
+height = 55.0
+
+[[region]]
+material = "InAs"
+inner = 0.0
+outer = 100.0
+
+[solver]
+method = "DENSE"
+mode = "ENERGY"
+emin = -0.5
+emax = 0.5
+
+[bdg]
+mu = 0.0
+delta_0 = 0.0002
+kz = 0.0
+B_vec = [0.0, 0.0, 0.0]
+g_factor = 15.0
+
+[topology]
+mode = "bdg"
+
+[topology.controlled_wire]
+length_z = 80000.0
+a_z = 200.0
+num_modes = 2
+alpha_rashba = 0.20
+delta_zero = 0.20
+chemical_potential_offset = 0.0
+g_star = 15.0
+b_x_start = 0.0
+b_x_end = 1.5
+b_x_points = 151
+tolerance_purity = 0.90
+tolerance_zero_energy = 1.0e-6

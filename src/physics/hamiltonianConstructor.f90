@@ -10,7 +10,8 @@ module hamiltonianConstructor
   use strain_solver, only: compute_bp_scalar, bir_pikus_blocks_free, &
     get_strain_table, strain_entry, lookup_bp_field
   use hamiltonian_wire
-  use magnetic_field, only: compute_gauge_shifts, zeeman_entry, get_zeeman_table
+  use kramers_convention, only: qw_spin_phase
+  use magnetic_field, only: compute_gauge_shifts, compute_zeeman_block_8band
   use hamiltonian_blocks, only: kp_entry, get_kp_block_table, &
     KP_Q, KP_T, KP_S, KP_SC, KP_R, KP_RC, KP_PP, KP_PM, KP_PZ, &
     KP_A, KP_DIFF, KP_HALF_SUM, &
@@ -56,8 +57,6 @@ module hamiltonianConstructor
       type(simulation_config), intent(in), optional :: cfg
       logical, intent(in), optional:: sparse
       character(len=1), intent(in), optional :: g
-
-      integer :: nzmax
 
       ! wave vector related
       real(kind=dp) :: kx2, ky2, kxky, k2
@@ -162,34 +161,25 @@ module hamiltonianConstructor
       end if
 
       ! ---------------------------------------------------------------
-      ! Zeeman splitting: g*mu_B * |B| * sigma
-      ! Applied after profile and strain so all terms are present.
-      ! Uses full B-field magnitude (not just B_z). This is physically
-      ! correct: spin splitting depends on total |B|, regardless of
-      ! direction. Orbital effects (Landau levels) from B_perp are
-      ! handled separately via Peierls substitution in wire mode.
-      ! Uses the data-driven Zeeman table from magnetic_field.
+      ! Signed bare-spin Zeeman block, in the declared QW spin basis.
+      ! Applied after profile and strain; excluded from derivative modes.
       ! ---------------------------------------------------------------
       if (present(cfg)) then
         if (.not. present(g)) then
           block
-            real(kind=dp) :: B_mag, E0
-            type(zeeman_entry) :: ztable(8)
-            integer :: b
-            B_mag = sqrt(sum(cfg%bdg%B_vec**2))
-            if (B_mag > 1.0e-12_dp) then
-              E0 = cfg%bdg%g_factor * mu_B * B_mag
-              ztable = get_zeeman_table()
-              do ii = 1, N
-                do b = 1, 8
-                  HT(ztable(b)%band_index*N + ii, &
-                     ztable(b)%band_index*N + ii) = &
-                     HT(ztable(b)%band_index*N + ii, &
-                        ztable(b)%band_index*N + ii) &
-                     + ztable(b)%g_multiplier * E0
+            complex(dp) :: H_z(8,8)
+            integer :: band_i, band_j
+            call compute_zeeman_block_8band(cfg%bdg%B_vec(1), cfg%bdg%B_vec(2), &
+              cfg%bdg%B_vec(3), cfg%bdg%g_factor, H_z)
+            do ii = 1, N
+              do band_j = 1, 8
+                do band_i = 1, 8
+                  HT((band_i-1)*N+ii,(band_j-1)*N+ii) = &
+                    HT((band_i-1)*N+ii,(band_j-1)*N+ii) + &
+                    qw_spin_phase(band_i)*H_z(band_i,band_j)*conjg(qw_spin_phase(band_j))
                 end do
               end do
-            end if
+            end do
           end block
         end if
       end if
@@ -208,10 +198,7 @@ module hamiltonianConstructor
 
       if (present(sparse)) then
         if (sparse .eqv. .True.) then
-          ! 8x8 band blocks, each with (N + 2*(N-1) + 2) potential entries
-          nzmax = (N + (N-1)*2 + 2) * 8 * 8
-
-          call dnscsr_z_mkl(nzmax, N*8, HT, HT_csr)
+          call dense_to_csr(HT_csr, HT)
 
         end if
       end if
@@ -238,7 +225,7 @@ module hamiltonianConstructor
       type(simulation_config), intent(in), optional :: cfg
 
       integer :: N, ii, jj
-      real(kind=dp) :: By, Bz, B_mag
+      real(kind=dp) :: By, Bz
       real(kind=dp), allocatable :: Pi_y(:), Pi_z(:)
       real(kind=dp), allocatable :: kx2_arr(:), ky2_arr(:), k2_arr(:), kxky_arr(:)
       complex(kind=dp), allocatable :: kplus_arr(:), kminus_arr(:)
@@ -251,11 +238,9 @@ module hamiltonianConstructor
       ! Default B-field values
       By = 0.0_dp
       Bz = 0.0_dp
-      B_mag = 0.0_dp
       if (present(cfg)) then
         By = cfg%bdg%B_vec(2)
         Bz = cfg%bdg%B_vec(3)
-        B_mag = sqrt(sum(cfg%bdg%B_vec**2))
       end if
 
       ! Compute position-dependent gauge-shifted k-values
@@ -382,27 +367,23 @@ module hamiltonianConstructor
         HT(7*N + ii,7*N + ii) = HT(7*N + ii,7*N + ii) + profile(ii,3)
       end do
 
-      ! Zeeman splitting (full |B| magnitude)
-      ! Uses the data-driven Zeeman table from magnetic_field.
+      ! Signed bare-spin block in the existing Landau/Landau band convention.
       if (present(cfg)) then
-        if (B_mag > 1.0e-12_dp) then
-          block
-            real(kind=dp) :: E0
-            type(zeeman_entry) :: ztable(8)
-            integer :: b
-            E0 = cfg%bdg%g_factor * mu_B * B_mag
-            ztable = get_zeeman_table()
-            do ii = 1, N
-              do b = 1, 8
-                HT(ztable(b)%band_index*N + ii, &
-                   ztable(b)%band_index*N + ii) = &
-                   HT(ztable(b)%band_index*N + ii, &
-                      ztable(b)%band_index*N + ii) &
-                   + ztable(b)%g_multiplier * E0
+        block
+          complex(dp) :: H_z(8,8)
+          integer :: band_i, band_j
+          call compute_zeeman_block_8band(cfg%bdg%B_vec(1), cfg%bdg%B_vec(2), &
+            cfg%bdg%B_vec(3), cfg%bdg%g_factor, H_z)
+          do ii = 1, N
+            do band_j = 1, 8
+              do band_i = 1, 8
+                HT((band_i-1)*N+ii,(band_j-1)*N+ii) = &
+                  HT((band_i-1)*N+ii,(band_j-1)*N+ii) + &
+                  qw_spin_phase(band_i)*H_z(band_i,band_j)*conjg(qw_spin_phase(band_j))
               end do
             end do
-          end block
-        end if
+          end do
+        end block
       end if
 
       ! Clean up
@@ -522,30 +503,21 @@ module hamiltonianConstructor
       end if
 
       ! ---------------------------------------------------------------
-      ! Zeeman splitting: g*mu_B * B . sigma
+      ! Signed bare-spin Zeeman block from compute_zeeman_block_8band
       ! Applied after SOC and band-edge shifts so all terms are present.
       ! Note: This is SPIN Zeeman only. Orbital Landau level quantization
       ! requires Peierls substitution (kz -> kz - eBx*y/hbar) which needs
       ! spatial y-discretization. Bulk 8x8 at k=0 has no y information
       ! so only Zeeman (spin) is possible here. For orbital physics, use
       ! wire mode (confinement='wire') which has 2D grid and can do Peierls.
-      ! Uses the data-driven Zeeman table from magnetic_field.
+      ! The shared signed block owns spin normalization and direction.
       ! ---------------------------------------------------------------
       if (present(cfg)) then
         block
-          real(kind=dp) :: B_mag, E0
-          type(zeeman_entry) :: ztable(8)
-          integer :: b
-          B_mag = sqrt(sum(cfg%bdg%B_vec**2))
-          if (B_mag > 1.0e-12_dp) then
-            E0 = cfg%bdg%g_factor * mu_B * B_mag
-            ztable = get_zeeman_table()
-            do b = 1, 8
-              HT(ztable(b)%band_index + 1, ztable(b)%band_index + 1) = &
-                HT(ztable(b)%band_index + 1, ztable(b)%band_index + 1) &
-                + ztable(b)%g_multiplier * E0
-            end do
-          end if
+          complex(dp) :: H_z(8,8)
+          call compute_zeeman_block_8band(cfg%bdg%B_vec(1), cfg%bdg%B_vec(2), &
+            cfg%bdg%B_vec(3), cfg%bdg%g_factor, H_z)
+          HT = HT + H_z
         end block
       end if
 

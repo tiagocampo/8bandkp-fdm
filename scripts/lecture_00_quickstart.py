@@ -3,7 +3,11 @@
 
 Runs the 8-band k.p solver for bulk GaAs at k=0 (gamma point) and along
 the kx dispersion direction. Prints the 8-band spectrum with band labels
-and generates an E(k) overlay plot saved to docs/lecture/figures/.
+and generates an E(k) overlay plot saved to docs/lecture/figures.
+
+Evidence ledger: F00-GAMMA/F00-DISPERSION. A nonzero exit status is the hard
+stop for validation claims; generated plots are derived illustrations, not
+evidence by themselves.
 """
 import os
 import sys

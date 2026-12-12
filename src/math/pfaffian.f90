@@ -22,16 +22,273 @@ module pfaffian
   ! ==============================================================================
 
   use definitions, only: dp
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   private
 
+  public :: real_log_pfaffian
   public :: real_pfaffian
   public :: complex_pfaffian
   public :: kitaev_majorana_number
   public :: kitaev_bdg_fixture_2band
   public :: polar_decomposition_sign
+  public :: lattice_trim_candidate
+  public :: lattice_trim_log_candidate
 
 contains
+
+  subroutine real_log_pfaffian(input,pf_sign,log_abs,status)
+    ! Pivoted skew Schur elimination; no projection/antisymmetrization of input.
+    ! Magnitude is accumulated in log form, never reconstructed as a product.
+    use linalg, only: dger
+    real(dp), intent(in) :: input(:,:)
+    integer, intent(out) :: pf_sign,status
+    real(dp), intent(out) :: log_abs
+    real(dp), allocatable :: b(:,:),tmp(:),u(:),v(:)
+    real(dp) :: scale,pivot,accum,tol
+    integer :: n,k,j,m,sign_acc,st
+    pf_sign=0;log_abs=-huge(1._dp);status=1;n=size(input,1)
+    if(size(input,2)/=n.or.mod(n,2)/=0)return
+    if(n==0)then
+      pf_sign=1;log_abs=0;status=0;return
+    endif
+    if(.not.all(ieee_is_finite(input)))return
+    scale=maxval(abs(input));if(scale<=0)return
+    allocate(b(n,n),tmp(n),u(n),v(n),stat=st)
+    if(st/=0)return
+    b=input/scale
+    if(any(input/=0._dp.and.b==0._dp))return
+    tol=256._dp*epsilon(1._dp)*real(n,dp)
+    if(maxval(abs(b+transpose(b)))>tol)return
+    accum=real(n/2,dp)*log(scale);sign_acc=1
+    do k=1,n-1,2
+      j=k+maxloc(abs(b(k,k+1:n)),dim=1)
+      if(b(k,j)==0._dp)return
+      if(j/=k+1)then
+        tmp=b(:,j);b(:,j)=b(:,k+1);b(:,k+1)=tmp
+        tmp=b(j,:);b(j,:)=b(k+1,:);b(k+1,:)=tmp
+        sign_acc=-sign_acc
+      endif
+      pivot=b(k,k+1)
+      accum=accum+log(abs(pivot));sign_acc=sign_acc*merge(1,-1,pivot>0)
+      m=n-k-1
+      if(m>0)then
+        u(:m)=b(k,k+2:n)/pivot;v(:m)=b(k+1,k+2:n)
+        ! B <- B + v*u^T - u*v^T. No conjugation for real skew matrices.
+        call dger(m,m,1._dp,v,1,u,1,b(k+2,k+2),n)
+        call dger(m,m,-1._dp,u,1,v,1,b(k+2,k+2),n)
+        if(.not.all(ieee_is_finite(b(k+2:n,k+2:n))))return
+      endif
+    enddo
+    if(.not.ieee_is_finite(accum))return
+    pf_sign=sign_acc;log_abs=accum;status=0
+  end subroutine real_log_pfaffian
+
+
+  ! Endpoint Pfaffian product from caller-supplied lattice blocks. This is a
+  ! numerical TRIM candidate only; it does not establish a gap between TRIMs.
+  subroutine lattice_trim_candidate(A, T, candidate, pf_zero, pf_pi, status)
+    complex(kind=dp), intent(in) :: A(:,:), T(:,:)
+    integer, intent(out) :: candidate, status
+    real(kind=dp), intent(out) :: pf_zero, pf_pi
+    complex(kind=dp), allocatable :: a_scaled(:,:), t_scaled(:,:), h(:,:)
+    real(kind=dp) :: input_scale, tol
+    integer :: n, i, j, endpoint_status
+
+    candidate = 0
+    status = 1
+    pf_zero = 0.0_dp
+    pf_pi = 0.0_dp
+    n = size(A, 1)
+    if (n < 2 .or. n /= size(A, 2) .or. n /= size(T, 1) .or. n /= size(T, 2)) return
+    if (mod(n, 2) /= 0) return
+    if (any(.not.ieee_is_finite(real(A, kind=dp))) .or. &
+        any(.not.ieee_is_finite(aimag(A))) .or. &
+        any(.not.ieee_is_finite(real(T, kind=dp))) .or. &
+        any(.not.ieee_is_finite(aimag(T)))) return
+
+    input_scale = max(maxval(abs(real(A, kind=dp))), maxval(abs(aimag(A))), &
+                      maxval(abs(real(T, kind=dp))), maxval(abs(aimag(T))))
+    if (input_scale <= 0.0_dp) return
+    allocate(a_scaled(n,n), t_scaled(n,n), h(n,n))
+    a_scaled = A / input_scale
+    t_scaled = T / input_scale
+    tol = 256.0_dp * epsilon(1.0_dp) * real(n, dp)
+
+    ! Canonical Nambu ordering is [e(1:n/2), h(1:n/2)]; X swaps halves.
+    if (maxval(abs(a_scaled - conjg(transpose(a_scaled)))) > tol) return
+    do i = 1, n/2
+      do j = 1, n/2
+        if (abs(conjg(a_scaled(i,j)) + a_scaled(n/2+i,n/2+j)) > tol) return
+        if (abs(conjg(a_scaled(n/2+i,n/2+j)) + a_scaled(i,j)) > tol) return
+        if (abs(conjg(a_scaled(i,n/2+j)) + a_scaled(n/2+i,j)) > tol) return
+        if (abs(conjg(a_scaled(n/2+i,j)) + a_scaled(i,n/2+j)) > tol) return
+        if (abs(conjg(t_scaled(i,j)) + t_scaled(n/2+i,n/2+j)) > tol) return
+        if (abs(conjg(t_scaled(n/2+i,n/2+j)) + t_scaled(i,j)) > tol) return
+        if (abs(conjg(t_scaled(i,n/2+j)) + t_scaled(n/2+i,j)) > tol) return
+        if (abs(conjg(t_scaled(n/2+i,j)) + t_scaled(i,n/2+j)) > tol) return
+      end do
+    end do
+
+    h = a_scaled + t_scaled + conjg(transpose(t_scaled))
+    call lattice_trim_endpoint(h, pf_zero, endpoint_status)
+    if (endpoint_status /= 0) return
+    h = a_scaled - t_scaled - conjg(transpose(t_scaled))
+    call lattice_trim_endpoint(h, pf_pi, endpoint_status)
+    if (endpoint_status /= 0) return
+    if (pf_zero == 0.0_dp .or. pf_pi == 0.0_dp) return
+    candidate = merge(1, -1, pf_zero > 0.0_dp) * merge(1, -1, pf_pi > 0.0_dp)
+    status = 0
+  end subroutine lattice_trim_candidate
+
+  ! Log-scale endpoint candidate. This is still only an endpoint invariant;
+  ! it does not establish a gap over the full Brillouin zone.
+  subroutine lattice_trim_log_candidate(A,T,candidate,signs,logs,gaps,status)
+    complex(dp), intent(in) :: A(:,:),T(:,:)
+    integer, intent(out) :: candidate,signs(2),status
+    real(dp), intent(out) :: logs(2),gaps(2)
+    complex(dp), allocatable :: h(:,:)
+    real(dp) :: input_scale,tol,direction,endpoint_logs(2),endpoint_gaps(2)
+    integer :: n,i,j,st,k,endpoint_signs(2)
+    candidate=0;signs=0;logs=huge(1._dp);gaps=huge(1._dp);status=1
+    n=size(A,1)
+    if(n>huge(n)/3)return
+    if(n<2.or.n/=size(A,2).or.n/=size(T,1).or.n/=size(T,2).or.mod(n,2)/=0)return
+    if(any(.not.ieee_is_finite(real(A,dp))).or.any(.not.ieee_is_finite(aimag(A))).or. &
+       any(.not.ieee_is_finite(real(T,dp))).or.any(.not.ieee_is_finite(aimag(T))))return
+    input_scale=max(maxval(abs(real(A,dp))),maxval(abs(aimag(A))), &
+                    maxval(abs(real(T,dp))),maxval(abs(aimag(T))))
+    if(input_scale<=0._dp)return
+    allocate(h(n,n),stat=st);if(st/=0)return
+    tol=256._dp*epsilon(1._dp)*real(n,dp)
+    h=A/input_scale
+    if(maxval(abs(h-conjg(transpose(h))))>tol)return
+    if(.not.trim_block_phs_ok(h,tol))return
+    h=T/input_scale
+    if(.not.trim_block_phs_ok(h,tol))return
+    do k=1,2
+      direction=merge(1._dp,-1._dp,k==1)
+      do j=1,n
+        do i=1,n
+          h(i,j)=A(i,j)/input_scale+direction*(T(i,j)/input_scale) &
+            +direction*conjg(T(j,i)/input_scale)
+        enddo
+      enddo
+      call lattice_trim_log_endpoint(h,input_scale,endpoint_signs(k),endpoint_logs(k),endpoint_gaps(k),st)
+      if(st/=0)return
+    enddo
+    candidate=endpoint_signs(1)*endpoint_signs(2);signs=endpoint_signs
+    logs=endpoint_logs;gaps=endpoint_gaps;status=0
+  end subroutine lattice_trim_log_candidate
+
+  logical function trim_block_phs_ok(block,tol) result(ok)
+    complex(dp),intent(in)::block(:,:)
+    real(dp),intent(in)::tol
+    integer::i,j,q
+    q=size(block,1)/2
+    ok=.false.
+    do j=1,q
+      do i=1,q
+        if(abs(conjg(block(i,j))+block(q+i,q+j))>tol)return
+        if(abs(conjg(block(i,q+j))+block(q+i,j))>tol)return
+      enddo
+    enddo
+    ok=.true.
+  end function trim_block_phs_ok
+
+  subroutine lattice_trim_log_endpoint(H,input_scale,pf_sign,log_abs,gap,status)
+    use linalg, only: zheev
+    complex(dp),intent(inout)::H(:,:)
+    real(dp),intent(in)::input_scale
+    integer,intent(out)::pf_sign,status
+    real(dp),intent(out)::log_abs,gap
+    complex(dp)::e,f,g,k,m11,m12,m21,m22
+    real(dp),allocatable::skew(:,:),eig(:),rwork(:)
+    complex(dp),allocatable::work(:)
+    real(dp)::s,tol,lg
+    integer::n,i,j,q,info
+    n=size(H,1);pf_sign=0;log_abs=huge(1._dp);gap=huge(1._dp);status=1
+    s=max(maxval(abs(real(H,dp))),maxval(abs(aimag(H))));if(s<=0._dp)return
+    allocate(skew(n,n),eig(n),rwork(max(1,3*n-2)),work(max(1,2*n-1)),stat=info)
+    if(info/=0)return
+    H=H/s
+    tol=512._dp*epsilon(1._dp)*real(n,dp)
+    ! U^dagger H U for grouped Nambu blocks. Keep just the real skew matrix.
+    q=n/2
+    do j=1,q
+      do i=1,q
+        e=H(i,j);f=H(i,q+j);g=H(q+i,j);k=H(q+i,q+j)
+        m11=0.5_dp*(e+f+g+k)
+        m12=cmplx(0._dp,0.5_dp,dp)*(e+g-f-k)
+        m21=cmplx(0._dp,0.5_dp,dp)*(-e-f+g+k)
+        m22=0.5_dp*(e-f-g+k)
+        if(max(abs(real(m11,dp)),abs(real(m12,dp)),abs(real(m21,dp)),abs(real(m22,dp)))>tol)return
+        skew(i,j)=aimag(m11);skew(i,q+j)=aimag(m12)
+        skew(q+i,j)=aimag(m21);skew(q+i,q+j)=aimag(m22)
+      enddo
+    enddo
+    if(maxval(abs(skew+transpose(skew)))>tol)return
+    call zheev('N','U',n,H,n,eig,work,size(work),rwork,info)
+    if(info/=0.or.any(.not.ieee_is_finite(eig)))return
+    if(minval(abs(eig))<=tol)return
+    call real_log_pfaffian(skew,pf_sign,lg,info);if(info/=0)return
+    log_abs=lg+real(n/2,dp)*(log(s)+log(input_scale))
+    gap=minval(abs(eig))*s*input_scale
+    if(.not.ieee_is_finite(log_abs).or..not.ieee_is_finite(gap).or.gap<=0._dp)return
+    status=0
+  end subroutine lattice_trim_log_endpoint
+
+  ! Transform one normalized endpoint using the canonical grouped-Nambu U.
+  ! The endpoint is accepted only when imaginary/skew residuals stay below,
+  ! and its minimum eigenvalue stays above, scale-aware floating-point guards.
+  subroutine lattice_trim_endpoint(H, pf, status)
+    use linalg, only: zheev
+    complex(kind=dp), intent(in) :: H(:,:)
+    real(kind=dp), intent(out) :: pf
+    integer, intent(out) :: status
+    complex(kind=dp), allocatable :: U(:,:), work(:), Hmaj(:,:), hwork(:,:)
+    real(kind=dp), allocatable :: skew(:,:), eig(:), rwork(:)
+    real(kind=dp), parameter :: inv_sqrt2 = 0.70710678118654752440_dp
+    real(kind=dp) :: scale, tol
+    integer :: n, i, j, info
+
+    n = size(H,1)
+    status = 1
+    pf = 0.0_dp
+    scale = max(maxval(abs(real(H,dp))), maxval(abs(aimag(H))))
+    if (scale <= 0.0_dp) return
+    allocate(U(n,n), Hmaj(n,n), hwork(n,n), skew(n,n), eig(n), rwork(max(1,3*n-2)))
+    U = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    do i = 1, n/2
+      U(i,i) = inv_sqrt2
+      U(i,n/2+i) = cmplx(0.0_dp, inv_sqrt2, kind=dp)
+      U(n/2+i,i) = inv_sqrt2
+      U(n/2+i,n/2+i) = cmplx(0.0_dp, -inv_sqrt2, kind=dp)
+    end do
+    hwork = H / scale
+    Hmaj = matmul(conjg(transpose(U)), matmul(hwork, U))
+    tol = 512.0_dp * epsilon(1.0_dp) * real(n,dp)
+    if (maxval(abs(real(Hmaj,dp))) > tol) return
+    skew = aimag(Hmaj)
+    if (maxval(abs(skew + transpose(skew))) > tol) return
+
+    ! LAPACK eigenvalues provide a numerical resolvability guard, not a proof.
+    allocate(work(max(1,2*n-1)))
+    call zheev('N', 'U', n, hwork, n, eig, work, size(work), rwork, info)
+    if (info /= 0) return
+    if (any(.not.ieee_is_finite(eig)) .or. minval(abs(eig)) <= tol) return
+
+    do j = 1, n
+      do i = 1, j-1
+        skew(i,j) = 0.5_dp * (skew(i,j) - skew(j,i))
+        skew(j,i) = -skew(i,j)
+      end do
+      skew(j,j) = 0.0_dp
+    end do
+    pf = real_pfaffian(skew)
+    if (.not.ieee_is_finite(pf) .or. pf == 0.0_dp) return
+    status = 0
+  end subroutine lattice_trim_endpoint
 
   ! ==============================================================================
   ! Real skew-symmetric Pfaffian. Dispatches to Laplace (n<=12) or Parlett-Reid.
@@ -122,7 +379,7 @@ contains
     real(kind=dp), intent(in) :: k_par_values(:)
     complex(kind=dp), intent(in), optional :: omega_struct(:,:)
     integer :: majorana_number
-    integer :: i, n_full, n_k, n_odd, info
+    integer :: i, n_full, n_k, n_odd, info, det_info
     real(kind=dp) :: sign_prod
     complex(kind=dp), allocatable :: U_odd(:,:)
     complex(kind=dp) :: det_val
@@ -133,27 +390,31 @@ contains
     if (size(k_par_values) < 2) return
     n_full = size(H_k_array, 1)
     if (n_full /= size(H_k_array, 2) .or. mod(n_full, 2) /= 0) return
-    n_odd = n_full / 4
+    if (mod(n_full, 16) == 0 .and. n_full > 16) then
+      n_odd = n_full / 16
+    else
+      n_odd = n_full / 4
+    end if
     if (n_odd < 1) return
 
     allocate(U_odd(n_odd, n_odd))
     sign_prod = 1.0_dp
 
-    do i = 1, n_k
+    ! In 1D Class D topological superconductivity, the Kitaev Majorana invariant
+    ! is the parity product at the time-reversal-invariant momentum (TRIM) endpoints
+    ! of the Brillouin zone: k=0 and k=pi/R (slice 1 and slice n_k). Non-TRIM
+    ! interior points come in (+k, -k) pairs with sign^2 = +1.
+    do i = 1, n_k, max(1, n_k - 1)
       call polar_decomposition_sign(H_k_array(:,:,i), U_odd, info)
       if (info == 1) then
         error stop 'kitaev_majorana_number: H_bdg not Hermitian'
       else if (info == 2) then
         error stop 'kitaev_majorana_number: zheev eigendecomposition failed'
       end if
-      ! Compute det(U_odd) directly (small matrix).
-      if (n_odd == 1) then
-        det_val = U_odd(1, 1)
-      else
-        ! 2x2 det for n_odd=2 (typical case).
-        det_val = U_odd(1,1) * U_odd(2,2) - U_odd(1,2) * U_odd(2,1)
-      end if
-      if (abs(det_val) < 1.0e-12_dp) then
+      ! The wire stack has n_odd = N (or 4*N for single-cell), so the determinant
+      ! includes the complete odd-parity conduction sector.
+      det_val = complex_matrix_determinant(U_odd, det_info)
+      if (det_info /= 0 .or. abs(det_val) < 1.0e-12_dp) then
         majorana_number = 0
         deallocate(U_odd)
         return
@@ -169,6 +430,45 @@ contains
 
     if (allocated(U_odd)) deallocate(U_odd)
   end function kitaev_majorana_number
+
+  ! ============================================================================
+  ! Determinant of a general complex matrix via LAPACK LU factorization.
+  ! The pivot parity is included so the sign is valid for arbitrary matrix
+  ! dimensions; this is used by the multi-subband Kitaev invariant.
+  ! ============================================================================
+  function complex_matrix_determinant(A, info) result(det_val)
+    use linalg, only: zgetrf
+    complex(kind=dp), intent(in) :: A(:,:)
+    integer, intent(out) :: info
+    complex(kind=dp) :: det_val
+    complex(kind=dp), allocatable :: LU(:,:)
+    integer, allocatable :: ipiv(:)
+    integer :: n, i, info_lapack
+
+    info = 0
+    det_val = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    n = size(A, 1)
+    if (n /= size(A, 2) .or. n < 1) then
+      info = 1
+      return
+    end if
+
+    allocate(LU(n, n), ipiv(n))
+    LU = A
+    call zgetrf(n, n, LU, n, ipiv, info_lapack)
+    if (info_lapack /= 0) then
+      info = 1
+      deallocate(LU, ipiv)
+      return
+    end if
+
+    det_val = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    do i = 1, n
+      det_val = det_val * LU(i, i)
+      if (ipiv(i) /= i) det_val = -det_val
+    end do
+    deallocate(LU, ipiv)
+  end function complex_matrix_determinant
 
   ! ==============================================================================
   ! Real Pfaffian via Laplace expansion (small n; O(n!)).
@@ -513,7 +813,7 @@ contains
     complex(kind=dp), intent(in) :: H_bdg(:,:)
     complex(kind=dp), allocatable, intent(out) :: U_odd(:,:)
     integer, intent(out) :: info
-    integer :: n_full, n_sp, n_odd, lwork, lrwork, info_lapack, i, j, k
+    integer :: n_full, n_sp, n_odd, offset, lwork, lrwork, info_lapack, i, j, k
     complex(kind=dp), allocatable :: work(:)
     real(kind=dp), allocatable :: rwork(:)
     complex(kind=dp), allocatable :: eigenvectors(:,:)
@@ -523,8 +823,18 @@ contains
     n_full = size(H_bdg, 1)
     if (n_full /= size(H_bdg, 2)) then; info = 1; return; end if
     if (mod(n_full, 2) /= 0) then; info = 1; return; end if
-    n_sp = n_full / 2
-    n_odd = n_sp / 2
+
+    if (mod(n_full, 16) == 0 .and. n_full > 16) then
+      ! Multi-site 8-band heterostructure wire (16*Nsites x 16*Nsites).
+      ! Active conduction band is Band 7 (rows 6*Nsites+1 .. 7*Nsites, dimension Nsites).
+      n_odd = n_full / 16
+      offset = 6 * n_odd
+    else
+      ! Single-site or synthetic minimal Nambu matrix (dimension 4 for 2-band Kitaev, 16 for 8-band single-cell).
+      n_sp = n_full / 2
+      n_odd = n_sp / 2
+      offset = 0
+    end if
     if (n_odd < 1) then; info = 1; return; end if
 
     ! Hermiticity check (strict).
@@ -558,7 +868,7 @@ contains
       do j = 1, n_odd
         do k = 1, n_full
           U_odd(i,j) = U_odd(i,j) + sign(1.0_dp, eigvals(k)) * &
-                       eigenvectors(i, k) * conjg(eigenvectors(j, k))
+                       eigenvectors(offset + i, k) * conjg(eigenvectors(offset + j, k))
         end do
       end do
     end do

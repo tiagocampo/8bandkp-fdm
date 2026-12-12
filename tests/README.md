@@ -8,7 +8,7 @@ Test suite for the 8bandkp-fdm project using pFUnit (unit tests) and shell/Pytho
 tests/
   unit/              pFUnit .pf test files
     test_defs.pf            Tests for definitions module (kronij, constants)
-    test_finitedifferences.pf  Tests for FD stencils, Toeplitz, buildFD2ndDerivMatrix
+    test_finitedifferences.pf  Tests for public FD builders: order-2 tridiagonal interior stencil with three-point one-sided boundary rows
     test_utils.pf            Tests for Simpson integration, COO insertion/finalization
     test_parameters.pf       Tests for material parameter database
     test_hamiltonian.pf      Tests for bulk Hamiltonian (Hermiticity, Gamma point)
@@ -49,6 +49,10 @@ ctest --test-dir build -V           # verbose output
 ```bash
 make test
 ```
+
+These commands validate registered test paths and assertions. For a direct
+user-facing simulation run with a staged configuration, output inspection, and
+physical sanity check, use the [real-simulation checklist](../docs/reference/real-simulation-checklist.md).
 
 ## Test Categories
 

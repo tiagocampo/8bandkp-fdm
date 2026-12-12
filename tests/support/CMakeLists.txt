@@ -14,6 +14,10 @@ add_executable(generate_krylov_reference
 )
 target_link_libraries(generate_krylov_reference PRIVATE 8bandkp_common 8bandkp_test_support)
 
+# Acceptance probe for the controlled finite-chain CSR primitive.
+add_executable(probe_controlled_wire_sparse probe_controlled_wire_sparse.f90)
+target_link_libraries(probe_controlled_wire_sparse PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+
 # Custom target to regenerate reference data in-place
 # Usage: cmake --build build --target regenerate_krylov_references
 add_custom_target(regenerate_krylov_references

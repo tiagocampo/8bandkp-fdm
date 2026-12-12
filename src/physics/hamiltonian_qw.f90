@@ -25,7 +25,6 @@ module hamiltonian_qw
     KP_PP, KP_PM, KP_PZ, KP_A, KP_DIFF, KP_HALF_SUM
   use strain_solver, only: bir_pikus_blocks_free, lookup_bp_field, &
     strain_entry, get_strain_table
-  use magnetic_field, only: zeeman_entry, get_zeeman_table
   use hamiltonian_wire, only: wire_coo_cache, wire_coo_cache_free, &
     insert_main_blocks, insert_profile_diagonal, insert_strain_coo, &
     insert_zeeman_coo, finalize_coo_to_csr, &
@@ -167,53 +166,6 @@ contains
   end subroutine dense_to_csr_block
 
   ! ==================================================================
-  ! Compute the 10 dense kp-term blocks for a given (kx, ky).
-  ! Extracted from ZB8bandQW_csr so the workspace-init path can build
-  ! the cached CSR structure at a sentinel k that exposes the FULL
-  ! k-independent nonzero pattern (at k=0, the k-prefactor-dependent
-  ! blocks S, SC, R, RC, PP, PM collapse to zero and their structure
-  ! would be lost). Values are recomputed by update_kp_term_values on
-  ! the fast path; only the structure matters here.
-  ! ==================================================================
-  subroutine compute_dense_kp_blocks(kpterms, N, kx, ky, &
-      Q, T, S, SC, R, RC, PZ, PP, PM, A)
-    integer, intent(in) :: N
-    real(kind=dp), intent(in) :: kpterms(N, N, 10)
-    real(kind=dp), intent(in) :: kx, ky
-    complex(kind=dp), intent(out) :: Q(N,N), T(N,N), S(N,N), SC(N,N)
-    complex(kind=dp), intent(out) :: R(N,N), RC(N,N), PZ(N,N), PP(N,N), PM(N,N), A(N,N)
-
-    integer :: ii, jj
-    real(kind=dp) :: kx2, ky2, k2, kxky
-    complex(kind=dp) :: kminus, kplus
-
-    kx2 = kx**2; ky2 = ky**2; k2 = kx2 + ky2
-    kxky = kx * ky
-    kplus = kx + IU*ky; kminus = kx - IU*ky
-
-    Q = ZERO; T = ZERO; S = ZERO; SC = ZERO
-    R = ZERO; RC = ZERO; PZ = ZERO; PP = ZERO; PM = ZERO; A = ZERO
-
-    do jj = 1, N
-      do ii = 1, N
-        Q(ii,jj) = -((kpterms(ii,jj,1) + kpterms(ii,jj,2))*k2 + kpterms(ii,jj,7))
-        T(ii,jj) = -((kpterms(ii,jj,1) - kpterms(ii,jj,2))*k2 + kpterms(ii,jj,8))
-        S(ii,jj)  =  2.0_dp * SQR3 * kminus * kpterms(ii,jj,9)
-        SC(jj,ii) =  2.0_dp * SQR3 * kplus  * kpterms(ii,jj,9)
-        PZ(ii,jj) = kpterms(ii,jj,6) * (-IU)
-        A(ii,jj)  = cmplx(kpterms(ii,jj,5) + k2*kpterms(ii,jj,10), 0.0_dp, kind=dp)
-      end do
-    end do
-
-    do ii = 1, N
-      R(ii,ii)  = -SQR3 * (kpterms(ii,ii,2)*(kx2 - ky2) - 2.0_dp*IU*kpterms(ii,ii,3)*kxky)
-      RC(ii,ii) = -SQR3 * (kpterms(ii,ii,2)*(kx2 - ky2) + 2.0_dp*IU*kpterms(ii,ii,3)*kxky)
-      PP(ii,ii) = kpterms(ii,ii,4) * kplus  * RQS2
-      PM(ii,ii) = kpterms(ii,ii,4) * kminus * RQS2
-    end do
-  end subroutine compute_dense_kp_blocks
-
-  ! ==================================================================
   ! Fast-path value update for one cached kp-term CSR block.
   ! Walks blk%rowptr/colind (structure fixed) and recomputes each value
   ! from kpterms(i,j,·) and the current kx,ky. Formulas mirror the
@@ -238,46 +190,189 @@ contains
     do i = 1, n
       do p = blk%rowptr(i), blk%rowptr(i+1) - 1
         j = blk%colind(p)
-        select case (term_id)
-        case (KP_Q)
-          val = -((kpterms(i,j,1) + kpterms(i,j,2))*k2 + kpterms(i,j,7))
-        case (KP_T)
-          val = -((kpterms(i,j,1) - kpterms(i,j,2))*k2 + kpterms(i,j,8))
-        case (KP_S)
-          val = 2.0_dp*SQR3*kminus*kpterms(i,j,9)
-        case (KP_SC)
-          ! SC is the conjugate transpose of S: stored at (j,i) of S's formula
-          val = 2.0_dp*SQR3*kplus*kpterms(j,i,9)
-        case (KP_R)
-          val = -SQR3*(kpterms(i,j,2)*(kx2 - ky2) - 2.0_dp*IU*kpterms(i,j,3)*kxky)
-        case (KP_RC)
-          val = -SQR3*(kpterms(i,j,2)*(kx2 - ky2) + 2.0_dp*IU*kpterms(i,j,3)*kxky)
-        case (KP_PZ)
-          val = kpterms(i,j,6)*(-IU)
-        case (KP_PP)
-          val = kpterms(i,j,4)*kplus*RQS2
-        case (KP_PM)
-          val = kpterms(i,j,4)*kminus*RQS2
-        case (KP_A)
-          val = cmplx(kpterms(i,j,5) + k2*kpterms(i,j,10), 0.0_dp, kind=dp)
-        case default
-          error stop 'update_kp_term_values: unknown term_id'
-        end select
+        val = evaluate_kp_term(kpterms, i, j, term_id, kx2, ky2, k2, kxky, kplus, kminus)
         blk%values(p) = val
       end do
     end do
   end subroutine update_kp_term_values
 
+  function evaluate_kp_term(kpterms, i, j, term_id, kx2, ky2, k2, kxky, kplus, kminus) result(val)
+    real(dp), intent(in) :: kpterms(:,:,:), kx2, ky2, k2, kxky
+    integer, intent(in) :: i, j, term_id
+    complex(dp), intent(in) :: kplus, kminus
+    complex(dp) :: val
+    select case (term_id)
+    case (KP_Q)
+      val = -((kpterms(i,j,1) + kpterms(i,j,2))*k2 + kpterms(i,j,7))
+    case (KP_T)
+      val = -((kpterms(i,j,1) - kpterms(i,j,2))*k2 + kpterms(i,j,8))
+    case (KP_S)
+      val = 2.0_dp*SQR3*kminus*kpterms(i,j,9)
+    case (KP_SC)
+      ! SC is the conjugate transpose of S: stored at (j,i) of S's formula
+      val = 2.0_dp*SQR3*kplus*kpterms(j,i,9)
+    case (KP_R)
+      val = -SQR3*(kpterms(i,j,2)*(kx2 - ky2) - 2.0_dp*IU*kpterms(i,j,3)*kxky)
+    case (KP_RC)
+      val = -SQR3*(kpterms(i,j,2)*(kx2 - ky2) + 2.0_dp*IU*kpterms(i,j,3)*kxky)
+    case (KP_PZ)
+      val = kpterms(i,j,6)*(-IU)
+    case (KP_PP)
+      val = kpterms(i,j,4)*kplus*RQS2
+    case (KP_PM)
+      val = kpterms(i,j,4)*kminus*RQS2
+    case (KP_A)
+      val = cmplx(kpterms(i,j,5) + k2*kpterms(i,j,10), 0.0_dp, kind=dp)
+    case default
+      error stop 'update_kp_term_values: unknown term_id'
+    end select
+  end function evaluate_kp_term
+
+  ! ================================================================
+  ! Initialize QW workspace at sentinel k=(1,0) to capture full
+  ! k-independent CSR structure for all blocks and the COO->CSR sort map.
+  ! ================================================================
+  subroutine init_qw_workspace_sentinel(ws, kpterms, profile, cfg, N, Ntot)
+    type(qw_workspace), intent(inout) :: ws
+    real(kind=dp), intent(in) :: kpterms(:,:,:)
+    real(kind=dp), intent(in) :: profile(:,:)
+    type(simulation_config), intent(in) :: cfg
+    integer, intent(in) :: N, Ntot
+
+    real(kind=dp), parameter :: sparse_tol = 1.0e-300_dp
+    type(csr_matrix) :: sblk_Q, sblk_T, sblk_S, sblk_SC
+    type(csr_matrix) :: sblk_R, sblk_RC, sblk_PZ, sblk_PP, sblk_PM, sblk_A
+    type(csr_matrix) :: sblk_diff, sblk_temp
+    integer :: nnz_est
+
+    ! kx=1, ky=0: makes k2=1, kplus=1, kminus=1, kx2-ky2=1, kxky=0.
+    ! All k-prefactors are nonzero, so every structurally-nonzero
+    ! entry of each block is exposed (no sparsity collapse).
+    call capture_sentinel(KP_Q, sblk_Q)
+    call capture_sentinel(KP_T, sblk_T)
+    call capture_sentinel(KP_S, sblk_S)
+    call capture_sentinel(KP_SC, sblk_SC)
+    call capture_sentinel(KP_R, sblk_R)
+    call capture_sentinel(KP_RC, sblk_RC)
+    call capture_sentinel(KP_PZ, sblk_PZ)
+    call capture_sentinel(KP_PP, sblk_PP)
+    call capture_sentinel(KP_PM, sblk_PM)
+    call capture_sentinel(KP_A, sblk_A)
+
+    ! Derived blocks: structure = union of Q and T patterns.
+    call build_kp_derived_csr_blocks(sblk_Q, sblk_T, sblk_diff, sblk_temp)
+
+    call csr_clone_structure(sblk_Q, ws%blk_Q)
+    call csr_clone_structure(sblk_T, ws%blk_T)
+    call csr_clone_structure(sblk_S, ws%blk_S)
+    call csr_clone_structure(sblk_SC, ws%blk_SC)
+    call csr_clone_structure(sblk_R, ws%blk_R)
+    call csr_clone_structure(sblk_RC, ws%blk_RC)
+    call csr_clone_structure(sblk_PZ, ws%blk_PZ)
+    call csr_clone_structure(sblk_PP, ws%blk_PP)
+    call csr_clone_structure(sblk_PM, ws%blk_PM)
+    call csr_clone_structure(sblk_A, ws%blk_A)
+    call csr_clone_structure(sblk_diff, ws%blk_diff)
+    call csr_clone_structure(sblk_temp, ws%blk_temp)
+
+    call csr_free(sblk_Q); call csr_free(sblk_T)
+    call csr_free(sblk_S); call csr_free(sblk_SC)
+    call csr_free(sblk_R); call csr_free(sblk_RC)
+    call csr_free(sblk_PZ); call csr_free(sblk_PP)
+    call csr_free(sblk_PM); call csr_free(sblk_A)
+    call csr_free(sblk_diff); call csr_free(sblk_temp)
+
+    ! Size the cached COO buffers from the sentinel-k block nnz
+    nnz_est = 2*ws%blk_Q%nnz + 2*ws%blk_T%nnz + 6*ws%blk_S%nnz + 6*ws%blk_SC%nnz
+    nnz_est = nnz_est + 5*ws%blk_R%nnz + 3*ws%blk_RC%nnz + 8*ws%blk_PZ%nnz
+    nnz_est = nnz_est + 6*ws%blk_PP%nnz + 5*ws%blk_PM%nnz + 2*ws%blk_A%nnz
+    nnz_est = nnz_est + 4*(ws%blk_Q%nnz + ws%blk_T%nnz)
+    nnz_est = nnz_est + 2*(ws%blk_Q%nnz + ws%blk_T%nnz)
+    nnz_est = nnz_est + 8 * N
+    if (allocated(cfg%strain_blocks%delta_Ec)) then
+      nnz_est = nnz_est + 32 * N
+    end if
+    nnz_est = nnz_est + 64 * N
+    ws%coo_capacity = nnz_est + nnz_est / 5
+    allocate(ws%coo_rows(ws%coo_capacity))
+    allocate(ws%coo_cols(ws%coo_capacity))
+    allocate(ws%coo_vals(ws%coo_capacity))
+
+    ! Capture COO->CSR sort map from sentinel structure
+    block
+      type(csr_matrix) :: map_scratch
+      integer :: map_idx
+
+      map_idx = 0
+      call insert_main_blocks(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
+        ws%coo_capacity, map_idx, ws%blk_Q, ws%blk_T, ws%blk_S, ws%blk_SC, &
+        ws%blk_R, ws%blk_RC, ws%blk_PZ, ws%blk_PP, ws%blk_PM, ws%blk_A, &
+        ws%blk_diff, ws%blk_temp, N)
+      call insert_profile_diagonal(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
+        ws%coo_capacity, map_idx, profile, N)
+      if (allocated(cfg%strain_blocks%delta_Ec)) then
+        call insert_strain_coo(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
+          ws%coo_capacity, map_idx, cfg%strain_blocks, N)
+      end if
+      call insert_zeeman_coo(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
+        ws%coo_capacity, map_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, &
+        cfg%grid, N, apply_spin_gauge=.true.)
+
+      call csr_build_from_coo_cached(map_scratch, Ntot, Ntot, map_idx, &
+        ws%coo_rows(1:map_idx), ws%coo_cols(1:map_idx), &
+        ws%coo_vals(1:map_idx), ws%coo_cache%coo_to_csr)
+      ws%coo_cache%coo_nnz_in = map_idx
+      ws%coo_cache%initialized = .true.
+      call csr_free(map_scratch)
+    end block
+
+    ws%initialized = .true.
+  contains
+    subroutine capture_sentinel(term_id, block)
+      integer, intent(in) :: term_id
+      type(csr_matrix), intent(out) :: block
+      integer, allocatable :: rows(:), cols(:)
+      complex(dp), allocatable :: values(:)
+      complex(dp), parameter :: k_one = cmplx(1._dp, 0._dp, kind=dp)
+      complex(dp) :: value
+      integer :: pass, i, j, first_row, last_row, nnz
+      logical :: diagonal_only
+
+      diagonal_only = term_id == KP_R .or. term_id == KP_RC .or. term_id == KP_PP .or. term_id == KP_PM
+      ! Match dense_to_coo order and threshold without a dense sentinel.
+      do pass = 1, 2
+        nnz = 0
+        do j = 1, N
+          first_row = 1
+          last_row = N
+          if (diagonal_only) then
+            first_row = j
+            last_row = j
+          end if
+          do i = first_row, last_row
+            value = evaluate_kp_term(kpterms, i, j, term_id, 1._dp, 0._dp, 1._dp, 0._dp, k_one, k_one)
+            if (abs(value) > sparse_tol) then
+              nnz = nnz + 1
+              if (pass == 2) then
+                rows(nnz) = i
+                cols(nnz) = j
+                values(nnz) = value
+              end if
+            end if
+          end do
+        end do
+        if (pass == 1) allocate(rows(nnz), cols(nnz), values(nnz))
+      end do
+      if (nnz > 0) then
+        call csr_build_from_coo(block, N, N, nnz, rows, cols, values)
+      else
+        call csr_init(block, N, N)
+      end if
+    end subroutine capture_sentinel
+  end subroutine init_qw_workspace_sentinel
+
   ! ==================================================================
   ! Main entry point: build QW Hamiltonian in CSR format.
-  !
-  ! HT_csr  : output CSR matrix (8N x 8N)
-  ! wv      : wavevector (kx, ky, kz)
-  ! profile : band-offset profile (N, 3) [EV, EV-DSO, EC]
-  ! kpterms : k.p term matrices (N, N, 10)
-  ! cfg     : simulation configuration
-  ! coo_cache : optional COO sort cache for repeated builds
-  ! ws      : optional workspace for fast-path reuse
   ! ==================================================================
   subroutine ZB8bandQW_csr(HT_csr, wv, profile, kpterms, cfg, coo_cache, ws)
 
@@ -318,83 +413,67 @@ contains
     kplus = kx + IU*ky; kminus = kx - IU*ky
 
     ! ================================================================
-    ! FAST PATH (subsequent k-points): structure is fixed from the
-    ! first (slow) call. Update kp-term block values in place, re-scatter
-    ! into the cached COO buffers, and rebuild HT_csr via the cached
-    ! COO→CSR sort map. No dense matrices, no dense_to_csr_block O(N^2)
-    ! scans.
-    !
-    ! COO scatter order is byte-identical to the slow path (driven by
-    ! the unchanged block sparsity), so the cached coo_to_csr sort map
-    ! stays valid across k-points. The map is reused every iteration
-    ! (the real O(NNZ) vs O(NNZ log NNZ) win); the rowptr/colind are
-    ! rebuilt unconditionally because the active QW FEAST sweep frees
-    ! HT_csr each iteration (HT_csr%nnz == 0 on entry). A value-only
-    ! path is intentionally omitted: it would be unsafe for a caller
-    ! reusing a persistent HT_csr across a Γ→off-Γ transition (Γ-point
-    ! structure is sparser than the sentinel-recorded map).
+    ! WORKSPACE PATH: structure is captured at sentinel k=(1,0) on the
+    ! first call and reused for all k-points. Values are updated in-place
+    ! in O(NNZ) without allocating CSR blocks or sorting maps.
+    ! When HT_csr is persistent across calls (HT_csr%nnz > 0), values
+    ! are scattered in-place via csr_set_values_from_coo (O(NNZ)).
     ! ================================================================
     if (present(ws)) then
-      if (ws%initialized) then
-        ! Update the 10 cached kp-term blocks in place (O(NNZ) each)
-        call update_kp_term_values(ws%blk_Q,  kpterms, kx, ky, KP_Q)
-        call update_kp_term_values(ws%blk_T,  kpterms, kx, ky, KP_T)
-        call update_kp_term_values(ws%blk_S,  kpterms, kx, ky, KP_S)
-        call update_kp_term_values(ws%blk_SC, kpterms, kx, ky, KP_SC)
-        call update_kp_term_values(ws%blk_R,  kpterms, kx, ky, KP_R)
-        call update_kp_term_values(ws%blk_RC, kpterms, kx, ky, KP_RC)
-        call update_kp_term_values(ws%blk_PZ, kpterms, kx, ky, KP_PZ)
-        call update_kp_term_values(ws%blk_PP, kpterms, kx, ky, KP_PP)
-        call update_kp_term_values(ws%blk_PM, kpterms, kx, ky, KP_PM)
-        call update_kp_term_values(ws%blk_A,  kpterms, kx, ky, KP_A)
+      if (.not. ws%initialized) then
+        call init_qw_workspace_sentinel(ws, kpterms, profile, cfg, N, Ntot)
+      end if
 
-        ! blk_diff = Q - T, blk_temp = 0.5*(Q + T).  csr_add reallocates
-        ! its output (intent(out)); ws%blk_diff/blk_temp are distinct
-        ! from blk_Q/blk_T so no aliasing.  Driven by the centralized
-        ! block-formula descriptor via the shared CSR helper.
-        call build_kp_derived_csr_blocks(ws%blk_Q, ws%blk_T, &
-                                         ws%blk_diff, ws%blk_temp)
+      ! Update the 10 cached kp-term blocks in place (O(NNZ) each)
+      call update_kp_term_values(ws%blk_Q,  kpterms, kx, ky, KP_Q)
+      call update_kp_term_values(ws%blk_T,  kpterms, kx, ky, KP_T)
+      call update_kp_term_values(ws%blk_S,  kpterms, kx, ky, KP_S)
+      call update_kp_term_values(ws%blk_SC, kpterms, kx, ky, KP_SC)
+      call update_kp_term_values(ws%blk_R,  kpterms, kx, ky, KP_R)
+      call update_kp_term_values(ws%blk_RC, kpterms, kx, ky, KP_RC)
+      call update_kp_term_values(ws%blk_PZ, kpterms, kx, ky, KP_PZ)
+      call update_kp_term_values(ws%blk_PP, kpterms, kx, ky, KP_PP)
+      call update_kp_term_values(ws%blk_PM, kpterms, kx, ky, KP_PM)
+      call update_kp_term_values(ws%blk_A,  kpterms, kx, ky, KP_A)
 
-        ! Re-scatter into cached COO buffers (reset index, overwrite in
-        ! place; same insertion order as the slow path).
-        coo_idx = 0
-        call insert_main_blocks(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
-          ws%coo_capacity, coo_idx, ws%blk_Q, ws%blk_T, ws%blk_S, ws%blk_SC, &
-          ws%blk_R, ws%blk_RC, ws%blk_PZ, ws%blk_PP, ws%blk_PM, ws%blk_A, &
-          ws%blk_diff, ws%blk_temp, N)
-        call insert_profile_diagonal(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
-          ws%coo_capacity, coo_idx, profile, N)
-        if (allocated(cfg%strain_blocks%delta_Ec)) then
-          call insert_strain_coo(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
-            ws%coo_capacity, coo_idx, cfg%strain_blocks, N)
-        end if
-        if (any(abs(cfg%bdg%B_vec) > 1.0e-12_dp)) then
-          call insert_zeeman_coo(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
-            ws%coo_capacity, coo_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, &
-            cfg%grid, N)
-        end if
+      ! blk_diff = Q - T, blk_temp = 0.5*(Q + T) in-place value updates
+      call update_kp_derived_csr_values(ws%blk_Q, ws%blk_T, &
+                                       ws%blk_diff, ws%blk_temp)
 
-        ! Rebuild HT_csr from the re-scattered COO via the cached COO→CSR
-        ! sort map (single rebuild path). The sort map is recorded once
-        ! (slow path / workspace init) and reused every iteration: this is
-        ! the O(NNZ) win over a fresh O(NNZ log NNZ) sort. We rebuild the
-        ! rowptr/colind unconditionally rather than value-only, because the
-        ! active QW FEAST sweep frees HT_csr each iteration (HT_csr%nnz == 0
-        ! on entry); a value-only path would be a latent footgun for any
-        ! future caller reusing a persistent HT_csr across a Γ→off-Γ
-        ! transition (Γ-point structure is sparser than the sentinel-recorded
-        ! map). The map is deterministic so repopulation is harmless.
+      ! Re-scatter into cached COO buffers (reset index, overwrite in place)
+      coo_idx = 0
+      call insert_main_blocks(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
+        ws%coo_capacity, coo_idx, ws%blk_Q, ws%blk_T, ws%blk_S, ws%blk_SC, &
+        ws%blk_R, ws%blk_RC, ws%blk_PZ, ws%blk_PP, ws%blk_PM, ws%blk_A, &
+        ws%blk_diff, ws%blk_temp, N)
+      call insert_profile_diagonal(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
+        ws%coo_capacity, coo_idx, profile, N)
+      if (allocated(cfg%strain_blocks%delta_Ec)) then
+        call insert_strain_coo(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
+          ws%coo_capacity, coo_idx, cfg%strain_blocks, N)
+      end if
+      call insert_zeeman_coo(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
+        ws%coo_capacity, coo_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, &
+        cfg%grid, N, apply_spin_gauge=.true.)
+
+      ! Value-only scatter when HT_csr retains matching structure,
+      ! or cached sort build when HT_csr is empty / freed between calls.
+      if (ws%coo_cache%initialized .and. HT_csr%nnz > 0) then
+        call csr_set_values_from_coo(HT_csr, coo_idx, &
+          ws%coo_cache%coo_to_csr(1:coo_idx), ws%coo_vals(1:coo_idx))
+      else
         call csr_build_from_coo_cached(HT_csr, Ntot, Ntot, coo_idx, &
           ws%coo_rows(1:coo_idx), ws%coo_cols(1:coo_idx), &
           ws%coo_vals(1:coo_idx), ws%coo_cache%coo_to_csr)
-        ws%coo_cache%coo_nnz_in = coo_idx
-        ws%coo_cache%initialized = .true.
-        return
       end if
+      ws%coo_cache%coo_nnz_in = coo_idx
+      ws%coo_cache%initialized = .true.
+      return
     end if
 
     ! ================================================================
-    ! Build dense kp-term matrices (exact same formulas as ZB8bandQW)
+    ! SLOW PATH (stateless callers without workspace): build dense
+    ! kp-term matrices and convert to CSR.
     ! ================================================================
     allocate(Q(N,N), T(N,N), S(N,N), SC(N,N))
     allocate(R(N,N), RC(N,N), PZ(N,N), PP(N,N), PM(N,N), A(N,N))
@@ -436,7 +515,6 @@ contains
     deallocate(Q, T, S, SC, R, RC, PZ, PP, PM, A)
 
     ! blk_diff = Q - T, blk_temp = 0.5*(Q + T)
-    ! (slow path: full CSR build via the centralized descriptor helper)
     call build_kp_derived_csr_blocks(blk_Q, blk_T, blk_diff, blk_temp)
 
     ! ================================================================
@@ -451,9 +529,7 @@ contains
     if (allocated(cfg%strain_blocks%delta_Ec)) then
       nnz_est = nnz_est + 32 * N
     end if
-    if (any(abs(cfg%bdg%B_vec) > 1.0e-12_dp)) then
-      nnz_est = nnz_est + 8 * N
-    end if
+    nnz_est = nnz_est + 64 * N
     coo_capacity = nnz_est + nnz_est / 5
 
     allocate(coo_rows(coo_capacity))
@@ -479,169 +555,16 @@ contains
     end if
 
     ! Zeeman splitting
-    if (any(abs(cfg%bdg%B_vec) > 1.0e-12_dp)) then
-      call insert_zeeman_coo(coo_rows, coo_cols, coo_vals, coo_capacity, &
-        coo_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, cfg%grid, N)
-    end if
+    call insert_zeeman_coo(coo_rows, coo_cols, coo_vals, coo_capacity, &
+      coo_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, cfg%grid, N, apply_spin_gauge=.true.)
 
-    ! ================================================================
     ! Build final CSR from COO
-    ! Route through the workspace's COO→CSR sort cache when ws is present
-    ! so the sort map is recorded on the first (slow) call and reused on
-    ! subsequent calls. The values-only path (csr_set_values_from_coo) is
-    ! only safe when HT_csr already holds the matching structure; callers
-    ! that free HT_csr between calls (HT_csr%nnz == 0) must rebuild from
-    ! scratch. This mirrors the wire path's HT_csr%nnz > 0 guard.
-    ! ================================================================
-    if (present(ws)) then
-      if (ws%coo_cache%initialized .and. HT_csr%nnz > 0) then
-        call finalize_coo_to_csr(HT_csr, Ntot, coo_rows, coo_cols, coo_vals, &
-          coo_idx, coo_cache=ws%coo_cache)
-      else if (.not. ws%coo_cache%initialized) then
-        call finalize_coo_to_csr(HT_csr, Ntot, coo_rows, coo_cols, coo_vals, &
-          coo_idx, coo_cache=ws%coo_cache)
-      else
-        ! Cache initialized but HT_csr was freed between calls: rebuild
-        ! from scratch (the cached map stays valid for future reuse).
-        call finalize_coo_to_csr(HT_csr, Ntot, coo_rows, coo_cols, coo_vals, &
-          coo_idx)
-      end if
-    else if (present(coo_cache)) then
+    if (present(coo_cache)) then
       call finalize_coo_to_csr(HT_csr, Ntot, coo_rows, coo_cols, coo_vals, &
         coo_idx, coo_cache=coo_cache)
     else
       call finalize_coo_to_csr(HT_csr, Ntot, coo_rows, coo_cols, coo_vals, &
         coo_idx)
-    end if
-
-    ! ================================================================
-    ! Workspace initialization: capture the k-INDEPENDENT CSR structure
-    ! for all cached blocks. Built at a sentinel k=(1,0) so the
-    ! k-prefactor-dependent blocks (S, SC, R, RC, PP, PM) expose their
-    ! full nonzero pattern — at k=0 these blocks are identically zero
-    ! and dense_to_csr_block would collapse them to empty structure,
-    ! silently dropping their contributions at k!=0 on the fast path.
-    ! Values are recomputed by update_kp_term_values; only structure
-    ! matters here.  blk_diff/blk_temp derive their structure from the
-    ! sentinel-k Q and T (same union pattern as any real k).
-    ! ================================================================
-    if (present(ws)) then
-      if (.not. ws%initialized) then
-        block
-          ! Sentinel-k dense temporaries (structure capture only)
-          complex(kind=dp), allocatable :: sQ(:,:), sT(:,:), sS(:,:), sSC(:,:)
-          complex(kind=dp), allocatable :: sR(:,:), sRC(:,:), sPZ(:,:), sPP(:,:), sPM(:,:), sA(:,:)
-          type(csr_matrix) :: sblk_Q, sblk_T, sblk_S, sblk_SC
-          type(csr_matrix) :: sblk_R, sblk_RC, sblk_PZ, sblk_PP, sblk_PM, sblk_A
-          type(csr_matrix) :: sblk_diff, sblk_temp
-
-          ! kx=1, ky=0: makes k2=1, kplus=1, kminus=1, kx2-ky2=1, kxky=0.
-          ! All k-prefactors are nonzero, so every structurally-nonzero
-          ! entry of each block is exposed (no sparsity collapse).
-          allocate(sQ(N,N), sT(N,N), sS(N,N), sSC(N,N))
-          allocate(sR(N,N), sRC(N,N), sPZ(N,N), sPP(N,N), sPM(N,N), sA(N,N))
-          call compute_dense_kp_blocks(kpterms, N, 1.0_dp, 0.0_dp, &
-            sQ, sT, sS, sSC, sR, sRC, sPZ, sPP, sPM, sA)
-
-          call dense_to_csr_block(sQ, N, sparse_tol, sblk_Q)
-          call dense_to_csr_block(sT, N, sparse_tol, sblk_T)
-          call dense_to_csr_block(sS, N, sparse_tol, sblk_S)
-          call dense_to_csr_block(sSC, N, sparse_tol, sblk_SC)
-          call dense_to_csr_block(sR, N, sparse_tol, sblk_R)
-          call dense_to_csr_block(sRC, N, sparse_tol, sblk_RC)
-          call dense_to_csr_block(sPZ, N, sparse_tol, sblk_PZ)
-          call dense_to_csr_block(sPP, N, sparse_tol, sblk_PP)
-          call dense_to_csr_block(sPM, N, sparse_tol, sblk_PM)
-          call dense_to_csr_block(sA, N, sparse_tol, sblk_A)
-          deallocate(sQ, sT, sS, sSC, sR, sRC, sPZ, sPP, sPM, sA)
-
-          ! Derived blocks: structure = union of Q and T patterns.
-          ! (Centralized descriptor helper: Q - T and 0.5*(Q + T).)
-          call build_kp_derived_csr_blocks(sblk_Q, sblk_T, sblk_diff, sblk_temp)
-
-          call csr_clone_structure(sblk_Q, ws%blk_Q)
-          call csr_clone_structure(sblk_T, ws%blk_T)
-          call csr_clone_structure(sblk_S, ws%blk_S)
-          call csr_clone_structure(sblk_SC, ws%blk_SC)
-          call csr_clone_structure(sblk_R, ws%blk_R)
-          call csr_clone_structure(sblk_RC, ws%blk_RC)
-          call csr_clone_structure(sblk_PZ, ws%blk_PZ)
-          call csr_clone_structure(sblk_PP, ws%blk_PP)
-          call csr_clone_structure(sblk_PM, ws%blk_PM)
-          call csr_clone_structure(sblk_A, ws%blk_A)
-          call csr_clone_structure(sblk_diff, ws%blk_diff)
-          call csr_clone_structure(sblk_temp, ws%blk_temp)
-
-          call csr_free(sblk_Q); call csr_free(sblk_T)
-          call csr_free(sblk_S); call csr_free(sblk_SC)
-          call csr_free(sblk_R); call csr_free(sblk_RC)
-          call csr_free(sblk_PZ); call csr_free(sblk_PP)
-          call csr_free(sblk_PM); call csr_free(sblk_A)
-          call csr_free(sblk_diff); call csr_free(sblk_temp)
-        end block
-
-        ! Size the cached COO buffers from the SENTINEL-k block nnz
-        ! (>= the real-k=0 nnz, since sentinel exposes the full k-
-        ! independent sparsity).  The slow path's local coo_rows/cols/
-        ! vals were sized for the k=0 pattern and may be too small for
-        ! the fast path's denser scatter, so we discard them and
-        ! allocate fresh at the sentinel capacity.
-        nnz_est = 2*ws%blk_Q%nnz + 2*ws%blk_T%nnz + 6*ws%blk_S%nnz + 6*ws%blk_SC%nnz
-        nnz_est = nnz_est + 5*ws%blk_R%nnz + 3*ws%blk_RC%nnz + 8*ws%blk_PZ%nnz
-        nnz_est = nnz_est + 6*ws%blk_PP%nnz + 5*ws%blk_PM%nnz + 2*ws%blk_A%nnz
-        nnz_est = nnz_est + 4*(ws%blk_Q%nnz + ws%blk_T%nnz)
-        nnz_est = nnz_est + 2*(ws%blk_Q%nnz + ws%blk_T%nnz)
-        nnz_est = nnz_est + 8 * N
-        if (allocated(cfg%strain_blocks%delta_Ec)) then
-          nnz_est = nnz_est + 32 * N
-        end if
-        if (any(abs(cfg%bdg%B_vec) > 1.0e-12_dp)) then
-          nnz_est = nnz_est + 8 * N
-        end if
-        ws%coo_capacity = nnz_est + nnz_est / 5
-        allocate(ws%coo_rows(ws%coo_capacity))
-        allocate(ws%coo_cols(ws%coo_capacity))
-        allocate(ws%coo_vals(ws%coo_capacity))
-
-        ! Record the COO→CSR sort map from the sentinel-k structure so
-        ! the fast path's re-scatter (same sentinel structure → same
-        ! (row,col) sequence) can reuse it via csr_build_from_coo_cached
-        ! without re-sorting.  The cached blocks currently hold zero
-        ! values (from csr_clone_structure); only the (row,col) pattern
-        ! drives the map, so values are irrelevant here.  We scatter
-        ! into the just-allocated ws COO buffers and build a throwaway
-        ! CSR to capture the map.
-        block
-          type(csr_matrix) :: map_scratch
-          integer :: map_idx
-
-          map_idx = 0
-          call insert_main_blocks(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
-            ws%coo_capacity, map_idx, ws%blk_Q, ws%blk_T, ws%blk_S, ws%blk_SC, &
-            ws%blk_R, ws%blk_RC, ws%blk_PZ, ws%blk_PP, ws%blk_PM, ws%blk_A, &
-            ws%blk_diff, ws%blk_temp, N)
-          call insert_profile_diagonal(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
-            ws%coo_capacity, map_idx, profile, N)
-          if (allocated(cfg%strain_blocks%delta_Ec)) then
-            call insert_strain_coo(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
-              ws%coo_capacity, map_idx, cfg%strain_blocks, N)
-          end if
-          if (any(abs(cfg%bdg%B_vec) > 1.0e-12_dp)) then
-            call insert_zeeman_coo(ws%coo_rows, ws%coo_cols, ws%coo_vals, &
-              ws%coo_capacity, map_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, &
-              cfg%grid, N)
-          end if
-
-          call csr_build_from_coo_cached(map_scratch, Ntot, Ntot, map_idx, &
-            ws%coo_rows(1:map_idx), ws%coo_cols(1:map_idx), &
-            ws%coo_vals(1:map_idx), ws%coo_cache%coo_to_csr)
-          ws%coo_cache%coo_nnz_in = map_idx
-          ws%coo_cache%initialized = .true.
-          call csr_free(map_scratch)
-        end block
-
-        ws%initialized = .true.
-      end if
     end if
 
     ! Cleanup

@@ -18,8 +18,11 @@ mkdir -p "$WORKDIR/output"
 
 # Run
 cd "$WORKDIR"
-"$EXE" > test_output.log 2>&1
-RC=$?
+if "$EXE" > test_output.log 2>&1; then
+    RC=0
+else
+    RC=$?
+fi
 if [ $RC -ne 0 ]; then
     echo "FAIL: bandStructure returned exit code $RC"
     cat test_output.log
@@ -40,11 +43,9 @@ if [ ! -f "$WORKDIR/output/eigenvalues.dat" ]; then
     exit 1
 fi
 
-# Extract only the first data line (k=1, deterministic) for comparison.
-# Use awk to avoid SIGPIPE with pipefail from grep|head.
-awk '/^[^#]/{print; exit}' "$WORKDIR/output/eigenvalues.dat" > "$WORKDIR/output/eig_k1.dat"
-awk '/^[^#]/{print; exit}' "$REF_DIR/eigenvalues.dat" > "$WORKDIR/ref_k1.dat"
+awk '$1 ~ /^[-+0-9]/ && $1 == 0 {print; exit}' "$WORKDIR/output/eigenvalues.dat" > "$WORKDIR/output/eig_k0.dat"
+awk '$1 ~ /^[-+0-9]/ && $1 == 0 {print; exit}' "$REF_DIR/eigenvalues.dat" > "$WORKDIR/ref_k0.dat"
 
-python3 "$COMPARE" "$WORKDIR/ref_k1.dat" "$WORKDIR/output/eig_k1.dat" --tolerance 1e-8
+python3 "$COMPARE" "$WORKDIR/ref_k0.dat" "$WORKDIR/output/eig_k0.dat" --tolerance 1e-8
 
 echo "PASS: SC wire eigenvalues match golden data"

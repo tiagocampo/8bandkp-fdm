@@ -1,7 +1,6 @@
 #!/bin/bash
-# Integration test: wire optical transitions should be built from the states
-# nearest the actual band edge, not from the deepest valence states in the FEAST
-# window.
+# Integration test: wire optical transitions should use the band-character edge
+# detector and the requested near-gap states from a complete spectrum.
 set -euo pipefail
 
 EXE="$1"
@@ -15,8 +14,8 @@ trap "rm -rf $WORKDIR" EXIT
 mkdir -p "$WORKDIR/output"
 
 cd "$WORKDIR"
-"$EXE" > test_output.log 2>&1
-RC=$?
+RC=0
+"$EXE" > test_output.log 2>&1 || RC=$?
 if [ $RC -ne 0 ]; then
     echo "FAIL: gfactorCalculation returned exit code $RC"
     cat test_output.log

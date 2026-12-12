@@ -7,7 +7,7 @@ band_idx = 1
 [wave_vector]
 mode = "kz"
 max = 0.01
-nsteps = 2
+nsteps = 3
 
 [bands]
 num_cb = 4
@@ -37,10 +37,10 @@ mixing_alpha = 0.3
 temperature = 300.0
 fermi_mode = "charge_neutrality"
 num_kpar = 5
-kpar_max = 0.5
+kpar_max = 0.2
 
 [solver]
 method = "DENSE"
-mode = "ENERGY"
-emin = -1.5
-emax = 2.0
+# The SC consumer locally switches this solve to variable-cardinality ENERGY
+# candidates, then stores exactly four CB plus eight VB states.
+mode = "INDEX"

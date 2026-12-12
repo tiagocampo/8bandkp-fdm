@@ -39,8 +39,8 @@ S4_TEMPLATE = (
     "\n"
     "[wave_vector]\n"
     'mode = "kx"\n'
-    "max = 0.1\n"
-    "nsteps = 21\n"
+    "max = 0.01\n"
+    "nsteps = 5\n"
     "\n"
     "[bands]\n"
     "num_cb = 4\n"
@@ -61,6 +61,8 @@ S4_GF_TEMPLATE = (
     'confinement = "qw"\n'
     "FDorder = {fdorder}\n"
     "fd_step = {fdstep}\n"
+    "which_band = 0\n"
+    "band_idx = 1\n"
     "\n"
     "[wave_vector]\n"
     'mode = "k0"\n'
@@ -81,8 +83,6 @@ S4_GF_TEMPLATE = (
     "z_min = -50\n"
     "z_max = 50\n"
     "\n"
-    "which_band = 0\n"
-    "band_idx = 1\n"
 )
 
 S4_OPTICS_TEMPLATE = (
@@ -91,9 +91,9 @@ S4_OPTICS_TEMPLATE = (
     "fd_step = {fdstep}\n"
     "\n"
     "[wave_vector]\n"
-    'mode = "k0"\n'
-    "max = 0.0\n"
-    "nsteps = 1\n"
+    'mode = "kx"\n'
+    "max = 0.02\n"
+    "nsteps = 5\n"
     "\n"
     "[bands]\n"
     "num_cb = 4\n"
@@ -109,8 +109,6 @@ S4_OPTICS_TEMPLATE = (
     "z_min = -50\n"
     "z_max = 50\n"
     "\n"
-    "which_band = 0\n"
-    "band_idx = 1\n"
     "\n"
     "[optics]\n"
     "linewidth_lorentzian = 0.030\n"
@@ -118,7 +116,7 @@ S4_OPTICS_TEMPLATE = (
     "refractive_index = 3.3\n"
     "E_min = 1.3\n"
     "E_max = 2.0\n"
-    "num_energy_points = 300\n"
+    "num_energy_points = 4801\n"
     "temperature = 300.0\n"
     "carrier_density = 0.0\n"
     "gain_enabled = false\n"
@@ -258,10 +256,11 @@ def extract_effective_mass_fixed(output_dir):
     """Extract effective mass using fixed k-range from k-sweep eigenvalues."""
     from star_helpers import extract_effective_mass
     eig_path = os.path.join(output_dir, "eigenvalues.dat")
-    result = extract_effective_mass(eig_path, cb_index=-1)
-    if result is None:
+    # The retained spectrum contains eight VB states, then the CB1 pair.
+    result = extract_effective_mass(eig_path, cb_index=8)
+    if result is None or result[2] < 0.9999:
         return None
-    return result[0]  # m_star
+    return result[0]  # m_star; reject the shared helper's low-quality fallback
 
 
 # ---------------------------------------------------------------------------
@@ -366,6 +365,16 @@ def run_system_convergence(build_dir, source_dir, sys_key):
             print(f"    {'PASS' if report['passed'] else 'FAIL'}")
 
         if len(h_vals) >= 3 and len(cb2_vals) >= 3 and len(h_vals) == len(cb2_vals):
+            if 'CB2_energy' in sys_info['observables']:
+                report_cb2 = make_convergence_report(
+                    f'{sys_key}_{sys_info["name"]}', 'CB2_energy', h_vals, cb2_vals,
+                    order=fdorder, theoretical_rate=fdorder if rate_tol is not None else None,
+                    rate_tolerance=rate_tol,
+                )
+                if not require_mono and not report_cb2['monotonic']:
+                    report_cb2['failures'] = [f for f in report_cb2['failures'] if 'monotonic' not in f]
+                    report_cb2['passed'] = not report_cb2['failures']
+                all_reports['CB2_energy'] = report_cb2
             spacing = [cb2_vals[i] - cb1_vals[i] for i in range(len(cb1_vals))]
             report_sp = make_convergence_report(
                 f'{sys_key}_{sys_info["name"]}', 'subband_spacing',
@@ -410,7 +419,8 @@ def run_system_convergence(build_dir, source_dir, sys_key):
                 cfg_path = os.path.join(work, "staged.toml")
                 with open(cfg_path, 'w') as f:
                     f.write(cfg_content)
-                rc, output_dir = run_exe(build_dir, "gfactorCalculation", cfg_path, work, timeout=300)
+                # The finest all-state response exceeded the former 300s/600s harness cap under load.
+                rc, output_dir = run_exe(build_dir, "gfactorCalculation", cfg_path, work, timeout=900)
                 if rc != 0:
                     continue
                 gz = extract_gz(output_dir)
@@ -459,6 +469,25 @@ def run_system_convergence(build_dir, source_dir, sys_key):
             rich_str = f"{rich_val:.6f} eV" if rich_val is not None else "N/A"
             print(f"    Richardson edge: {rich_str}, {'PASS' if report['passed'] else 'FAIL'}")
 
+    for report in all_reports.values():
+        report['scope'] = 'finite_representation_grid_refinement'
+        report['continuum_certified'] = False
+        report['kinetic_endpoint_closure'] = 'edge_penalty_half_coefficient_over_h_squared'
+        report['material_interface_assignment'] = 'existing_last_layer_wins_on_grid'
+        report['boundary_condition_certified'] = False
+    if 'effective_mass' in all_reports:
+        all_reports['effective_mass']['target'] = 'lowest_retained_conduction_pair'
+        all_reports['effective_mass']['k_max_A_inverse'] = 0.01
+        all_reports['effective_mass']['parabolic_limit_certified'] = False
+    if 'absorption_edge' in all_reports:
+        all_reports['absorption_edge']['edge_definition'] = 'first_crossing_at_10_percent_of_TE_peak'
+        all_reports['absorption_edge']['energy_grid_points'] = 4801
+        all_reports['absorption_edge']['energy_grid_step_eV'] = 0.7/4800
+        all_reports['absorption_edge']['energy_sampling_certified'] = False
+        all_reports['absorption_edge']['radial_k_max_A_inverse'] = 0.02
+        all_reports['absorption_edge']['radial_k_points'] = 5
+        all_reports['absorption_edge']['quadrature_certified'] = False
+        all_reports['absorption_edge']['absolute_normalization_certified'] = False
     return all_reports
 
 
@@ -480,6 +509,11 @@ def main():
 
     for sys_key in ['S4', 'S5', 'S6']:
         reports = run_system_convergence(build_dir, source_dir, sys_key)
+        for observable in SYSTEMS[sys_key]['observables']:
+            report = reports.setdefault(observable, {'passed':False, 'failures':[], 'grid_data':[]})
+            if len(report['grid_data']) != len(SYSTEMS[sys_key]['fdsteps']):
+                report['passed'] = False
+                report['failures'].append('missing results for declared mesh points')
         all_system_reports[sys_key] = reports
         for obs_name, report in reports.items():
             if not report['passed']:

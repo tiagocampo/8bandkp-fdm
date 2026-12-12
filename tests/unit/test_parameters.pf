@@ -69,6 +69,31 @@ contains
   end subroutine test_p_from_ep
 
   @test
+  subroutine test_forced_renormalization_keeps_parameters_dimensionless()
+    ! Foreman, Phys. Rev. B 56, R12748 (1997), Eqs. (9)-(10): the
+    ! modified gamma values are dimensionless; hbar^2/(2*m0) enters only
+    ! when they form kinetic-energy coefficients in a Hamiltonian consumer.
+    type(paramStruct) :: params(1)
+    character(len=255) :: material(1)
+    real(kind=dp) :: gamma0, expected_ep, expected_a
+
+    material(1) = "GaAs"
+    call paramDatabase(material, 1, params, force_renormalization=.true.)
+
+    gamma0 = 1.0_dp / 0.067_dp
+    expected_ep = (gamma0 - 1.0_dp) * 1.519_dp * (1.519_dp + 0.341_dp) / &
+      (1.519_dp + (2.0_dp / 3.0_dp) * 0.341_dp)
+    expected_a = -((1.519_dp + (2.0_dp / 3.0_dp) * 0.341_dp) / &
+      (1.519_dp + 0.341_dp)) * (expected_ep / 1.519_dp) + gamma0
+
+    @assertEqual(expected_a, params(1)%A, tolerance=1.0e-12_dp)
+    @assertEqual(6.98_dp - expected_ep / (3.0_dp * 1.519_dp), params(1)%gamma1, tolerance=1.0e-12_dp)
+    @assertEqual(2.06_dp - expected_ep / (6.0_dp * 1.519_dp), params(1)%gamma2, tolerance=1.0e-12_dp)
+    @assertEqual(2.93_dp - expected_ep / (6.0_dp * 1.519_dp), params(1)%gamma3, tolerance=1.0e-12_dp)
+    @assertEqual(sqrt(expected_ep * const), params(1)%P, tolerance=1.0e-12_dp)
+  end subroutine test_forced_renormalization_keeps_parameters_dimensionless
+
+  @test
   subroutine test_multi_material()
     type(paramStruct) :: params(3)
     character(len=255) :: material(3)

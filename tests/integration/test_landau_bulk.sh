@@ -19,8 +19,11 @@ mkdir -p "$WORKDIR/output"
 
 # Run
 cd "$WORKDIR"
-"$EXE" > test_output.log 2>&1
-RC=$?
+if "$EXE" > test_output.log 2>&1; then
+    RC=0
+else
+    RC=$?
+fi
 if [ $RC -ne 0 ]; then
     echo "FAIL: bandStructure returned exit code $RC"
     cat test_output.log

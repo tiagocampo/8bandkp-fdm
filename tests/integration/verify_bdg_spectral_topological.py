@@ -2,22 +2,11 @@
 # COVERAGE: observable=bdg_ldos_topological geometry=wire material=InAs
 # COVERAGE: observable=bdg_spectral_function_topological geometry=wire material=InAs
 # COVERAGE: observable=bdg_nambu_ldos_topological geometry=wire material=InAs
-"""Issue 11 fix1: regenerate BdG LDOS / Nambu / A(k,E) plots from the
-topological wire config (PR40 / Issue 07) at B = 2 B_crit.
+"""Generate diagnostic BdG LDOS, Nambu, and spectral plots.
 
-This is the headline MZM-signature companion to verify_bdg_spectral.py
-(which uses the trivial 3x3, B=0 smoke-test config and produces flat
-plots). Here we use the actual topological InAs/GaAs core/shell wire
-config (50-site, mu = 0.6601 eV) with B_vec = [5.6, 0, 0] T (transverse,
-above B_crit ~ 2.8 T) to expose:
-
-  1. Zero-bias peak in bdg_ldos.dat at E = 0
-  2. In-gap mode in bdg_spectral.dat at kz = 0, E ~= 0
-  3. Symmetric electron/hole Nambu weight in bdg_ldos_nambu.dat at the MZM
-
-B is overridden at runtime (text replace on the loaded TOML, no new
-TOML fields per ADR 0002). Spectral E/k grids are also overridden
-inside [topology] for a tight +/- 5 delta_0 window around E = 0.
+The historical InAs/GaAs fixture and field are retained as numerical inputs.
+These sampled artifacts do not establish a topological phase or Majorana mode;
+without the complete physical evidence this verifier returns INCONCLUSIVE.
 
 Args: <topologicalAnalysis_exe> <topological_wire_config>
 """
@@ -25,6 +14,7 @@ import os
 import re
 import sys
 import subprocess
+import tempfile
 from pathlib import Path
 
 # --- Plot generation (Issue 11 fix1) ---------------------------------------
@@ -39,7 +29,7 @@ OMP = "4"
 
 # Physics knobs for the topological-regime regen (override at runtime
 # so we do not modify any TOML on disk -- ADR 0002).
-B_TOPO_TESLA = 5.6          # ~ 2 * B_crit; reopened topological regime
+B_TOPO_TESLA = 5.6          # historical diagnostic field (T)
 DELTA_0_EV = 0.0002         # matches wire_inas_gaas_bdg_topological.toml [bdg]
 E_HALF_WINDOW_FACTORS = 5.0 # +/- 5*delta_0 around E=0 captures the in-gap mode
 SPECTRAL_NE = 11            # E grid for the LDOS curve. Each E point runs
@@ -55,8 +45,8 @@ SPECTRAL_NK = 1
 
 
 def run(text, tag, timeout=1800):
-    d = Path(f"run_{tag}")
-    d.mkdir(parents=True, exist_ok=True)
+    # Keep prior artifacts intact and never treat them as a new execution.
+    d = Path(tempfile.mkdtemp(prefix=f"run_{tag}_", dir=Path.cwd()))
     (d / "input.toml").write_text(text)
     env = dict(os.environ, OMP_NUM_THREADS=OMP)
     p = subprocess.run([EXE], cwd=d, env=env, capture_output=True,
@@ -73,18 +63,22 @@ def run(text, tag, timeout=1800):
 def override_toml(text, B_T):
     """Apply Issue 11 fix1 runtime overrides (no new fields, ADR 0002)."""
     # Override [bdg] B_vec with a transverse B = 2*B_crit.
-    text = re.sub(
+    text, count = re.subn(
         r"(\[bdg\][^\[]*?B_vec\s*=\s*)\[[^\]]*\]",
         lambda m: m.group(1) + f"[{B_T}, 0.0, 0.0]",
         text, count=1, flags=re.S,
     )
+    if count != 1:
+        raise ValueError('required [bdg] B_vec override not found')
     # Override [topology] mode = "bdq_spectral" (the spectral-mode
     # branch in main_topology that emits LDOS/Nambu/A(k,E)).
-    text = re.sub(
+    text, count = re.subn(
         r'^(\[topology\][^\[]*?mode\s*=\s*)"[^\"]+"',
         lambda m: m.group(1) + '"bdq_spectral"',
         text, count=1, flags=re.M | re.S,
     )
+    if count != 1:
+        raise ValueError('required [topology] mode override not found')
     # Tight spectral window around E=0 (captures MZM peak + gap edges).
     half = E_HALF_WINDOW_FACTORS * DELTA_0_EV
     eta = DELTA_0_EV * 0.5
@@ -98,69 +92,99 @@ def override_toml(text, B_T):
         ("spectral_k_max", "0.0"),
         ("spectral_nk",    f"{SPECTRAL_NK}"),
     ]
+    header = re.search(r"^[ \t]*\[topology\][ \t]*(?:\#.*)?$", text, re.M)
+    if not header:
+        raise ValueError('required [topology] section not found')
+    tail = text[header.end():]
+    end = re.search(r"^[ \t]*\[", tail, re.M)
+    boundary = header.end() + (end.start() if end else len(tail))
+    body = text[header.end():boundary]
     for key, val in spectral_overrides:
-        if re.search(rf"^{re.escape(key)}\s*=", text, flags=re.M):
-            text = re.sub(rf"^{re.escape(key)}\s*=\s*[^\n]+",
-                          f"{key} = {val}", text, count=1, flags=re.M)
+        pattern = re.compile(rf"^[ \t]*{re.escape(key)}[ \t]*=[^\n]*", re.M)
+        matches = list(pattern.finditer(body))
+        if len(matches) > 1:
+            raise ValueError(f'duplicate [topology] {key}')
+        if matches:
+            body = pattern.sub(f"{key} = {val}", body, count=1)
         else:
-            # Inject into the [topology] block (create it if absent).
-            text = inject_into_section(text, "topology",
-                                       f"{key} = {val}")
-    return text
+            body = body.rstrip('\n') + f"\n{key} = {val}\n"
+    return text[:header.end()] + body + text[boundary:]
 
 
-def inject_into_section(text, section, line):
-    """Append `line` under [section]; create the section if missing."""
-    pat = re.compile(rf"^\[{re.escape(section)}\]\s*$", flags=re.M)
-    m = pat.search(text)
-    if m:
-        # Find end of section (next [...] header or EOF).
-        tail = text[m.end():]
-        end = re.search(r"^\[[^\]]+\]\s*$", tail, flags=re.M)
-        idx = m.end() + (end.start() if end else len(tail))
-        # Insert `line` followed by a blank separator. `text[idx:]` starts
-        # with the next section header (or EOF), so we add a leading "\n".
-        return text[:idx].rstrip("\n") + "\n\n" + line + "\n" + text[idx:]
-    # No [section]: append at EOF.
-    return text.rstrip() + f"\n\n[{section}]\n{line}\n"
+def _read_columns(path, count):
+    rows = []
+    with open(path) as stream:
+        for line_no, line in enumerate(stream, 1):
+            line = line.strip()
+            if not line or line.startswith('#'):
+                continue
+            parts = line.split()
+            if len(parts) != count:
+                raise ValueError(f'{path.name}:{line_no}: expected {count} columns')
+            try:
+                rows.append(tuple(float(x) for x in parts))
+            except ValueError as exc:
+                raise ValueError(f'{path.name}:{line_no}: invalid numeric value') from exc
+    return rows
 
 
 def read_3col(path):
-    """Parse 3-column whitespace-separated file (skipping #)."""
-    rows = []
-    for line in open(path):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split()
-        if len(parts) >= 3:
-            try:
-                rows.append((float(parts[0]), float(parts[1]),
-                             float(parts[2])))
-            except ValueError:
-                pass
-    return rows
+    return _read_columns(path, 3)
 
 
 def read_5col(path):
-    rows = []
-    for line in open(path):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split()
-        if len(parts) >= 5:
-            try:
-                rows.append((tuple(float(x) for x in parts[:5])))
-            except ValueError:
-                pass
-    return rows
+    return _read_columns(path, 5)
+
+
+def validate_artifacts(ldos_rows, nambu_rows, spectral_rows):
+    if min(len(ldos_rows), len(nambu_rows), len(spectral_rows)) < 3:
+        raise ValueError('too few LDOS, Nambu or spectral rows')
+    if not all(np.isfinite(np.asarray(rows)).all() for rows in (ldos_rows, nambu_rows, spectral_rows)):
+        raise ValueError('LDOS, Nambu and spectral values must be finite')
+    if not any(row[1] == 0.0 for row in ldos_rows):
+        raise ValueError('LDOS grid must contain E=0')
+    # Both writers serialize the same E_values array for the single-k slice.
+    if len(ldos_rows) != len(spectral_rows) or any(
+        ldos[1] != spectral[3] for ldos, spectral in zip(ldos_rows, spectral_rows)
+    ):
+        raise ValueError('LDOS and spectral energy grids must agree')
+    if not any(row[2] != 0.0 for row in ldos_rows):
+        raise ValueError('LDOS data are identically zero')
+    if len(nambu_rows) % 2:
+        raise ValueError('Nambu row count must be even')
+    half = len(nambu_rows) // 2
+    if not any(row[1] != 0.0 for row in nambu_rows[:half]) or not any(
+        row[2] != 0.0 for row in nambu_rows[half:]
+    ):
+        raise ValueError('Nambu electron and hole weights must be nonzero')
+    if any(row[4] < 0.0 for row in spectral_rows):
+        raise ValueError('spectral function must be nonnegative')
+    if not any(row[4] > 0.0 for row in spectral_rows):
+        raise ValueError('spectral function is identically zero')
+
+
+def nambu_block_difference(rows):
+    values = np.asarray(rows, dtype=float)
+    half = len(values) // 2
+    return values[:half, 1] - values[half:, 2]
 
 
 def main():
     config_text = CONFIG.read_text()
     text = override_toml(config_text, B_TOPO_TESLA)
     workdir = run(text, "bdq_spectral_topo")
+
+    status_path = workdir / "output" / "bdg_spectral_status.dat"
+    try:
+        status = status_path.read_text().splitlines()
+        if len(status) != 3 or status[0] != 'complete' or status[1] != 'nk = 1':
+            raise ValueError('execution did not complete a single-k slice')
+        index, kz = status[2].split()
+        if index != '1' or float(kz) != 0.0:
+            raise ValueError('expected the kz=0 slice')
+    except (OSError, ValueError) as exc:
+        print(f'FAIL: invalid BdG execution status: {exc}')
+        return 1
 
     ldos_path = workdir / "output" / "bdg_ldos.dat"
     nambu_path = workdir / "output" / "bdg_ldos_nambu.dat"
@@ -171,30 +195,25 @@ def main():
             print(f"FAIL: {p.name} missing or empty")
             sys.exit(1)
 
-    ldos_rows = read_3col(ldos_path)
-    nambu_rows = read_3col(nambu_path)
-    spectral_rows = read_5col(spectral_path)
-
-    if not (len(ldos_rows) >= 3 and len(nambu_rows) >= 3
-            and len(spectral_rows) >= 3):
-        print(f"FAIL: too few rows (ldos={len(ldos_rows)}, "
-              f"nambu={len(nambu_rows)}, spectral={len(spectral_rows)})")
-        sys.exit(1)
-
-    # Spectral non-negativity sanity (already enforced by the spec).
-    for r in spectral_rows:
-        if r[4] < 0.0:
-            print(f"FAIL: A(k,E) < 0 at row {r}")
-            sys.exit(1)
+    try:
+        ldos_rows = read_3col(ldos_path)
+        nambu_rows = read_3col(nambu_path)
+        spectral_rows = read_5col(spectral_path)
+        validate_artifacts(ldos_rows, nambu_rows, spectral_rows)
+        if any(row[1] != 0.0 for row in spectral_rows):
+            raise ValueError('spectral rows do not match kz=0')
+    except ValueError as exc:
+        print(f"FAIL: invalid spectral artifacts: {exc}")
+        return 1
 
     # --- Plots ----------------------------------------------------------
-    out_dir = workdir.parent / "output"
+    out_dir = workdir / "plots"
     out_dir.mkdir(parents=True, exist_ok=True)
     plot_bdg_ldos_topo(ldos_rows, out_dir / "bdg_ldos_wire_topological.png")
     plot_bdg_ldos_nambu_topo(nambu_rows, out_dir / "bdg_ldos_nambu_wire_topological.png")
     plot_bdg_spectral_topo(spectral_rows, out_dir / "bdg_spectral_AkE_wire_topological.png")
 
-    # Quick physics report (PASS criteria):
+    # Diagnostic values only: these samples do not establish a Majorana gate.
     E = np.array([r[1] for r in ldos_rows])
     L = np.array([r[2] for r in ldos_rows])
     idx_zero = int(np.argmin(np.abs(E)))
@@ -213,21 +232,15 @@ def main():
     lh_h = lh_arr[Nhalf:]   # hole block
     symmetry_err = float(np.linalg.norm(le_e - lh_h) /
                          max(np.linalg.norm(le_e), 1e-30))
-    print(f"PASS: bdq_spectral_topological (Issue 11 fix1)")
-    print(f"  B = 2*B_crit = {B_TOPO_TESLA:.2f} T, mu = {DELTA_0_EV*0+0.6601:.4f} eV, "
-          f"delta_0 = {DELTA_0_EV*1000:.2f} meV")
+    print('INCONCLUSIVE: BdG spectral artifacts do not establish a Majorana certificate')
+    print(f"  B = {B_TOPO_TESLA:.2f} T, grid reference = {DELTA_0_EV*1000:.2f} meV")
     print(f"  LDOS at E=0:       {peak_zero:.4e} (off-peak max: {peak_far:.4e})")
     print(f"  Nambu symmetry ||e - h||/||e|| = {symmetry_err:.3e}")
+    return 2
 
 
 def plot_bdg_ldos_topo(ldos_rows, out_path):
-    """Plot: BdG LDOS on the topological wire (topological regime).
-
-    PHS-symmetric: LDOS(+E) == LDOS(-E). The peak feature is the gap
-    edge at ~+/- delta_0 (the SC pairing amplitude). A sharp in-gap
-    mode at E=0 would correspond to a true MZM; its absence here is
-    the wire's actual physics at B = 5.6 T (gap reopened but no
-    in-gap mode at k=0 in this particular configuration)."""
+    """Plot sampled BdG LDOS without asserting a physical phase."""
     E = np.array([r[1] for r in ldos_rows])
     L = np.array([r[2] for r in ldos_rows])
     E_mev = E * 1000.0
@@ -241,11 +254,9 @@ def plot_bdg_ldos_topo(ldos_rows, out_path):
             label='BdG LDOS (integrated over wire sites)')
     ax.axvline(0.0, color='black', linestyle=':', alpha=0.5)
     ax.axvspan(-float(DELTA_0_EV * 1000.0), float(DELTA_0_EV * 1000.0),
-               color='gray', alpha=0.10, label=f'gap = +/- delta_0 = +/- {DELTA_0_EV*1000:.2f} meV')
+               color='gray', alpha=0.10, label=f'grid reference +/- {DELTA_0_EV*1000:.2f} meV')
     label_color = '#d62728' if peak_zero > peak_far else 'gray'
-    label = ('PHS-symmetric gap-edge peak\n'
-             '(no in-gap mode at this B for this wire)' if peak_zero < peak_far
-             else 'zero-bias peak (Majorana)')
+    label = 'sampled LDOS at zero energy'
     ax.annotate(f'{label}\nLDOS(E=0) = {peak_zero:.3e}, LDOS_edge = {peak_far:.3e}',
                 xy=(0.0, peak_zero),
                 xytext=(0.3, peak_zero + 0.15 * (peak_far - peak_zero)),
@@ -255,7 +266,7 @@ def plot_bdg_ldos_topo(ldos_rows, out_path):
     ax.set_ylabel('LDOS (1/eV)')
     ax.set_title(
         'BdG LDOS -- InAs/GaAs core/shell, '
-        f'B = {B_TOPO_TESLA:.1f} T (2 B_crit), mu = 0.6601 eV (Issue 11 fix1)'
+        f'B = {B_TOPO_TESLA:.1f} T (Issue 11 fix1)'
     )
     ax.legend(loc='upper right', fontsize=8)
     ax.grid(True, alpha=0.3)
@@ -265,7 +276,7 @@ def plot_bdg_ldos_topo(ldos_rows, out_path):
 
 
 def plot_bdg_ldos_nambu_topo(nambu_rows, out_path):
-    """Plot: Nambu-resolved BdG LDOS at E=0 -- electron = hole at the MZM."""
+    """Plot Nambu-resolved LDOS and the aligned block difference."""
     r = np.array([row[0] for row in nambu_rows])
     le = np.array([row[1] for row in nambu_rows])
     lh = np.array([row[2] for row in nambu_rows])
@@ -281,11 +292,10 @@ def plot_bdg_ldos_nambu_topo(nambu_rows, out_path):
     if Nhalf > 1:
         ax1.axvline(Nhalf + 0.5, color='black', linestyle=':', alpha=0.5,
                     label='electron/hole block boundary')
-    # The wire in the topological regime has MZM weight at the ends (r=1, r=N).
     if len(r) > 0:
         idx_max = int(np.argmax(le + lh))
         ax1.annotate(
-            f'MZM at r={r[idx_max]:.0f}\nelectron = hole',
+            f'maximum sampled weight at row {r[idx_max]:.0f}',
             xy=(r[idx_max], le[idx_max]),
             xytext=(r[idx_max] + 0.05 * len(r),
                     max(le.max(), lh.max()) * 0.7),
@@ -300,14 +310,13 @@ def plot_bdg_ldos_nambu_topo(nambu_rows, out_path):
     ax1.legend(loc='upper right', fontsize=8)
     ax1.grid(True, alpha=0.3)
 
-    # Bottom: symmetry residual (e - h) along the wire -- the MZM
-    # gives zero residual at the end sites.
-    res = le - lh
-    ax2.plot(r, res, '-', color='#2ca02c', label='LDOS_e - LDOS_h')
+    # Pair corresponding rows in the electron and hole Nambu blocks.
+    res = nambu_block_difference(nambu_rows)
+    ax2.plot(np.arange(1, Nhalf + 1), res, '-', color='#2ca02c', label='LDOS_e - LDOS_h')
     ax2.axhline(0.0, color='black', linestyle=':', alpha=0.5)
-    ax2.set_xlabel('row index r')
+    ax2.set_xlabel('index within Nambu block')
     ax2.set_ylabel('e - h residual')
-    ax2.set_title('electron = hole symmetry (MZM witness)')
+    ax2.set_title('electron - hole block difference (diagnostic)')
     ax2.legend(loc='upper right', fontsize=8)
     ax2.grid(True, alpha=0.3)
 
@@ -338,8 +347,8 @@ def plot_bdg_spectral_topo(spectral_rows, out_path):
             label='A(kz=0, E)')
     ax.axvline(0.0, color='black', linestyle=':', alpha=0.5)
     ax.axvspan(-float(DELTA_0_EV * 1000.0), float(DELTA_0_EV * 1000.0),
-               color='gray', alpha=0.10, label=f'gap = +/- delta_0 = +/- {DELTA_0_EV*1000:.2f} meV')
-    ax.annotate(f'PHS-symmetric\nA(E=0) = {a_zero:.3e}, A_edge = {a_edge:.3e}',
+               color='gray', alpha=0.10, label=f'grid reference +/- {DELTA_0_EV*1000:.2f} meV')
+    ax.annotate(f'A(E=0) = {a_zero:.3e}, sampled A_edge = {a_edge:.3e}',
                 xy=(0.0, a_zero),
                 xytext=(0.35, a_zero + 0.15 * (a_edge - a_zero)),
                 fontsize=9, color='#2ca02c',
@@ -358,4 +367,4 @@ def plot_bdg_spectral_topo(spectral_rows, out_path):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

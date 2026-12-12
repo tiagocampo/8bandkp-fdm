@@ -1,9 +1,12 @@
 module input_parser
 
-  use definitions, only: dp, iknd, init_grid_from_config, &
+  use definitions, only: dp, iknd, init_grid_from_config, validate_preconstruction, &
     simulation_config, to_upper_trim
   use parameters
   use geometry
+  use controlled_majorana_wire, only: controlled_wire_config_t, parse_controlled_wire_table, &
+    & validate_controlled_wire_preflight, set_controlled_wire_config, reset_controlled_wire_config, &
+    & get_controlled_wire_config
   use tomlf, only : get_value, set_value, toml_path, toml_parse, toml_load, &
     & toml_loads, toml_context, toml_parser_config, toml_level, &
     & toml_error, toml_stat, toml_serializer, toml_serialize, toml_dump, &
@@ -126,6 +129,18 @@ contains
     call parse_strain(table, cfg)
     call parse_gfactor(table, cfg)
 
+    ! Controlled-wire preflight must see all optional sections, including
+    ! strain, fields, and self-consistency, before configuration validation.
+    block
+      type(controlled_wire_config_t) :: cw_cfg
+      cw_cfg = get_controlled_wire_config()
+      call validate_controlled_wire_preflight(cfg, cw_cfg)
+    end block
+
+    ! Validate raw TOML values before looking up material parameters or
+    ! constructing user-sized grids, geometry arrays, and interval slices.
+    call validate_preconstruction(cfg)
+
     ! ---- Material parameter database ----
     call paramDatabase(cfg%material_names, size(cfg%material_names), cfg%params)
 
@@ -181,7 +196,7 @@ contains
   end subroutine parse_materials_bulk
 
   ! ==================================================================
-  ! QW material parsing: [[material]] with z_min/z_max + grid computation
+  ! QW material parsing: [[material]] raw z_min/z_max values.
   ! ==================================================================
   subroutine parse_materials_qw(table, cfg)
     type(toml_table), intent(inout) :: table
@@ -207,8 +222,6 @@ contains
     allocate(cfg%params(nmat))
     allocate(cfg%z_min(nmat))
     allocate(cfg%z_max(nmat))
-    allocate(cfg%int_start_pos(nmat))
-    allocate(cfg%int_end_pos(nmat))
 
     do i = 1, nmat
       call get_value(materials, i, mat, stat=stat)
@@ -227,23 +240,6 @@ contains
       call check_optional_stat(stat, 'z_max', 'material')
     end do
 
-    ! Grid computation
-    cfg%totalSize = cfg%z_max(1) - cfg%z_min(1)
-    if (cfg%fd_step < 3) then
-      block
-        character(len=16) :: buf
-        write(buf, '(I0)') cfg%fd_step
-        error stop 'parse_materials_qw: fd_step must be >= 3, got ' // trim(buf)
-      end block
-    end if
-    cfg%delta = cfg%totalSize / real(cfg%fd_step - 1, kind=dp)
-    cfg%z = [ (cfg%z_min(1) + (i-1)*cfg%delta, i=1, cfg%fd_step) ]
-    cfg%dz = cfg%delta
-
-    do i = 1, cfg%num_layers
-      cfg%int_start_pos(i) = nint((cfg%z_min(i) - cfg%z_min(1)) / cfg%delta) + 1
-      cfg%int_end_pos(i) = nint((cfg%z_max(i) - cfg%z_min(1)) / cfg%delta) + 1
-    end do
   end subroutine parse_materials_qw
 
   ! ==================================================================
@@ -343,8 +339,6 @@ contains
       error stop 'Error: wire mode requires at least one [[region]] entry'
     end if
 
-    ! Computed grid size
-    cfg%dz = cfg%wire%dy
   end subroutine parse_wire
 
   ! ==================================================================
@@ -358,7 +352,7 @@ contains
     type(toml_array), pointer :: materials => null()
     type(toml_table), pointer :: mat => null()
     character(len=:), allocatable :: name_val, sweep_val
-    integer :: stat, i
+    integer :: stat
 
     call get_value(table, 'landau', landau_tbl, requested=.false., stat=stat)
     if (.not. associated(landau_tbl)) then
@@ -386,8 +380,6 @@ contains
     allocate(cfg%params(1))
     allocate(cfg%z_min(1))
     allocate(cfg%z_max(1))
-    allocate(cfg%int_start_pos(1))
-    allocate(cfg%int_end_pos(1))
 
     call get_value(materials, 1, mat, stat=stat)
     if (.not. associated(mat)) then
@@ -396,15 +388,6 @@ contains
     call require_string(mat, 'name', name_val, 'material')
     cfg%material_names(1) = trim(name_val)
 
-    ! Computed fields
-    cfg%dz = cfg%landau%width / real(cfg%landau%nx - 1, kind=dp)
-    cfg%totalSize = cfg%landau%width
-    cfg%z = [ ((i - 1) * cfg%dz - 0.5_dp * cfg%landau%width, i=1, cfg%landau%nx) ]
-
-    cfg%int_start_pos(1) = 1
-    cfg%int_end_pos(1) = cfg%landau%nx
-    cfg%z_min(1) = 0.0_dp
-    cfg%z_max(1) = cfg%landau%width
   end subroutine parse_landau
 
   ! ==================================================================
@@ -576,6 +559,7 @@ contains
     character(len=:), allocatable :: mode_val
     integer :: stat
 
+    call reset_controlled_wire_config()
     call get_value(table, 'topology', topo_tbl, requested=.false., stat=stat)
     if (.not. associated(topo_tbl)) return
 
@@ -694,6 +678,17 @@ contains
     call check_optional_stat(stat, 'spectral_nE', 'topology')
     call get_value(topo_tbl, 'spectral_eta', cfg%topo%spectral_eta, 0.001_dp, stat=stat)
     call check_optional_stat(stat, 'spectral_eta', 'topology')
+
+    ! [topology.controlled_wire] sub-section
+    block
+      type(toml_table), pointer :: cw_tbl => null()
+      type(controlled_wire_config_t) :: cw_cfg
+      call get_value(topo_tbl, 'controlled_wire', cw_tbl, requested=.false., stat=stat)
+      if (associated(cw_tbl)) then
+        call parse_controlled_wire_table(cw_tbl, cw_cfg)
+        call set_controlled_wire_config(cw_cfg)
+      end if
+    end block
   end subroutine parse_topology
 
   ! ==================================================================
@@ -736,6 +731,14 @@ contains
     end if
     call get_value(bdg_tbl, 'kz', cfg%bdg%kz, 0.0_dp, stat=stat)
     call check_optional_stat(stat, 'kz', 'bdg')
+    ! U13 T3: Bloch-periodic sweep knob. Optional keys; defaults preserve
+    ! the fixed-kz bit-exact path (nk_par=1, k_par_min/max=0.0).
+    call get_value(bdg_tbl, 'nk_par', cfg%bdg%nk_par, 1, stat=stat)
+    call check_optional_stat(stat, 'nk_par', 'bdg')
+    call get_value(bdg_tbl, 'k_par_min', cfg%bdg%k_par_min, 0.0_dp, stat=stat)
+    call check_optional_stat(stat, 'k_par_min', 'bdg')
+    call get_value(bdg_tbl, 'k_par_max', cfg%bdg%k_par_max, 0.0_dp, stat=stat)
+    call check_optional_stat(stat, 'k_par_max', 'bdg')
 
     ! Read B_vec from [bdg] if present (overrides b_field copy)
     call get_value(bdg_tbl, 'B_vec', bvec_arr, requested=.false., stat=stat)
@@ -795,6 +798,8 @@ contains
     call check_optional_stat(stat, 'gain_enabled', 'optics')
     call get_value(opt_tbl, 'gain_carrier_density', cfg%optics%gain_carrier_density, 3.0e12_dp, stat=stat)
     call check_optional_stat(stat, 'gain_carrier_density', 'optics')
+    call get_value(opt_tbl, 'gain_line_density', cfg%optics%gain_line_density, 0.0_dp, stat=stat)
+    call check_optional_stat(stat, 'gain_line_density', 'optics')
     call get_value(opt_tbl, 'ISBT', cfg%optics%isbt_enabled, .false., stat=stat)
     call check_optional_stat(stat, 'ISBT', 'optics')
     call get_value(opt_tbl, 'spontaneous', cfg%optics%spontaneous_enabled, .false., stat=stat)

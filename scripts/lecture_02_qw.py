@@ -9,6 +9,13 @@ Validates QW subband structure from the 8-band k.p solver:
      two closely-spaced CB subbands (splitting < 50 meV).
   3. Subband structure plot: E(k_parallel) for single QW showing
      CB and top VB subbands with band-gap region annotated.
+
+Evidence ledger: F02-SUBBANDS/F02-ANTICROSSING/F02-DISPERSION/F02-OPTICS/F02-PROFILE.
+A nonzero exit status is the hard stop for validation claims; generated plots
+are derived illustrations, not evidence by themselves.
+The Chapter 02 runner executes the bandStructure subband/anticrossing checks;
+the F02-OPTICS table is illustrative context owned by the later Chapter 06
+optical validation path.
 """
 import os
 import sys

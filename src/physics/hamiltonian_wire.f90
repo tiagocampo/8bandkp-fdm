@@ -12,8 +12,9 @@ module hamiltonian_wire
   use strain_solver, only: bir_pikus_blocks_free, compute_bp_scalar, &
     & strain_entry, build_strain_table, get_strain_table, &
     & lookup_bp_field
-  use magnetic_field, only: zeeman_entry, get_zeeman_table
+  use magnetic_field, only: compute_zeeman_block_8band
   use confinement_init, only: confinementInitialization_2d
+  use kramers_convention, only: wire_spin_phase
   use finitedifferences
 
   implicit none
@@ -43,6 +44,13 @@ module hamiltonian_wire
     final :: wire_coo_cache_finalize
   end type wire_coo_cache
 
+  ! Pointer wrapper used for tag-indexed CSR block selection.  A raw array of
+  ! derived-type pointers is not a Fortran construct, while intrinsic
+  ! assignment of csr_matrix would deep-copy its allocatable components.
+  type :: csr_matrix_ref
+    type(csr_matrix), pointer :: p => null()
+  end type csr_matrix_ref
+
   ! ------------------------------------------------------------------
   ! Workspace for wire Hamiltonian kz-sweep: pre-allocated CSR blocks
   ! and COO buffers.  Structure is fixed from the first kz-point; only
@@ -62,7 +70,6 @@ module hamiltonian_wire
     ! Diagonal position indices within operator-sparsity CSRs
     ! diag_pos(k) = CSR index of the k-th diagonal entry (row k, col k)
     integer, allocatable          :: diag_pos(:)     ! for blk_Q and blk_T (same sparsity)
-    integer, allocatable          :: diag_pos_R(:)   ! for blk_R (different sparsity from Q)
     integer, allocatable          :: diag_pos_A(:)   ! for blk_A (different sparsity from Q)
 
     ! Scatter maps: map each kpterm's nonzero index to the union-structure block position
@@ -185,13 +192,15 @@ module hamiltonian_wire
         ! First check with atomic read (low overhead), then critical section
         ! to safely initialize if needed.
         ! ==================================================================
-        !$omp atomic read :: do_init = ws%initialized
+        !$omp atomic read
+        do_init = ws%initialized
         if (.not. do_init) then
           !$omp critical(ws_init)
           if (.not. ws%initialized) then
             call zb8_generalized_slow(HT_csr, kz, kz2, profile_2d, kpterms_2d, &
               cfg, coo_cache, ws, N, Ntot, gmode_dir)
-            !$omp atomic write :: ws%initialized = .true.
+            !$omp atomic write
+            ws%initialized = .true.
           end if
           !$omp end critical(ws_init)
         end if
@@ -246,8 +255,8 @@ module hamiltonian_wire
         call build_kp_term_T(kz2, kpterms_2d, blk_T, ws)
         call build_kp_term_S(kz, kpterms_2d, blk_S, ws)
         call build_kp_term_SC(kz, kpterms_2d, blk_SC, ws)
-        call build_kp_term_R(kz2, kpterms_2d, blk_R, ws)
-        call build_kp_term_RC(kz2, kpterms_2d, blk_RC, ws)
+        call build_kp_term_R(kpterms_2d, blk_R, ws)
+        call build_kp_term_RC(kpterms_2d, blk_RC, ws)
         call build_kp_term_PZ(kz, kpterms_2d, blk_PZ, ws)
         call build_kp_term_PP(kz, kpterms_2d, blk_PP, ws)
         call build_kp_term_PM(kz, kpterms_2d, blk_PM, ws)
@@ -295,18 +304,17 @@ module hamiltonian_wire
         end if
 
         ! ==================================================================
-        ! Add Zeeman splitting to diagonal blocks
+        ! Add full signed Zeeman block
         ! ==================================================================
-        if (any(abs(cfg%bdg%B_vec) > 1.0e-12_dp)) then
-          call insert_zeeman_coo(coo_rows, coo_cols, coo_vals, coo_capacity, &
-            coo_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, cfg%grid, N)
-        end if
+        call insert_zeeman_coo(coo_rows, coo_cols, coo_vals, coo_capacity, &
+          coo_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, cfg%grid, N)
 
       end if
 
       ! ==================================================================
       ! Build final CSR from COO, or update values if cache is available
       ! ==================================================================
+      call apply_wire_basis_gauge(coo_rows, coo_cols, coo_vals, coo_idx, N)
       call finalize_coo_to_csr(HT_csr, Ntot, coo_rows, coo_cols, coo_vals, &
         coo_idx, ws=ws)
 
@@ -355,8 +363,8 @@ module hamiltonian_wire
         call build_kp_term_T(kz2, kpterms_2d, blk_T)
         call build_kp_term_S(kz, kpterms_2d, blk_S)
         call build_kp_term_SC(kz, kpterms_2d, blk_SC)
-        call build_kp_term_R(kz2, kpterms_2d, blk_R)
-        call build_kp_term_RC(kz2, kpterms_2d, blk_RC)
+        call build_kp_term_R(kpterms_2d, blk_R)
+        call build_kp_term_RC(kpterms_2d, blk_RC)
         call build_kp_term_PZ(kz, kpterms_2d, blk_PZ)
         call build_kp_term_PP(kz, kpterms_2d, blk_PP)
         call build_kp_term_PM(kz, kpterms_2d, blk_PM)
@@ -387,7 +395,7 @@ module hamiltonian_wire
         nnz_est = nnz_est + 6*blk_PP%nnz + 5*blk_PM%nnz + 2*blk_A%nnz
         nnz_est = nnz_est + 4*(blk_Q%nnz + blk_T%nnz)
         nnz_est = nnz_est + 2*(blk_Q%nnz + blk_T%nnz)
-        nnz_est = nnz_est + 8 * N
+        nnz_est = nnz_est + (8 + 64) * N
         if (allocated(cfg%strain_blocks%delta_Ec)) then
           nnz_est = nnz_est + 32 * N
         end if
@@ -426,18 +434,17 @@ module hamiltonian_wire
         end if
 
         ! ==================================================================
-        ! Add Zeeman splitting to diagonal blocks
+        ! Add full signed Zeeman block
         ! ==================================================================
-        if (any(abs(cfg%bdg%B_vec) > 1.0e-12_dp)) then
-          call insert_zeeman_coo(coo_rows, coo_cols, coo_vals, coo_capacity, &
-            coo_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, cfg%grid, N)
-        end if
+        call insert_zeeman_coo(coo_rows, coo_cols, coo_vals, coo_capacity, &
+          coo_idx, cfg%bdg%B_vec, cfg%bdg%g_factor, cfg%grid, N)
 
       end if
 
       ! ==================================================================
       ! Build final CSR from COO, or update values if cache is available
       ! ==================================================================
+      call apply_wire_basis_gauge(coo_rows, coo_cols, coo_vals, coo_idx, N)
       call finalize_coo_to_csr(HT_csr, Ntot, coo_rows, coo_cols, coo_vals, &
         coo_idx, ws=ws, coo_cache=coo_cache)
 
@@ -461,10 +468,6 @@ module hamiltonian_wire
         ! Pre-compute diagonal position mapping from blk_Q CSR
         allocate(ws%diag_pos(N))
         call csr_find_diag_positions(ws%blk_Q, ws%diag_pos)
-
-        ! Diagonal positions for blk_R (different sparsity from Q)
-        allocate(ws%diag_pos_R(N))
-        call csr_find_diag_positions(ws%blk_R, ws%diag_pos_R)
 
         ! Diagonal positions for blk_A (different sparsity from Q)
         allocate(ws%diag_pos_A(N))
@@ -525,10 +528,10 @@ module hamiltonian_wire
       call csr_clone_structure(H_csr, vel_x)
       call csr_clone_structure(H_csr, vel_y)
 
-      ! Loop over all nonzero entries via CSR structure.
-      ! Each row writes to disjoint CSR index ranges, so outer loop is
-      ! safe for do concurrent — no loop-carried dependencies.
-      do concurrent (row = 1:H_csr%nrows)
+      ! Loop over all nonzero entries via CSR structure.  The scalar
+      ! temporaries below are shared procedure variables, so use an ordinary
+      ! do loop rather than requiring F2018 locality specifications.
+      do row = 1, H_csr%nrows
         do k = H_csr%rowptr(row), H_csr%rowptr(row + 1) - 1
           col = H_csr%colind(k)
 
@@ -581,10 +584,9 @@ module hamiltonian_wire
 
       ! vel(1) and vel(2) remain zero (no x/y spatial grid in QW)
 
-      ! Fill vel(3) using z-position differences.
-      ! Each row writes to disjoint CSR index ranges, so outer loop is
-      ! safe for do concurrent — no loop-carried dependencies.
-      do concurrent (row = 1:H_csr%nrows)
+      ! Fill vel(3) using z-position differences.  The scalar temporaries
+      ! below are shared procedure variables, so use an ordinary do loop.
+      do row = 1, H_csr%nrows
         do k = H_csr%rowptr(row), H_csr%rowptr(row + 1) - 1
           col = H_csr%colind(k)
 
@@ -777,14 +779,12 @@ module hamiltonian_wire
 
     ! ==================================================================
     ! Helper: Build kp-term R for wire
-    ! R = -sqrt(3) * [gamma2*(d^2/dx^2 - d^2/dy^2) - 2i*gamma3*d^2/dxdy + gamma2*kz^2*I]
-    !   = -sqrt(3) * [kpterms_2d(16) - 2i*kpterms_2d(11) + kz^2*kpterms_2d(2)]
+    ! R has transverse quadratic terms only, as in ZB8bandBulk.
+    !   = -sqrt(3) * [kpterms_2d(16) - 2i*kpterms_2d(11)]
     ! where kpterms_2d(16) = gamma2*(d^2/dx^2 - d^2/dy^2)
     !       kpterms_2d(11) = gamma3*d^2/dxdy
-    !       kpterms_2d(2)  = gamma2 (diagonal)
     ! ==================================================================
-    subroutine build_kp_term_R(kz2, kpterms_2d, blk, ws)
-      real(kind=dp), intent(in) :: kz2
+    subroutine build_kp_term_R(kpterms_2d, blk, ws)
       type(csr_matrix), intent(in), contiguous :: kpterms_2d(:)
       type(csr_matrix), intent(inout) :: blk
       type(wire_workspace), intent(inout), optional :: ws
@@ -796,50 +796,33 @@ module hamiltonian_wire
           * kpterms_2d(16)%values
         blk%values(ws%scatter_R_11) = blk%values(ws%scatter_R_11) &
           + cmplx(0.0_dp, 2.0_dp*SQR3, kind=dp) * kpterms_2d(11)%values
-        ! Add diagonal contribution (kp2) at diagonal positions
-        block
-          integer :: k
-          do k = 1, kpterms_2d(2)%nnz
-            blk%values(ws%diag_pos_R(k)) = blk%values(ws%diag_pos_R(k)) &
-              + cmplx(-SQR3*kz2, 0.0_dp, kind=dp) * kpterms_2d(2)%values(k)
-          end do
-        end block
       else
         ! Original slow path
         block
-          type(csr_matrix) :: cross_scaled, diag_kz2, tmp1, tmp2
+          type(csr_matrix) :: cross_scaled, tmp1
 
           ! cross_scaled = -sqrt(3) * (-2i) * kpterms_2d(11)
           !              = 2i*sqrt(3) * gamma3 * d^2/dxdy
           call csr_scale(kpterms_2d(11), cross_scaled, &
             cmplx(0.0_dp, 2.0_dp * SQR3, kind=dp))
 
-          ! diag_kz2 = -sqrt(3)*kz^2 * gamma2 (diagonal)
-          call csr_scale(kpterms_2d(2), diag_kz2, &
-            cmplx(-SQR3 * kz2, 0.0_dp, kind=dp))
-
           ! Spatial derivative part: -sqrt(3) * kpterms_2d(16)
           call csr_scale(kpterms_2d(16), tmp1, &
             cmplx(-SQR3, 0.0_dp, kind=dp))
 
-          ! Sum all three parts
-          call csr_add(tmp1, cross_scaled, tmp2)
+          call csr_add(tmp1, cross_scaled, blk)
           call csr_free(tmp1)
           call csr_free(cross_scaled)
-          call csr_add(tmp2, diag_kz2, blk)
-          call csr_free(tmp2)
-          call csr_free(diag_kz2)
         end block
       end if
     end subroutine build_kp_term_R
 
     ! ==================================================================
     ! Helper: Build kp-term RC for wire
-    ! RC = -sqrt(3) * [gamma2*(d^2/dx^2 - d^2/dy^2) + 2i*gamma3*d^2/dxdy + gamma2*kz^2*I]
+    ! RC is the adjoint of the transverse-only R block.
     !    = R^H: flips sign of the imaginary part (cross-derivative term).
     ! ==================================================================
-    subroutine build_kp_term_RC(kz2, kpterms_2d, blk, ws)
-      real(kind=dp), intent(in) :: kz2
+    subroutine build_kp_term_RC(kpterms_2d, blk, ws)
       type(csr_matrix), intent(in), contiguous :: kpterms_2d(:)
       type(csr_matrix), intent(inout) :: blk
       type(wire_workspace), intent(inout), optional :: ws
@@ -852,7 +835,7 @@ module hamiltonian_wire
         block
           type(csr_matrix) :: blk_r
 
-          call build_kp_term_R(kz2, kpterms_2d, blk_r)
+          call build_kp_term_R(kpterms_2d, blk_r)
           call csr_conjugate_transpose(blk_r, blk)
           call csr_free(blk_r)
         end block
@@ -1025,15 +1008,15 @@ module hamiltonian_wire
       type(csr_matrix), intent(in), target :: blk_S, blk_SC, blk_PZ
       integer, intent(in) :: N
 
-      type(csr_matrix), target :: blks(12)
+      type(csr_matrix_ref) :: blks(12)
       type(kp_entry) :: table(52)
       type(csr_matrix), pointer :: blk
       integer :: e
 
       ! Map only kz-linear kp_term blocks; others remain uninitialized (unused)
-      blks(KP_S)  = blk_S
-      blks(KP_SC) = blk_SC
-      blks(KP_PZ) = blk_PZ
+      blks(KP_S)%p  => blk_S
+      blks(KP_SC)%p => blk_SC
+      blks(KP_PZ)%p => blk_PZ
 
       table = get_kp_block_table()
 
@@ -1051,26 +1034,26 @@ module hamiltonian_wire
 
     ! ==================================================================
     ! Helper: Return pointer to the CSR block for a given kp_term constant,
-    ! given an array of 12 CSR blocks indexed by kp_term.
+    ! given an array of pointer wrappers indexed by kp_term.
     ! ==================================================================
     function kp_block_ptr(blks, kp_term) result(ptr)
-      type(csr_matrix), target, intent(in) :: blks(12)
+      type(csr_matrix_ref), intent(in) :: blks(12)
       integer, intent(in) :: kp_term
       type(csr_matrix), pointer :: ptr
 
       select case (kp_term)
-      case (KP_Q);        ptr => blks(KP_Q)
-      case (KP_T);        ptr => blks(KP_T)
-      case (KP_S);        ptr => blks(KP_S)
-      case (KP_SC);       ptr => blks(KP_SC)
-      case (KP_R);        ptr => blks(KP_R)
-      case (KP_RC);       ptr => blks(KP_RC)
-      case (KP_PP);       ptr => blks(KP_PP)
-      case (KP_PM);       ptr => blks(KP_PM)
-      case (KP_PZ);       ptr => blks(KP_PZ)
-      case (KP_A);        ptr => blks(KP_A)
-      case (KP_DIFF);     ptr => blks(KP_DIFF)
-      case (KP_HALF_SUM); ptr => blks(KP_HALF_SUM)
+      case (KP_Q);        ptr => blks(KP_Q)%p
+      case (KP_T);        ptr => blks(KP_T)%p
+      case (KP_S);        ptr => blks(KP_S)%p
+      case (KP_SC);       ptr => blks(KP_SC)%p
+      case (KP_R);        ptr => blks(KP_R)%p
+      case (KP_RC);       ptr => blks(KP_RC)%p
+      case (KP_PP);       ptr => blks(KP_PP)%p
+      case (KP_PM);       ptr => blks(KP_PM)%p
+      case (KP_PZ);       ptr => blks(KP_PZ)%p
+      case (KP_A);        ptr => blks(KP_A)%p
+      case (KP_DIFF);     ptr => blks(KP_DIFF)%p
+      case (KP_HALF_SUM); ptr => blks(KP_HALF_SUM)%p
       case default
         nullify(ptr)
       end select
@@ -1135,6 +1118,21 @@ module hamiltonian_wire
     ! Reads the 52-entry k.p block table from hamiltonian_blocks and
     ! inserts each entry with its prefactor into the COO arrays.
     ! ==================================================================
+    subroutine apply_wire_basis_gauge(rows, cols, values, nnz, ngrid)
+      integer, intent(in) :: rows(:), cols(:), nnz, ngrid
+      complex(dp), intent(inout) :: values(:)
+      integer :: i, row_band, col_band
+
+      ! Complete wire assembly (including strain, Zeeman and g3) is in
+      ! the bulk table gauge. Express it in the declared wire spin/TR basis.
+      ! Apply once, before COO merging or cached values update.
+      do i=1,nnz
+        row_band=(rows(i)-1)/ngrid+1
+        col_band=(cols(i)-1)/ngrid+1
+        values(i)=wire_spin_phase(row_band)*values(i)*conjg(wire_spin_phase(col_band))
+      end do
+    end subroutine apply_wire_basis_gauge
+
     subroutine insert_main_blocks(coo_r, coo_c, coo_v, coo_cap, coo_idx, &
         blk_Q, blk_T, blk_S, blk_SC, blk_R, blk_RC, blk_PZ, blk_PP, &
         blk_PM, blk_A, blk_diff, blk_temp, N)
@@ -1147,24 +1145,24 @@ module hamiltonian_wire
       type(csr_matrix), intent(in), target :: blk_PM, blk_A, blk_diff, blk_temp
       integer, intent(in) :: N
 
-      type(csr_matrix), target :: blks(12)
+      type(csr_matrix_ref) :: blks(12)
       type(kp_entry) :: table(52)
       type(csr_matrix), pointer :: blk
       integer :: e
 
       ! Map kp_term constants to CSR blocks
-      blks(KP_Q)        = blk_Q
-      blks(KP_T)        = blk_T
-      blks(KP_S)        = blk_S
-      blks(KP_SC)       = blk_SC
-      blks(KP_R)        = blk_R
-      blks(KP_RC)       = blk_RC
-      blks(KP_PP)       = blk_PP
-      blks(KP_PM)       = blk_PM
-      blks(KP_PZ)       = blk_PZ
-      blks(KP_A)        = blk_A
-      blks(KP_DIFF)     = blk_diff
-      blks(KP_HALF_SUM) = blk_temp
+      blks(KP_Q)%p        => blk_Q
+      blks(KP_T)%p        => blk_T
+      blks(KP_S)%p        => blk_S
+      blks(KP_SC)%p       => blk_SC
+      blks(KP_R)%p        => blk_R
+      blks(KP_RC)%p       => blk_RC
+      blks(KP_PP)%p       => blk_PP
+      blks(KP_PM)%p       => blk_PM
+      blks(KP_PZ)%p       => blk_PZ
+      blks(KP_A)%p        => blk_A
+      blks(KP_DIFF)%p     => blk_diff
+      blks(KP_HALF_SUM)%p => blk_temp
 
       table = get_kp_block_table()
 
@@ -1250,12 +1248,10 @@ module hamiltonian_wire
     end subroutine insert_strain_coo
 
     ! ==================================================================
-    ! Insert Zeeman splitting into COO diagonal entries.
-    ! Each grid point contributes 8 diagonal entries (one per band).
-    ! Uses the data-driven Zeeman table from magnetic_field.
+    ! Insert the full signed bare-spin block; reserve 64 entries per grid point.
     ! ==================================================================
     subroutine insert_zeeman_coo(coo_r, coo_c, coo_v, coo_cap, &
-        coo_idx, B_vec, g_factor, grid, N)
+        coo_idx, B_vec, g_factor, grid, N, apply_spin_gauge)
       integer, intent(inout), contiguous :: coo_r(:), coo_c(:)
       complex(kind=dp), intent(inout), contiguous :: coo_v(:)
       integer, intent(in) :: coo_cap
@@ -1263,29 +1259,33 @@ module hamiltonian_wire
       real(kind=dp), intent(in) :: B_vec(3), g_factor
       type(spatial_grid), intent(in) :: grid
       integer, intent(in) :: N
+      logical, intent(in), optional :: apply_spin_gauge
 
-      integer :: i, e, n_grid, band_idx
-      real(kind=dp) :: B_mag, E0
-      type(zeeman_entry) :: ztable(8)
+      integer :: i, row_band, col_band
+      complex(dp) :: H_z(8,8)
 
-      B_mag = sqrt(sum(B_vec**2))
-      E0 = g_factor * mu_B * B_mag
-      n_grid = grid%npoints()
-
-      ztable = get_zeeman_table()
-
-      do i = 1, n_grid
-        do e = 1, 8
-          coo_idx = coo_idx + 1
-          if (coo_idx > coo_cap) then
-            print *, "ERROR: COO capacity exceeded in insert_zeeman_coo"
-            error stop "hamiltonian_wire: COO capacity exceeded while inserting Zeeman diagonal"
-          end if
-          band_idx = ztable(e)%band_index
-          ! band-major: row = band_index * N + site
-          coo_r(coo_idx) = band_idx * N + i
-          coo_c(coo_idx) = band_idx * N + i
-          coo_v(coo_idx) = cmplx(ztable(e)%g_multiplier * E0, 0.0_dp, kind=dp)
+      if (grid%npoints() /= N) error stop 'Zeeman COO grid size mismatch'
+      call compute_zeeman_block_8band(B_vec(1), B_vec(2), B_vec(3), g_factor, H_z)
+      if (present(apply_spin_gauge)) then
+        if (apply_spin_gauge) then
+          do col_band=1,8
+            do row_band=1,8
+              H_z(row_band,col_band)=wire_spin_phase(row_band)*H_z(row_band,col_band)* &
+                conjg(wire_spin_phase(col_band))
+            end do
+          end do
+        end if
+      end if
+      ! Fixed structure includes zero entries so direction changes preserve mapping.
+      do i = 1, N
+        do col_band = 1, 8
+          do row_band = 1, 8
+            coo_idx = coo_idx + 1
+            if (coo_idx > coo_cap) error stop 'Zeeman COO capacity exceeded'
+            coo_r(coo_idx) = (row_band-1)*N + i
+            coo_c(coo_idx) = (col_band-1)*N + i
+            coo_v(coo_idx) = H_z(row_band,col_band)
+          end do
         end do
       end do
     end subroutine insert_zeeman_coo
@@ -1373,7 +1373,6 @@ module hamiltonian_wire
       if (allocated(ws%coo_cols)) deallocate(ws%coo_cols)
       if (allocated(ws%coo_vals)) deallocate(ws%coo_vals)
       if (allocated(ws%diag_pos)) deallocate(ws%diag_pos)
-      if (allocated(ws%diag_pos_R)) deallocate(ws%diag_pos_R)
       if (allocated(ws%diag_pos_A)) deallocate(ws%diag_pos_A)
       if (allocated(ws%scatter_S_14))  deallocate(ws%scatter_S_14)
       if (allocated(ws%scatter_S_15))  deallocate(ws%scatter_S_15)

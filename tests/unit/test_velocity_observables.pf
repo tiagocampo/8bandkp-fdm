@@ -1,0 +1,244 @@
+module test_velocity_observables
+  use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+  use funit
+  use definitions, only: dp, spatial_grid
+  use sparse_matrices, only: csr_build_from_coo, csr_init, csr_matrix, csr_free
+  use hamiltonian_wire, only: build_velocity_matrices
+  use geometry, only: grid_free
+  use velocity_observables, only: VELOCITY_CSR, VELOCITY_DENSE, &
+    velocity_operator, velocity_operator_apply, velocity_operator_from_csr, &
+    velocity_operator_from_dense, velocity_operator_to_dense, &
+    validate_velocity_operator, compare_velocity_operators, &
+    velocity_operator_zero, velocity_adapter_name
+  implicit none
+
+contains
+
+  @test
+  subroutine test_dense_operator_preserves_raw_contract()
+    type(velocity_operator) :: op
+    complex(kind=dp) :: source(2,2)
+    complex(kind=dp), allocatable :: recovered(:,:)
+
+    source = reshape([cmplx(1.0_dp, 0.0_dp, kind=dp), &
+                      cmplx(2.0_dp, -1.0_dp, kind=dp), &
+                      cmplx(2.0_dp, 1.0_dp, kind=dp), &
+                      cmplx(3.0_dp, 0.0_dp, kind=dp)], [2,2])
+
+    call velocity_operator_from_dense(op, source, 'x', 'k-derivative', 'bulk')
+    call velocity_operator_to_dense(op, recovered)
+
+    @assertEqual('x', op%axis)
+    @assertEqual('k-derivative', trim(op%source_adapter))
+    @assertEqual('eV Angstrom', trim(op%units))
+    @assertTrue(op%all_finite)
+    @assertEqual(VELOCITY_DENSE, op%representation)
+    @assertEqual(2, op%nrows)
+    @assertEqual(2, op%ncols)
+    @assertEqual(source, recovered, tolerance=1.0e-14_dp)
+    deallocate(recovered)
+  end subroutine test_dense_operator_preserves_raw_contract
+
+  @test
+  subroutine test_dense_and_csr_application_are_identical()
+    type(velocity_operator) :: dense_op, csr_op
+    type(csr_matrix) :: source_csr
+    complex(kind=dp) :: source(2,2), vector(2), dense_result(2), csr_result(2)
+    complex(kind=dp), allocatable :: recovered(:,:)
+    integer :: rows(4), cols(4)
+    complex(kind=dp) :: values(4)
+
+    source = reshape([cmplx(1.0_dp, 0.0_dp, kind=dp), &
+                      cmplx(2.0_dp, -1.0_dp, kind=dp), &
+                      cmplx(2.0_dp, 1.0_dp, kind=dp), &
+                      cmplx(3.0_dp, 0.0_dp, kind=dp)], [2,2])
+    rows = [1, 1, 2, 2]
+    cols = [1, 2, 1, 2]
+    values = [source(1,1), source(1,2), source(2,1), source(2,2)]
+    call csr_build_from_coo(source_csr, 2, 2, 4, rows, cols, values)
+
+    call velocity_operator_from_dense(dense_op, source, 'x', 'k-derivative', 'bulk')
+    call velocity_operator_from_csr(csr_op, source_csr, 'x', 'k-derivative', 'bulk')
+    vector = [cmplx(1.0_dp, 2.0_dp, kind=dp), cmplx(-1.0_dp, 0.5_dp, kind=dp)]
+    call velocity_operator_apply(dense_op, vector, dense_result)
+    call velocity_operator_apply(csr_op, vector, csr_result)
+
+    @assertEqual(VELOCITY_CSR, csr_op%representation)
+    @assertTrue(csr_op%all_finite)
+    @assertEqual(dense_result, csr_result, tolerance=1.0e-14_dp)
+
+    source(1,1) = cmplx(99.0_dp, 0.0_dp, kind=dp)
+    call velocity_operator_to_dense(dense_op, recovered)
+    @assertEqual(1.0_dp, real(recovered(1,1), kind=dp), tolerance=1.0e-14_dp)
+    deallocate(recovered)
+
+    call csr_free(source_csr)
+  end subroutine test_dense_and_csr_application_are_identical
+
+  @test
+  subroutine test_validation_reports_nonhermitian_operator()
+    type(velocity_operator) :: op
+    complex(kind=dp) :: source(2,2)
+    logical :: ok
+    character(len=256) :: diagnostic
+
+    source = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    source(1,2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    call velocity_operator_from_dense(op, source, 'y', 'commutator', 'wire')
+    call validate_velocity_operator(op, ok, diagnostic)
+
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'Hermiticity') > 0)
+  end subroutine test_validation_reports_nonhermitian_operator
+
+  @test
+  subroutine test_validation_reports_nonfinite_operator()
+    type(velocity_operator) :: op
+    complex(kind=dp) :: source(2,2)
+    real(kind=dp) :: nan_value
+    logical :: ok
+    character(len=256) :: diagnostic
+
+    source = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    source(1,1) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    source(2,2) = cmplx(1.0_dp, 0.0_dp, kind=dp)
+    nan_value = ieee_value(0.0_dp, ieee_quiet_nan)
+    source(1,2) = cmplx(nan_value, 0.0_dp, kind=dp)
+    call velocity_operator_from_dense(op, source, 'z', 'k-derivative', 'bulk')
+    call validate_velocity_operator(op, ok, diagnostic)
+
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'non-finite') > 0)
+  end subroutine test_validation_reports_nonfinite_operator
+
+  @test
+  subroutine test_validation_rejects_empty_csr_payload()
+    type(csr_matrix) :: empty_csr
+    type(velocity_operator) :: op
+
+    call csr_init(empty_csr, 2, 2)
+    call velocity_operator_from_csr(op, empty_csr, 'x', 'commutator', 'wire')
+
+    @assertFalse(op%validated)
+    @assertTrue(index(op%diagnostic, 'empty') > 0)
+
+    call csr_free(empty_csr)
+  end subroutine test_validation_rejects_empty_csr_payload
+
+  @test
+  subroutine test_equivalence_and_unavailable_metadata()
+    type(velocity_operator) :: lhs, rhs, unavailable
+    type(csr_matrix) :: rhs_csr
+    complex(kind=dp) :: source(2,2)
+    integer :: rows(4), cols(4)
+    complex(kind=dp) :: values(4)
+    logical :: equivalent
+    real(kind=dp) :: residual
+    character(len=256) :: diagnostic
+
+    source = reshape([cmplx(1.0_dp, 0.0_dp, kind=dp), &
+                      cmplx(2.0_dp, -1.0_dp, kind=dp), &
+                      cmplx(2.0_dp, 1.0_dp, kind=dp), &
+                      cmplx(3.0_dp, 0.0_dp, kind=dp)], [2,2])
+    rows = [1, 1, 2, 2]
+    cols = [1, 2, 1, 2]
+    values = [source(1,1), source(1,2), source(2,1), source(2,2)]
+    call csr_build_from_coo(rhs_csr, 2, 2, 4, rows, cols, values)
+    call velocity_operator_from_dense(lhs, source, 'z', 'k-derivative', 'QW')
+    call velocity_operator_from_csr(rhs, rhs_csr, 'z', 'k-derivative', 'QW')
+
+    call compare_velocity_operators(lhs, rhs, equivalent, residual, diagnostic)
+    @assertTrue(equivalent, message=trim(diagnostic))
+    @assertEqual(0.0_dp, residual, tolerance=1.0e-14_dp)
+
+    rhs%csr%values(1) = rhs%csr%values(1) + cmplx(0.5_dp, 0.0_dp, kind=dp)
+    call compare_velocity_operators(lhs, rhs, equivalent, residual, diagnostic)
+    @assertFalse(equivalent)
+    @assertTrue(residual > 0.0_dp)
+    @assertTrue(index(diagnostic, 'residual') > 0)
+
+    call velocity_operator_from_dense(rhs, source, 'x', 'k-derivative', 'QW')
+    call compare_velocity_operators(lhs, rhs, equivalent, residual, diagnostic)
+    @assertFalse(equivalent)
+    @assertTrue(index(diagnostic, 'axes') > 0)
+
+    call velocity_operator_from_dense(rhs, source, 'z', 'commutator', 'bulk')
+    @assertFalse(rhs%validated)
+    @assertTrue(index(rhs%diagnostic, 'adapter') > 0)
+
+    call velocity_operator_from_dense(rhs, source, 'z', 'commutator', 'QW')
+    @assertTrue(rhs%validated)
+
+    call velocity_operator_zero(unavailable, 'x', 'QW', 'coordinate unavailable', 2)
+    @assertFalse(unavailable%available)
+    @assertTrue(unavailable%validated)
+    @assertEqual('zero-unavailable', trim(unavailable%source_adapter))
+
+    call csr_free(rhs_csr)
+  end subroutine test_equivalence_and_unavailable_metadata
+
+  @test
+  subroutine test_route_adapter_mapping()
+    @assertEqual('k-derivative', trim(velocity_adapter_name('bulk', 'x')))
+    @assertEqual('k-derivative', trim(velocity_adapter_name('bulk', 'y')))
+    @assertEqual('k-derivative', trim(velocity_adapter_name('bulk', 'z')))
+    @assertEqual('k-derivative', trim(velocity_adapter_name('qw', 'x')))
+    @assertEqual('k-derivative', trim(velocity_adapter_name('qw', 'y')))
+    @assertEqual('k-derivative', trim(velocity_adapter_name('qw', 'z')))
+    @assertEqual('commutator', trim(velocity_adapter_name('wire', 'x')))
+    @assertEqual('commutator', trim(velocity_adapter_name('wire', 'y')))
+    @assertEqual('k-derivative-g3', trim(velocity_adapter_name('wire', 'z')))
+    @assertEqual('', trim(velocity_adapter_name('wire', 'g1')))
+  end subroutine test_route_adapter_mapping
+
+  @test
+  subroutine test_commutator_preserves_band_major_spatial_index()
+    type(csr_matrix) :: hamiltonian, vel_x, vel_y
+    type(spatial_grid) :: grid
+    type(velocity_operator) :: op_x, expected_op
+    complex(kind=dp), allocatable :: dense(:,:)
+    complex(kind=dp) :: expected(4,4)
+    integer :: rows(2), cols(2)
+    complex(kind=dp) :: values(2)
+    logical :: equivalent
+    real(kind=dp) :: residual
+    character(len=256) :: diagnostic
+
+    grid%ndim = 2
+    grid%nx = 2
+    grid%ny = 2
+    allocate(grid%coords(2, 4))
+    grid%coords = reshape([0.0_dp, 0.0_dp, 1.0_dp, 0.0_dp, &
+      0.0_dp, 1.0_dp, 1.0_dp, 1.0_dp], [2, 4])
+
+    rows = [1, 2]
+    cols = [2, 1]
+    values = [cmplx(1.0_dp, 0.0_dp, kind=dp), cmplx(1.0_dp, 0.0_dp, kind=dp)]
+    call csr_build_from_coo(hamiltonian, 4, 4, 2, rows, cols, values)
+    call build_velocity_matrices(hamiltonian, grid, vel_x, vel_y)
+    call velocity_operator_from_csr(op_x, vel_x, 'x', 'commutator', 'wire')
+    call velocity_operator_to_dense(op_x, dense)
+
+    ! Basis indices 1 and 2 are the first band at x=0 and x=1.
+    @assertEqual(cmplx(0.0_dp, 1.0_dp, kind=dp), dense(1,2), tolerance=1.0e-14_dp)
+    @assertEqual(cmplx(0.0_dp, -1.0_dp, kind=dp), dense(2,1), tolerance=1.0e-14_dp)
+    @assertTrue(op_x%validated)
+    @assertTrue(op_x%all_finite)
+    @assertEqual('commutator', trim(op_x%source_adapter))
+
+    expected = cmplx(0.0_dp, 0.0_dp, kind=dp)
+    expected(1,2) = cmplx(0.0_dp, 1.0_dp, kind=dp)
+    expected(2,1) = cmplx(0.0_dp, -1.0_dp, kind=dp)
+    call velocity_operator_from_dense(expected_op, expected, 'x', 'commutator', 'wire')
+    call compare_velocity_operators(op_x, expected_op, equivalent, residual, diagnostic)
+    @assertTrue(equivalent, message=trim(diagnostic))
+    @assertEqual(0.0_dp, residual, tolerance=1.0e-14_dp)
+
+    deallocate(dense)
+    call csr_free(hamiltonian)
+    call csr_free(vel_x)
+    call csr_free(vel_y)
+    call grid_free(grid)
+  end subroutine test_commutator_preserves_band_major_spatial_index
+
+end module test_velocity_observables

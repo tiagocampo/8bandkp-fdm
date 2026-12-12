@@ -584,11 +584,22 @@ python3 scripts/lecture_10_qcse.py
 
 ### Code-Output Anchors
 
-Running `qcse_gaas_algaas.toml` produces:
+Running `sc_qcse_gaas_algaas.toml` and `sc_qcse_gaas_algaas_ef.toml` produces:
 - **Stark shift**: QCSE red shift confirmed; CB1 shift = +1050 meV, transition shift = -1743 meV
 - **Wavefunction asymmetry**: visible distortion under applied field
 
 ![Overlay plot](figures/lecture_10_stark_shift.png)
+
+### Evidence status
+
+`A10-QCSE` is physically validated by the Stark-shift and standard-star
+comparisons. `A10-FIELD-CHECK` is numerically certified for the field sign,
+unit conversion, and local band-edge relation. The nextnano low-field
+coefficient is `A10-LOW-FIELD` benchmark-only: the accepted fixture is a
+strong-field calculation and does not certify a perturbative low-field fit.
+
+See the [applied evidence ledger](evidence/applied-bandstructure.md) for
+stable configuration and artifact provenance.
 
 ### 10.5.5 References
 

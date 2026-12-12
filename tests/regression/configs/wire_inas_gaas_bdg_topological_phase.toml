@@ -2,10 +2,10 @@
 # for the config-driven writer path (T2). The wire_bdg sweep's
 # eval_wire_bdg_gap fixes the FEAST window to ±5·delta_0 around E=0
 # (catches near-zero Majorana-mode subspace), so mu MUST stay within
-# ±0.001 eV of the conduction-band edge 0.6601 eV — values far from the
+# ±0.001 eV of the conduction-subband operating point ~0.6492 eV — values far from the
 # edge leave the subspace empty and FEAST fails. This fixture keeps
-# mu narrow at conduction-edge physics (0.6600..0.6602) but widens the
-# B grid to nB=21 for finer B_crit transition detection. Non-flat colormap
+# mu narrow at conduction-edge physics (0.6491..0.6493) but widens the
+# B grid to nB=6 for finer B_crit transition detection. Non-flat colormap
 # assertions (T4) are a separate ticket. Output files are renamed so
 # neither writer collides with the canonical fixture (T2 config-driven
 # writer path).
@@ -51,7 +51,7 @@ solver = "pardiso"
 piezoelectric = false
 
 [bdg]
-mu = 0.6601
+mu = 0.6492
 delta_0 = 0.0002
 kz = 0.0
 B_vec = [0.0, 0.0, 0.0]
@@ -63,8 +63,8 @@ sweep_model = "wire_bdg"
 gap_sweep_B_min = 0.0
 gap_sweep_B_max = 5.0
 gap_sweep_nB = 6
-gap_sweep_mu_min = 0.6600
-gap_sweep_mu_max = 0.6602
+gap_sweep_mu_min = 0.6491
+gap_sweep_mu_max = 0.6493
 gap_sweep_nMu = 3
 compute_gap_sweep = true
 phase_diagram_file = "z2_phase_diagram_phase.dat"

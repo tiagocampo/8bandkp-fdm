@@ -13,10 +13,14 @@ module simulation_setup_mod
     & strain_result, strain_result_free
   use sc_loop, only: self_consistent_loop, self_consistent_loop_wire
   use eigensolver, only: eigensolver_base, make_eigensolver, eigensolver_config, &
+    & dense_lapack_solver_t, &
     & eigensolver_result, eigensolver_result_free, apply_solver_window, &
-    & EIGEN_MODE_FULL, EIGEN_MODE_INDEX, EIGEN_MODE_ENERGY, eigensolver_config_validate
+    & EIGEN_MODE_FULL, EIGEN_MODE_INDEX, EIGEN_MODE_ENERGY, eigensolver_config_validate, &
+    & select_certified_dense_eigenpairs, select_certified_sparse_eigenpairs
   use utils
   use sparse_matrices
+  use velocity_observables, only: velocity_operator, velocity_operator_free, &
+    velocity_operator_from_csr, velocity_adapter_name, require_valid_velocity_operator
   use geometry, only: init_wire_from_config
 
   implicit none
@@ -25,7 +29,7 @@ module simulation_setup_mod
   public :: simulation_setup
   public :: simulation_setup_init, simulation_setup_free
   public :: setup_build_H, setup_solve_gamma_point
-  public :: setup_build_velocity_matrices
+  public :: setup_build_velocity_matrices, setup_build_optical_velocity_matrices_at_k
   public :: thread_workspace
   public :: eigen_mode_from_string
   public :: derive_eigensolver
@@ -46,7 +50,11 @@ module simulation_setup_mod
     integer, allocatable :: iwork(:)
     integer :: lwork = 0
     type(csr_matrix) :: vel(3)
+    ! The QW optical sweep retains the minus-side finite-difference buffer.
+    complex(kind=dp), allocatable :: optical_h_minus(:,:)
     logical :: vel_built = .false.
+    type(velocity_operator), allocatable :: velocity(:)
+    logical :: velocity_observables_built = .false.
     real(kind=dp), allocatable    :: profile_2d(:,:)
     type(csr_matrix), allocatable :: kpterms_2d(:)
     type(csr_matrix), allocatable :: HT_csr_ptr
@@ -133,13 +141,13 @@ contains
   !   nev       — number of eigenvalues to compute in the window.
   ! Outputs:
   !   eigen_cfg — built, validated eigensolver_config.
-  !   solver    — constructed polymorphic solver (backend fixed).
+  !   solver    — optional constructed polymorphic solver (backend fixed).
   ! ------------------------------------------------------------------
   subroutine derive_eigensolver(cfg, N, il, iu, nev, eigen_cfg, solver)
     type(simulation_config), intent(in) :: cfg
     integer, intent(in) :: N, il, iu, nev
     type(eigensolver_config), intent(out) :: eigen_cfg
-    class(eigensolver_base), allocatable, intent(out) :: solver
+    class(eigensolver_base), allocatable, intent(out), optional :: solver
 
     character(len=10) :: res_method, res_mode
 
@@ -169,17 +177,24 @@ contains
 
     ! --- Validate + construct ---
     call eigensolver_config_validate(eigen_cfg)
-    solver = make_eigensolver(eigen_cfg)
+    if (present(solver)) solver = make_eigensolver(eigen_cfg)
   end subroutine derive_eigensolver
 
-  subroutine simulation_setup_init(cfg, setup, strain_out, sc_phi_out, sc_ne_out, sc_nh_out, skip_sc)
+  subroutine simulation_setup_init(cfg, setup, strain_out, sc_phi_out, sc_ne_out, sc_nh_out, skip_sc, &
+      fermi_level_out, converged_out, iterations_out, delta_phi_out, candidate_count_max_out)
     type(simulation_config), intent(inout) :: cfg
     type(simulation_setup), intent(inout) :: setup
     type(strain_result), intent(out), optional, allocatable :: strain_out
     real(kind=dp), allocatable, intent(out), optional :: sc_phi_out(:,:), sc_ne_out(:,:), sc_nh_out(:,:)
     logical, intent(in), optional :: skip_sc
+    real(kind=dp), intent(out), optional :: fermi_level_out
+    logical, intent(out), optional :: converged_out
+    integer, intent(out), optional :: iterations_out
+    real(kind=dp), intent(out), optional :: delta_phi_out
+    integer, intent(out), optional :: candidate_count_max_out
 
-    integer :: Ngrid_local, Ntot_local, nev
+    integer :: Ngrid_local, Ntot_local, nev, wire_iu
+    character(len=10) :: wire_method, wire_mode
     real(kind=dp), allocatable :: eig_tmp(:,:)
     logical :: do_skip_sc
 
@@ -191,7 +206,13 @@ contains
     setup%sc_was_run = .false.
     setup%fermi_level = 0.0_dp
     setup%vel_built = .false.
+    setup%velocity_observables_built = .false.
     setup%was_freed = .false.
+    if (present(fermi_level_out)) fermi_level_out = 0.0_dp
+    if (present(converged_out)) converged_out = .false.
+    if (present(iterations_out)) iterations_out = 0
+    if (present(delta_phi_out)) delta_phi_out = 0.0_dp
+    if (present(candidate_count_max_out)) candidate_count_max_out = 0
 
     select case(trim(cfg%confinement))
     case('bulk')
@@ -257,10 +278,6 @@ contains
           if (allocated(smallk_arr)) deallocate(smallk_arr)
         end block
       end if
-      if (.not. allocated(setup%HT)) then
-        allocate(setup%HT(setup%N, setup%N))
-      end if
-      setup%HT = 0.0_dp
       ! --- Build solver via the single derivation seam (issue #02). ---
       ! QW: nev is the window count (clamped to N); il/iu the band window.
       call derive_eigensolver(cfg, N=setup%N, il=setup%il, iu=setup%iuu, &
@@ -289,7 +306,10 @@ contains
         end block
         call eigensolver_config_validate(setup%eigen_cfg)
         setup%eigen_solver = make_eigensolver(setup%eigen_cfg)
+      else if (.not. allocated(setup%HT)) then
+        allocate(setup%HT(setup%N, setup%N))
       end if
+      if (allocated(setup%HT)) setup%HT = 0.0_dp
 
     case('wire')
       if (.not. allocated(cfg%grid%x)) call init_wire_from_config(cfg)
@@ -324,8 +344,16 @@ contains
       if (nev > Ntot_local) nev = Ntot_local
       setup%nev_wire = nev
       ! --- Build solver via the single derivation seam (issue #02). ---
-      ! Wire: FEAST native, AUTO mode -> ENERGY; full window il=1..Ntot.
-      call derive_eigensolver(cfg, N=Ntot_local, il=1, iu=Ntot_local, nev=nev, &
+      ! Wire: FEAST native, AUTO mode -> ENERGY. DENSE INDEX retains an
+      ! explicit [1:nev] contract while FULL/ENERGY use their native shape.
+      wire_iu = Ntot_local
+      call resolve_solver_defaults(cfg%confinement, cfg%solver%method, cfg%solver%mode, &
+        wire_method, wire_mode)
+      if (trim(wire_mode) == 'INDEX') then
+        wire_iu = nev
+        setup%iuu = wire_iu
+      end if
+      call derive_eigensolver(cfg, N=Ntot_local, il=1, iu=wire_iu, nev=nev, &
                               eigen_cfg=setup%eigen_cfg, solver=setup%eigen_solver)
       allocate(setup%HT_csr_ptr)
       allocate(setup%coo_cache_ptr)
@@ -340,6 +368,14 @@ contains
         emin_out=setup%eigen_cfg%emin, emax_out=setup%eigen_cfg%emax)
       if (cfg%solver%emin == 0.0_dp .and. cfg%solver%emax == 0.0_dp) then
         print *, '  Auto FEAST window: [', setup%eigen_cfg%emin, ',', setup%eigen_cfg%emax, ']'
+        if (trim(setup%eigen_cfg%method) == 'FEAST' .and. cfg%solver%m0 == 0) then
+          ! The auto window is the Gershgorin envelope of the complete
+          ! spectrum.  A strict consumer can accept it only when FEAST's
+          ! subspace is large enough to establish full global coverage;
+          ! the default 2*nev subspace is not such a proof for a broad
+          ! wire spectrum.
+          setup%eigen_cfg%m0 = Ntot_local
+        end if
       end if
       ! Free CSR data but preserve COO cache for fast rebuild by apps
       call csr_free(setup%HT_csr_ptr)
@@ -351,6 +387,10 @@ contains
           real(kind=dp), allocatable :: eig_sc(:,:)
           complex(kind=dp), allocatable :: eigv_sc(:,:,:)
           real(kind=dp), allocatable :: sc_phi(:,:), sc_ne(:,:), sc_nh(:,:)
+          real(kind=dp) :: sc_fermi, sc_delta_phi
+          integer :: sc_iterations
+          integer :: sc_candidate_count_max
+          logical :: sc_converged
           nk_sc = cfg%sc%num_kpar
           if (mod(nk_sc, 2) == 0) nk_sc = nk_sc - 1
           nev_sc = nev
@@ -361,7 +401,16 @@ contains
           call self_consistent_loop_wire(setup%profile_2d, cfg, &
             setup%kpterms_2d, cfg%grid, &
             setup%coo_cache_ptr, setup%eigen_cfg, eig_sc, eigv_sc, &
-            phi_out=sc_phi, n_electron_out=sc_ne, n_hole_out=sc_nh)
+            phi_out=sc_phi, n_electron_out=sc_ne, n_hole_out=sc_nh, &
+            fermi_level_out=sc_fermi, converged_out=sc_converged, &
+            iterations_out=sc_iterations, delta_phi_out=sc_delta_phi, &
+            candidate_count_max_out=sc_candidate_count_max)
+          setup%fermi_level = sc_fermi
+          if (present(fermi_level_out)) fermi_level_out = sc_fermi
+          if (present(converged_out)) converged_out = sc_converged
+          if (present(iterations_out)) iterations_out = sc_iterations
+          if (present(delta_phi_out)) delta_phi_out = sc_delta_phi
+          if (present(candidate_count_max_out)) candidate_count_max_out = sc_candidate_count_max
           setup%sc_was_run = .true.
           deallocate(eig_sc, eigv_sc)
           if (present(sc_phi_out)) then
@@ -446,17 +495,21 @@ contains
     end select
   end subroutine setup_build_H
 
-  subroutine setup_solve_gamma_point(setup, cfg, kvec, evals, evecs)
+  subroutine setup_solve_gamma_point(setup, cfg, kvec, evals, evecs, solver_result)
     type(simulation_setup), intent(inout) :: setup
     type(simulation_config), intent(in) :: cfg
     type(wavevector), intent(in) :: kvec
     real(kind=dp), intent(out), contiguous :: evals(:)
     complex(kind=dp), intent(out), contiguous :: evecs(:,:)
+    type(eigensolver_result), intent(out), optional :: solver_result
 
     type(eigensolver_result) :: result
     type(eigensolver_config) :: full_cfg
+    real(kind=dp), allocatable :: certified_values(:)
+    complex(kind=dp), allocatable :: certified_vectors(:,:)
+    character(len=512) :: certification_diagnostic
     integer :: nev_out
-    logical :: is_feast
+    logical :: is_feast, certification_ok
 
     ! This subroutine returns ALL eigenvalues/eigenvectors — the COMPLETE
     ! spectrum. It is the g-factor Gamma-point solver: its only caller is
@@ -491,10 +544,18 @@ contains
       setup%HT = 0.0_dp
       call ZB8bandBulk(setup%HT, kvec, cfg%params(1), cfg=cfg)
       call setup%eigen_solver%solve_dense(setup%HT, full_cfg, result)
-      if (.not. result%converged) error stop 'eigensolver failed in setup_solve_gamma_point (bulk)'
-      nev_out = min(result%nev_found, size(evals))
-      evals(1:nev_out) = result%eigenvalues(1:nev_out)
-      evecs(:, 1:nev_out) = result%eigenvectors(:, 1:nev_out)
+      call select_certified_dense_eigenpairs(setup%HT, result, 1, setup%N, &
+        certified_values, certified_vectors, certification_ok, certification_diagnostic, &
+        context='geometry=bulk point=Gamma')
+      if (.not. certification_ok) then
+        print *, 'Error: ' // trim(certification_diagnostic)
+        error stop 'setup_solve_gamma_point: bulk dense eigenpair certification failed'
+      end if
+      nev_out = size(certified_values)
+      evals(1:nev_out) = certified_values
+      evecs(:, 1:nev_out) = certified_vectors
+      deallocate(certified_values, certified_vectors)
+      if (present(solver_result)) solver_result = result
       call eigensolver_result_free(result)
 
     case('qw')
@@ -516,40 +577,62 @@ contains
           call eigensolver_config_validate(full_cfg)
         end if
         call setup%eigen_solver%solve_sparse(setup%HT_csr_ptr, full_cfg, result)
-        if (.not. result%converged) then
-          print *, 'Error: ', setup%eigen_solver%backend_name(), &
-            ' did not converge in setup_solve_gamma_point (QW sparse)'
-          error stop 'eigensolver failed in setup_solve_gamma_point (QW sparse)'
+        call select_certified_sparse_eigenpairs(setup%HT_csr_ptr, result, 1, setup%N, &
+          certified_values, certified_vectors, certification_ok, certification_diagnostic, &
+          context='geometry=QW point=Gamma')
+        if (.not. certification_ok) then
+          print *, 'Error: ' // trim(certification_diagnostic)
+          error stop 'setup_solve_gamma_point: QW sparse eigenpair certification failed'
         end if
-        if (result%nev_found < setup%N) then
-          print *, 'Error: ', setup%eigen_solver%backend_name(), ' returned', &
-            result%nev_found, 'eigenvalues; the g-factor Gamma solver needs', &
-            ' the full spectrum (', setup%N, ').'
-          print *, '  The FEAST energy window likely truncated the spectrum.'
-          error stop 'setup_solve_gamma_point: g-factor Gamma solve returned a truncated spectrum'
-        end if
+        nev_out = size(certified_values)
+        evals(1:nev_out) = certified_values
+        evecs(:, 1:nev_out) = certified_vectors
+        deallocate(certified_values, certified_vectors)
+        if (present(solver_result)) solver_result = result
+        call eigensolver_result_free(result)
       else
         setup%HT = 0.0_dp
         call ZB8bandQW(setup%HT, kvec, setup%profile, setup%kpterms, cfg=cfg)
-        call setup%eigen_solver%solve_dense(setup%HT, full_cfg, result)
-        if (.not. result%converged) error stop 'eigensolver failed in setup_solve_gamma_point (QW)'
+        block
+          type(dense_lapack_solver_t) :: gamma_solver
+          ! The one-point solve leaves the complete result in caller-owned arrays.
+          call gamma_solver%solve_dense(setup%HT, full_cfg, result)
+        end block
+        call select_certified_dense_eigenpairs(setup%HT, result, 1, setup%N, &
+          certified_values, certified_vectors, certification_ok, certification_diagnostic, &
+          context='geometry=QW point=Gamma')
+        if (.not. certification_ok) then
+          print *, 'Error: ' // trim(certification_diagnostic)
+          error stop 'setup_solve_gamma_point: QW dense eigenpair certification failed'
+        end if
+        nev_out = size(certified_values)
+        evals(1:nev_out) = certified_values
+        evecs(:, 1:nev_out) = certified_vectors
+        deallocate(certified_values, certified_vectors)
+        if (present(solver_result)) solver_result = result
+        call eigensolver_result_free(result)
       end if
-      nev_out = min(result%nev_found, size(evals))
-      evals(1:nev_out) = result%eigenvalues(1:nev_out)
-      evecs(:, 1:nev_out) = result%eigenvectors(:, 1:nev_out)
-      call eigensolver_result_free(result)
 
     case default
       error stop 'setup_solve_gamma_point: unsupported confinement'
     end select
   end subroutine setup_solve_gamma_point
 
-  subroutine setup_build_velocity_matrices(setup, cfg)
+  subroutine setup_build_velocity_matrices(setup, cfg, optical_route)
     type(simulation_setup), intent(inout) :: setup
     type(simulation_config), intent(in) :: cfg
+    logical, intent(in), optional :: optical_route
     complex(kind=dp), allocatable :: vel_dense(:,:)
     type(csr_matrix) :: H_csr_tmp
+    type(csr_matrix) :: comm_vel(3)
     type(wavevector) :: kv_g
+    character(len=1) :: axis
+    character(len=24) :: adapter
+    integer :: i
+    logical :: use_optical_route
+
+    use_optical_route = .false.
+    if (present(optical_route)) use_optical_route = optical_route
 
     if (setup%confinement == 'wire') then
       if (.not. allocated(setup%HT_csr_ptr%rowptr)) then
@@ -563,36 +646,56 @@ contains
       allocate(vel_dense(8, 8))
       vel_dense = 0.0_dp; kv_g%kx = 1.0_dp; kv_g%ky = 0.0_dp; kv_g%kz = 0.0_dp
       call ZB8bandBulk(vel_dense, kv_g, cfg%params(1), cfg=cfg, g='g')
-      call dense_to_csr_8(vel_dense, setup%vel(1))
+      call dense_to_csr(setup%vel(1), vel_dense)
       vel_dense = 0.0_dp; kv_g%kx = 0.0_dp; kv_g%ky = 1.0_dp; kv_g%kz = 0.0_dp
       call ZB8bandBulk(vel_dense, kv_g, cfg%params(1), cfg=cfg, g='g')
-      call dense_to_csr_8(vel_dense, setup%vel(2))
+      call dense_to_csr(setup%vel(2), vel_dense)
       vel_dense = 0.0_dp; kv_g%kx = 0.0_dp; kv_g%ky = 0.0_dp; kv_g%kz = 1.0_dp
       call ZB8bandBulk(vel_dense, kv_g, cfg%params(1), cfg=cfg, g='g')
-      call dense_to_csr_8(vel_dense, setup%vel(3))
+      call dense_to_csr(setup%vel(3), vel_dense)
       deallocate(vel_dense)
     case('qw')
-      ! vel(3): commutator -i[r_z, H] via build_velocity_matrices (1D QW)
-      ! vel(1), vel(2): overwritten with k-derivative dH/dkx, dH/dky
+      ! All QW components are k-derivatives of the Kane Hamiltonian.  In
+      ! particular, v_z must come from dH/dkz: a finite-difference
+      ! commutator -i[z,H] does not reproduce the canonical derivative on a
+      ! discrete grid because [z,D_fd] is not the identity matrix.
       allocate(vel_dense(setup%N, setup%N))
-      vel_dense = 0.0_dp
-      kv_g%kx = 0.0_dp; kv_g%ky = 0.0_dp; kv_g%kz = 0.0_dp
-      call ZB8bandQW(vel_dense, kv_g, setup%profile, setup%kpterms, cfg=cfg)
-      call dense_to_csr_N(vel_dense, H_csr_tmp)
-      call build_velocity_matrices(H_csr_tmp, cfg%grid, setup%vel)
-      call csr_free(H_csr_tmp)
-      ! Overwrite vel(1) with k-derivative (x-direction)
+      ! vel(1): dH/dkx
       vel_dense = 0.0_dp
       kv_g%kx = 1.0_dp; kv_g%ky = 0.0_dp; kv_g%kz = 0.0_dp
       call ZB8bandQW(vel_dense, kv_g, setup%profile, setup%kpterms, cfg=cfg, g='g')
       call csr_free(setup%vel(1))
-      call dense_to_csr_N(vel_dense, setup%vel(1))
-      ! Overwrite vel(2) with k-derivative (y-direction)
+      call dense_to_csr(setup%vel(1), vel_dense)
+      ! vel(2): dH/dky
       vel_dense = 0.0_dp
       kv_g%kx = 0.0_dp; kv_g%ky = 1.0_dp; kv_g%kz = 0.0_dp
       call ZB8bandQW(vel_dense, kv_g, setup%profile, setup%kpterms, cfg=cfg, g='g')
       call csr_free(setup%vel(2))
-      call dense_to_csr_N(vel_dense, setup%vel(2))
+      call dense_to_csr(setup%vel(2), vel_dense)
+      if (use_optical_route) then
+        ! ISBT spectra need the length-gauge-equivalent commutator
+        ! -i[z,H].  Keep this optical observable separate from the
+        ! canonical dH/dkz operator required by the QW g-factor route.
+        vel_dense = 0.0_dp
+        kv_g%kx = 0.0_dp; kv_g%ky = 0.0_dp; kv_g%kz = 0.0_dp
+        call ZB8bandQW(vel_dense, kv_g, setup%profile, setup%kpterms, cfg=cfg)
+        call dense_to_csr(H_csr_tmp, vel_dense)
+        call build_velocity_matrices(H_csr_tmp, cfg%grid, comm_vel)
+        call csr_free(setup%vel(3))
+        call csr_clone_structure(comm_vel(3), setup%vel(3))
+        setup%vel(3)%values = comm_vel(3)%values
+        call csr_free(comm_vel(1))
+        call csr_free(comm_vel(2))
+        call csr_free(comm_vel(3))
+        call csr_free(H_csr_tmp)
+      else
+        ! vel(3): dH/dkz (the confined canonical momentum operator)
+        vel_dense = 0.0_dp
+        kv_g%kx = 0.0_dp; kv_g%ky = 0.0_dp; kv_g%kz = 1.0_dp
+        call ZB8bandQW(vel_dense, kv_g, setup%profile, setup%kpterms, cfg=cfg, g='g')
+        call csr_free(setup%vel(3))
+        call dense_to_csr(setup%vel(3), vel_dense)
+      end if
       deallocate(vel_dense)
     case('wire')
       call build_velocity_matrices(setup%HT_csr_ptr, cfg%grid, setup%vel(1), setup%vel(2))
@@ -602,8 +705,193 @@ contains
       print *, 'Error: setup_build_velocity_matrices unsupported confinement=', setup%confinement
       error stop 'setup_build_velocity_matrices: unsupported confinement'
     end select
-    setup%vel_built = .true.
+
+    call setup_refresh_velocity_observables(setup, use_optical_route, &
+      'setup_build_velocity_matrices')
   end subroutine setup_build_velocity_matrices
+
+  ! Build optical velocity operators from the Hamiltonian at kvec.  Free
+  ! directions use centered differences of the full builders, while confined
+  ! directions use the commutator with that same current Hamiltonian.
+  subroutine setup_build_optical_velocity_matrices_at_k(setup, cfg, kvec)
+    type(simulation_setup), intent(inout) :: setup
+    type(simulation_config), intent(in) :: cfg
+    type(wavevector), intent(in) :: kvec
+
+    complex(kind=dp), allocatable :: velocity_dense(:,:)
+    type(csr_matrix) :: H_plus, H_minus
+    integer :: axis
+    real(kind=dp), parameter :: h = 1.0e-6_dp
+
+    select case (setup%confinement)
+    case ('bulk')
+      if (.not. allocated(setup%HT)) allocate(setup%HT(setup%N, setup%N))
+      call ZB8bandBulk(setup%HT, kvec, cfg%params(1), cfg=cfg)
+      allocate(velocity_dense(setup%N, setup%N))
+      do axis = 1, 3
+        call build_dense_velocity_difference(setup%confinement, cfg, kvec, axis, h, &
+          velocity_dense, setup%profile, setup%kpterms)
+        call csr_free(setup%vel(axis))
+        call dense_to_csr(setup%vel(axis), velocity_dense)
+      end do
+      deallocate(velocity_dense)
+
+    case ('qw')
+      if (.not. allocated(setup%HT)) allocate(setup%HT(setup%N, setup%N))
+      if (.not. allocated(setup%optical_h_minus)) allocate(setup%optical_h_minus(setup%N, setup%N))
+      ! The commutator and the TRK consumer need H(k) only after x/y.
+      ! Use the shared matrix for H(k+h) and the resulting derivative.
+      do axis = 1, 2
+        call build_dense_velocity_difference(setup%confinement, cfg, kvec, axis, h, &
+          setup%HT, setup%profile, setup%kpterms, setup%optical_h_minus)
+        call csr_free(setup%vel(axis))
+        call dense_to_csr(setup%vel(axis), setup%HT)
+      end do
+      call ZB8bandQW(setup%HT, kvec, setup%profile, setup%kpterms, cfg=cfg)
+      call dense_to_csr(H_plus, setup%HT)
+      call csr_free(setup%vel(3))
+      call build_qw_z_commutator(H_plus, cfg%grid, setup%vel(3))
+      call csr_free(H_plus)
+
+    case ('wire')
+      call setup_build_H(setup, cfg, kvec)
+      call ZB8bandGeneralized(H_plus, kvec%kz + h, setup%profile_2d, &
+        setup%kpterms_2d, cfg, ws=setup%wire_ws_ptr)
+      call ZB8bandGeneralized(H_minus, kvec%kz - h, setup%profile_2d, &
+        setup%kpterms_2d, cfg, ws=setup%wire_ws_ptr)
+      call csr_free(setup%vel(3))
+      call csr_add(H_plus, H_minus, setup%vel(3), &
+        alpha=cmplx(1.0_dp / (2.0_dp*h), 0.0_dp, kind=dp), &
+        beta=cmplx(-1.0_dp / (2.0_dp*h), 0.0_dp, kind=dp))
+      call csr_free(H_plus)
+      call csr_free(H_minus)
+      call setup_build_H(setup, cfg, kvec)
+      call build_velocity_matrices(setup%HT_csr_ptr, cfg%grid, setup%vel(1), setup%vel(2))
+
+    case default
+      error stop 'setup_build_optical_velocity_matrices_at_k: unsupported confinement'
+    end select
+
+    call setup_refresh_velocity_observables(setup, .true., &
+      'setup_build_optical_velocity_matrices_at_k')
+  end subroutine setup_build_optical_velocity_matrices_at_k
+
+  subroutine build_dense_velocity_difference(confinement, cfg, kvec, axis, h, &
+      velocity_dense, profile, kpterms, h_minus_work)
+    character(len=*), intent(in) :: confinement
+    type(simulation_config), intent(in) :: cfg
+    type(wavevector), intent(in) :: kvec
+    integer, intent(in) :: axis
+    real(kind=dp), intent(in) :: h
+    complex(kind=dp), intent(out), contiguous :: velocity_dense(:,:)
+    real(kind=dp), allocatable, intent(in) :: profile(:,:), kpterms(:,:,:)
+    complex(kind=dp), target, intent(inout), contiguous, optional :: h_minus_work(:,:)
+
+    type(wavevector) :: kplus, kminus
+    complex(kind=dp), target, allocatable :: local_minus(:,:)
+    complex(kind=dp), contiguous, pointer :: H_minus(:,:)
+    integer :: column, n
+
+    n = size(velocity_dense, 1)
+    kplus = kvec
+    kminus = kvec
+    select case (axis)
+    case (1)
+      kplus%kx = kplus%kx + h
+      kminus%kx = kminus%kx - h
+    case (2)
+      kplus%ky = kplus%ky + h
+      kminus%ky = kminus%ky - h
+    case (3)
+      kplus%kz = kplus%kz + h
+      kminus%kz = kminus%kz - h
+    case default
+      error stop 'build_dense_velocity_difference: invalid axis'
+    end select
+
+    if (present(h_minus_work)) then
+      if (any(shape(h_minus_work) /= [n, n])) &
+        error stop 'build_dense_velocity_difference: work-array dimensions mismatch'
+      H_minus => h_minus_work
+    else
+      allocate(local_minus(n, n))
+      H_minus => local_minus
+    end if
+
+    select case (confinement)
+    case ('bulk')
+      call ZB8bandBulk(velocity_dense, kplus, cfg%params(1), cfg=cfg)
+      call ZB8bandBulk(H_minus, kminus, cfg%params(1), cfg=cfg)
+    case ('qw')
+      call ZB8bandQW(velocity_dense, kplus, profile, kpterms, cfg=cfg)
+      call ZB8bandQW(H_minus, kminus, profile, kpterms, cfg=cfg)
+    case default
+      error stop 'build_dense_velocity_difference: unsupported confinement'
+    end select
+
+    do column = 1, n
+      velocity_dense(:,column) = (velocity_dense(:,column) - H_minus(:,column)) / (2.0_dp * h)
+    end do
+  end subroutine build_dense_velocity_difference
+
+
+  ! Build only the confined QW component of the optical commutator.  The
+  ! generic build_velocity_matrices interface also constructs two identically
+  ! zero x/y CSR matrices; the optical route never consumes those matrices.
+  subroutine build_qw_z_commutator(hamiltonian, grid, velocity_z)
+    type(csr_matrix), intent(in) :: hamiltonian
+    type(spatial_grid), intent(in) :: grid
+    type(csr_matrix), intent(out) :: velocity_z
+
+    integer :: row, entry, col, ngrid
+    real(kind=dp) :: z_difference
+
+    ngrid = grid%ny
+    call csr_clone_structure(hamiltonian, velocity_z)
+    do row = 1, hamiltonian%nrows
+      do entry = hamiltonian%rowptr(row), hamiltonian%rowptr(row + 1) - 1
+        col = hamiltonian%colind(entry)
+        z_difference = grid%z(mod(row - 1, ngrid) + 1) - &
+          grid%z(mod(col - 1, ngrid) + 1)
+        velocity_z%values(entry) = cmplx(0.0_dp, -z_difference, kind=dp) * &
+          hamiltonian%values(entry)
+      end do
+    end do
+  end subroutine build_qw_z_commutator
+
+  subroutine setup_refresh_velocity_observables(setup, optical_route, context)
+    type(simulation_setup), intent(inout) :: setup
+    logical, intent(in) :: optical_route
+    character(len=*), intent(in) :: context
+
+    character(len=1) :: axis
+    character(len=24) :: adapter
+    integer :: i
+
+    if (.not. allocated(setup%velocity)) allocate(setup%velocity(3))
+    do i = 1, 3
+      select case (i)
+      case (1)
+        axis = 'x'
+      case (2)
+        axis = 'y'
+      case (3)
+        axis = 'z'
+      end select
+      adapter = velocity_adapter_name(setup%confinement, axis)
+      if (optical_route .and. setup%confinement == 'qw' .and. axis == 'z') then
+        adapter = 'commutator'
+      end if
+      if (len_trim(adapter) == 0) then
+        error stop 'setup_refresh_velocity_observables: no velocity adapter for confinement/axis'
+      end if
+      call velocity_operator_from_csr(setup%velocity(i), setup%vel(i), axis, &
+        adapter, setup%confinement)
+      call require_valid_velocity_operator(setup%velocity(i), context)
+    end do
+    setup%velocity_observables_built = .true.
+    setup%vel_built = .true.
+  end subroutine setup_refresh_velocity_observables
 
   subroutine simulation_setup_free(setup)
     type(simulation_setup), intent(inout) :: setup
@@ -613,6 +901,7 @@ contains
     if (allocated(setup%profile)) deallocate(setup%profile)
     if (allocated(setup%kpterms)) deallocate(setup%kpterms)
     if (allocated(setup%HT)) deallocate(setup%HT)
+    if (allocated(setup%optical_h_minus)) deallocate(setup%optical_h_minus)
     if (allocated(setup%work)) deallocate(setup%work)
     if (allocated(setup%rwork)) deallocate(setup%rwork)
     if (allocated(setup%iwork)) deallocate(setup%iwork)
@@ -640,6 +929,12 @@ contains
       deallocate(setup%qw_ws_ptr)
     end if
     if (allocated(setup%eigen_solver)) deallocate(setup%eigen_solver)
+    if (allocated(setup%velocity)) then
+      do i = 1, size(setup%velocity)
+        call velocity_operator_free(setup%velocity(i))
+      end do
+      deallocate(setup%velocity)
+    end if
     if (setup%vel_built) then
       do i = 1, 3
         call csr_free(setup%vel(i))
@@ -653,6 +948,7 @@ contains
     setup%has_strain = .false.
     setup%sc_was_run = .false.
     setup%vel_built = .false.
+    setup%velocity_observables_built = .false.
     setup%fermi_level = 0.0_dp
     setup%Ngrid = 0
     setup%Ntot = 0
@@ -673,65 +969,4 @@ contains
     call csr_free(tw%HT_step)
     if (allocated(tw%solver)) deallocate(tw%solver)
   end subroutine thread_workspace_finalize
-  subroutine dense_to_csr_8(dns, csr_out)
-    complex(kind=dp), intent(in), contiguous :: dns(:,:)
-    type(csr_matrix), intent(out) :: csr_out
-    integer :: nnz, i, j, idx
-    nnz = 0
-    do j = 1, 8
-      do i = 1, 8
-        if (abs(dns(i, j)) > 0.0_dp) nnz = nnz + 1
-      end do
-    end do
-    csr_out%nrows = 8
-    csr_out%ncols = 8
-    csr_out%nnz = nnz
-    allocate(csr_out%rowptr(9))
-    allocate(csr_out%colind(nnz))
-    allocate(csr_out%values(nnz))
-    idx = 0
-    csr_out%rowptr(1) = 1
-    do i = 1, 8
-      do j = 1, 8
-        if (abs(dns(i, j)) > 0.0_dp) then
-          idx = idx + 1
-          csr_out%colind(idx) = j
-          csr_out%values(idx) = dns(i, j)
-        end if
-      end do
-      csr_out%rowptr(i + 1) = idx + 1
-    end do
-  end subroutine dense_to_csr_8
-
-  subroutine dense_to_csr_N(dns, csr_out)
-    complex(kind=dp), intent(in), contiguous :: dns(:,:)
-    type(csr_matrix), intent(out) :: csr_out
-    integer :: nnz, N, i, j, idx
-    N = size(dns, 1)
-    nnz = 0
-    do j = 1, N
-      do i = 1, N
-        if (abs(dns(i, j)) > 0.0_dp) nnz = nnz + 1
-      end do
-    end do
-    csr_out%nrows = N
-    csr_out%ncols = N
-    csr_out%nnz = nnz
-    allocate(csr_out%rowptr(N + 1))
-    allocate(csr_out%colind(nnz))
-    allocate(csr_out%values(nnz))
-    idx = 0
-    csr_out%rowptr(1) = 1
-    do i = 1, N
-      do j = 1, N
-        if (abs(dns(i, j)) > 0.0_dp) then
-          idx = idx + 1
-          csr_out%colind(idx) = j
-          csr_out%values(idx) = dns(i, j)
-        end if
-      end do
-      csr_out%rowptr(i + 1) = idx + 1
-    end do
-  end subroutine dense_to_csr_N
-
 end module simulation_setup_mod

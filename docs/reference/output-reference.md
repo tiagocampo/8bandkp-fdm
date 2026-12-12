@@ -123,7 +123,9 @@ Landau g-factor tensor eigenvalues along the three Cartesian directions. Written
 | 2 | g_y | dimensionless |
 | 3 | g_z | dimensionless |
 
-**Interpretation:** The g-factor in each direction is `2 * lambda_min` where `lambda_min` is the smallest eigenvalue of the 2x2 Zeeman tensor for that direction. Positive g means the spin splitting follows the free-electron sign convention. The free-electron value is g = 2.00231.
+**Interpretation:** Certified bulk, QW and wire routes retain three signed spin-projection coefficients: `g_a = -2 Re Tr(R_a S_a) / Tr(S_a^2)`, where `R_a` is the linear response and `S_a` is the projected spin of the selected doublet. They are coefficients relative to the physical projected spin, whose eigenvalue radius can differ from one in a mixed doublet. The free-electron coefficient is 2.00231. These values are not automatically the nonnegative energy splitting per `mu_B B`.
+
+For a certified result, `output/gfactor_certificate.dat` additionally records `g_component_definition=spin-projection-coefficient`, `g_splitting_definition=linear-response-eigenvalue-gap`, and `g_splitting_scope=certified-degenerate-doublet`. `g_splitting_x/y/z` are the eigenvalue gaps of `R_a`; `projected_spin_radius_x/y/z` are half the eigenvalue gaps of `S_a`. For an aligned traceless response the splitting is `abs(g_a) * projected_spin_radius_a`; alignment cannot be assumed for a general doublet. Scalar response shifts do not change the gap. These additional fields describe the certified Gamma linear response and do not certify a finite-k field model, a spatial continuum limit or experimental calibration. They are omitted on rejected results, and the three-column legacy file is unchanged.
 
 ### `output/optical_transitions.dat`
 
@@ -188,7 +190,10 @@ One row per z-grid point, no header.
 
 ## 6. Self-Consistent Output
 
-These files are written when the `[sc]` section is present in `input.toml` and the self-consistent Schrodinger-Poisson loop converges.
+These files are written when the `[sc]` section is present in `input.toml`.
+The loop may return the best available profile after reaching
+`max_iterations`; treat it as a converged physical result only when the
+convergence status and final potential change meet the configured tolerance.
 
 ### `output/sc_potential_profile.dat`
 
@@ -250,6 +255,21 @@ Electron and hole charge densities from the self-consistent solution. Wire mode 
 
 **Interpretation:** Charge densities are computed from the occupied k.p eigenstates integrated over in-plane (k_x) wave vectors. The total charge is `sum(n_e - n_h) * dx * dy` over the grid.
 
+### `output/sc_summary.dat` (QW)
+
+One-line convergence record written by the QW self-consistent path.
+
+Header:
+```
+# converged  iterations  |dPhi|  fermi_level(eV)
+```
+
+The data columns are the logical convergence flag, iteration count, final
+infinity-norm potential change in eV, and Fermi level in eV. A profile produced
+after a non-converged run is diagnostic output; require `converged = T` and
+`|dPhi| < tolerance` before using it as a self-consistent result. Wire runs
+currently report the same status in stdout rather than this summary file.
+
 ---
 
 ## 7. Wire-Specific Output
@@ -289,6 +309,56 @@ This produces the same 4-column format as the QW `potential_profile.dat` but goe
 
 ---
 
+## Selected-field LDOS diagnostic
+
+`topologicalAnalysis --verify-selected-ldos` writes a separate
+`output/selected_ldos_verification/manifest.json`, `witness.dat`, and, on
+successful LDOS numerical completion, `blocks.dat` and `lattice_reference.dat`. The witness
+uses checked interval residuals on the unmodified constructed finite-wire blocks, at the
+selected field and pitch. Left and right regions include the first and last
+`max(1, sites/20)` sites; the center uses the existing `max(1, sites/40)` region.
+All retained electron and hole modes contribute to the spectral trace, divided
+by the number of sites in each region; LDOS units are per site per eV. This is
+the declared full Nambu trace, rather than an electron-only tunneling spectrum.
+
+`blocks.dat` identifies the actual represented Hamiltonian: its schema is
+`selected-ldos-blocks-v1`, with block dimension, site count, field, pitch, and
+broadening headers, followed by `A i j real imaginary` and `T i j real imaginary`
+coefficients in round-trip binary64 text. Indices are one based; `A` is the onsite
+block and `T` couples site j to j+1. No coefficient is repaired or symmetrized.
+The file hash, executable hash, and input hash distinguish model acquisitions;
+the same TOML can produce different blocks after an approved builder correction.
+An independently computed floating-point resolvent is a sanity reference only.
+The original saved-block reference remains a separate immutable regression.
+
+`lattice_reference.dat` uses the existing selected-field lattice witness format
+for the same basis, field, and pitch: raw global gap bounds, canonical reference
+Pfaffian bounds at both TRIM, a uniform PHS defect bound, and reference gap
+bounds. Failed or unresolved enclosures remain explicitly inconclusive. A
+resolved canonical reference does not assign an exact class-D invariant to raw
+blocks with nonzero PHS defect. The manifest keeps `original_class_d_certified`
+false; `canonical_reference=enclosures_computed` reports calculation rather than
+physical acceptance. The finite spectrum, decay and splitting sweep are still
+outside this partial run.
+
+A completed diagnostic records zero-energy left, center and right intervals,
+`center_min_end_ratio_*` for C/min(L,R), and
+`all_contacts_continuous_ratio_*` for an enclosure over the unchanged selected
+energy window. Continuous enclosures follow from the positive Lorentzian
+spectral representation. A broad enclosure can remain inconclusive for
+acceptance even when all contacts were computed. A lower zero-energy ratio at
+or above `1e-4` rejects the strict physical LDOS gate.
+
+The manifest marks the measured right contact and complete-contact arithmetic
+only after all required bounds are valid. `RUNNING` or failed arithmetic leaves
+these flags false and excludes stale witnesses. `complete_stage1` and
+`positive_majorana_certificate` stay false: the diagnostic does not compute the
+finite spectrum, decay, splitting sweep or original physical topological invariant, and existing
+full-stage files are excluded from that run's evidence. Older partial witnesses
+retain their original scope and do not acquire fresh right-contact evidence.
+
+---
+
 ## Summary Table
 
 | File | Mode | Executable | Format |
@@ -302,4 +372,114 @@ This produces the same 4-column format as the QW `potential_profile.dat` but goe
 | `sc_potential_profile.dat` | QW, Wire | bandStructure | Same as potential_profile, post-SC |
 | `sc_phi.dat` | Wire | bandStructure | 2D: x y phi |
 | `sc_charge.dat` | Wire | bandStructure | 2D: x y n_e n_h |
+| `sc_summary.dat` | QW | bandStructure | convergence flag, iterations, `|dPhi|`, Fermi level |
 | `strain.dat` | Wire | bandStructure | 2D: x y + 6 strain components |
+
+### ISBT transition table normalization
+
+`isbt_transitions.dat` evaluates the band-major discrete position matrix
+`sum(conjg(u_i)*z*u_j)` on Euclidean-normalized eigensolver vectors. Its dipole
+columns have Å units, the squared column Å², and the dimensionless oscillator
+strength is `DeltaE*abs(z_ij)**2/(hbar**2/(2*m0))`. No additional grid-spacing
+factor is applied to these normalized vectors. The public grid-spacing argument
+is retained for compatibility. This table normalization does not certify the
+absolute prefactor or geometry normalization of the absorption spectra.
+
+### Optical spectrum normalization scope
+
+All `absorption_*.dat`, `gain_*.dat`, and `spontaneous_*.dat` tables now end
+with comment metadata identifying their geometry and represented scope:
+
+```text
+# normalization_scope=legacy-prefactor-and-measure
+# absolute_normalization_certified=false
+# continuum_optical_response_certified=false
+# normalization_geometry=bulk
+```
+
+The geometry value is `bulk`, `qw`, or `wire`. Existing headers and numerical
+rows are preserved. Legacy `cm^-1` labels on absorption and gain are not an
+absolute amplitude certificate: the SI power/incident-flux oracle exposes a
+prefactor conversion discrepancy, and polarization/domain/geometry factors
+still require validation. Spontaneous output remains an occupation kernel,
+not an absolute emission rate. Solver residuals, finite transition certificates
+and carrier-density reconstruction certify their separate represented
+quantities; they do not change these two false normalization flags.
+
+### `output/represented_absorption_TE.dat` and `represented_absorption_TM.dat`
+
+These additional full-precision tables apply SI power/incident-flux unit
+conversion to the same retained interband kernels. `represented_gain_TE.dat`
+and `represented_gain_TM.dat` are emitted when gain is enabled. The legacy
+spectra remain available with unchanged numbers.
+
+| Geometry | Response units | Represented integration domain |
+|---|---|---|
+| Bulk | cm^-1 | Axial kz trace with spherical radial measure |
+| QW | dimensionless sheet response | Positive kx radial proxy with normalized two-dimensional measure |
+| Wire | cm, absorption cross section per wire length | Full retained signed kz grid, with normalized one-dimensional measure |
+
+TE is the mean of the two transverse components for QW/wire; TM is the single
+z component. Both bulk files use the three-component mean. The QW measure
+conversion removes the legacy `(2*pi)^2` factor. A bulk coefficient, sheet
+response and line cross section have different dimensions: dividing the latter
+two by an optical thickness or transverse area requires an explicit physical
+model; no domain size is silently used as that normalization.
+
+Wire output additionally declares `represented_domain=signed-kz-retained` and
+`full_signed_grid_covered=true`. Every negative kz point is solved independently;
+no time-reversal folding is used. `represented_wire_sweep.dat` records the signed
+Simpson weights, retained eigenvalues and direction-resolved squared interband
+operators used to reconstruct the four responses. This certifies finite grid
+coverage, not cutoff or quadrature error. The current gain table retains the
+legacy net-absorption sign: positive means absorption, negative amplification;
+the witness states that convention explicitly.
+
+Each footer states the quantity units, geometry, represented domain,
+polarization convention, and false integral-domain, material-amplitude
+and continuum certification flags. The unit conversion has independent
+single-transition SI and analytical JDOS tests. These files do not replace the
+existing acceptance gates or establish experimental absorption, a full angular
+integral, cutoff/continuum convergence, or absolute photon-emission rates.
+
+### `output/represented_absorption_ISBT.dat`
+
+When ISBT is enabled, this full-precision SI table contains the same CB-to-CB
+z-polarized occupation/transition kernel with geometry-specific units: bulk
+cm^-1, QW dimensionless sheet response, wire cross section per length in cm.
+It uses a single z component, including in bulk; no three-axis interband mean
+is applied. Its footer declares `transition_scope=CB-CB-z` and
+`polarization=single-z`. Legacy `absorption_ISBT.dat` remains unchanged.
+
+The wire represented ISBT integral covers independently solved signed kz
+points. `represented_wire_isbt_sweep.dat` records the corresponding energies,
+weights and squared z operator within the CB manifold; its point context must
+match `represented_wire_sweep.dat`. Injected populations share the previously
+validated electron chemical potential, otherwise the equilibrium Fermi level
+is used. Finite domain, grid, retained bands and the false continuum/material
+certification flags apply as for the represented interband spectra.
+
+### `output/reference_photon_emission_*.dat`
+
+When spontaneous emission is enabled, three full-precision auxiliary tables
+give the electric-dipole rate in a homogeneous, isotropic, transparent photon
+bath with the configured constant refractive index. Suffixes `transverse`,
+`longitudinal`, and `total` mean the x+y dipole contributions, z contribution,
+and their sum. They describe an angle-integrated rate decomposition; they are
+not directional far-field TE/TM collection efficiencies.
+
+Columns are photon energy in eV and photons s^-1 eV^-1 cm^-d, with d=3 for
+bulk, 2 for QW, and 1 for wire. Each transition uses the length-gauge rate
+`n*omega^3*|d|^2/(3*pi*epsilon0*hbar*c^3)` before pseudo-Voigt broadening;
+the rate factor is evaluated at the actual transition energy. See
+[Kosik et al., Eq24](https://arxiv.org/pdf/1911.06166). Rates at nonpositive
+plotted photon energies are zero. A finite spectrum is not a total lifetime
+certificate.
+
+The footer records the photon model, refractive index, units, domain, component,
+and rate-energy convention. Interface, local-field, photon-momentum, absolute
+material-emission and continuum certificates remain false. Bulk and QW retain
+their axial/radial proxy domains; wire covers independently certified signed
+kz points and shares the existing quasi-Fermi populations. No effective area or
+thickness is inserted. Legacy `spontaneous_TE.dat` and `spontaneous_TM.dat`
+retain their absorption-prefactor occupation-kernel normalization.

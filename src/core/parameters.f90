@@ -1,6 +1,7 @@
 module parameters
 
   use definitions, only: const, dp, paramStruct, renormalization
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 
   implicit none
   private
@@ -8,14 +9,19 @@ module parameters
 
   contains
 
-    subroutine paramDatabase(material,nlayers,params)
+    subroutine paramDatabase(material,nlayers,params,force_renormalization)
 
       integer, intent(in) :: nlayers
       character(len = 255), intent(in) :: material(nlayers)
       type(paramStruct), intent(inout) :: params(nlayers)
+      logical, intent(in), optional :: force_renormalization
 
       real(kind=dp) :: gamma0, EP, A, P, gamma1, gamma2, gamma3
       integer :: i
+      logical :: apply_renormalization
+
+      apply_renormalization = renormalization
+      if (present(force_renormalization)) apply_renormalization = apply_renormalization .or. force_renormalization
 
       do i = 1, nlayers, 1
         select case(material(i))
@@ -780,7 +786,7 @@ module parameters
             params(i)%d_dp  = -4.9_dp
 
           case default
-            stop "material not defined"
+            error stop "material not defined"
 
         end select
 
@@ -788,16 +794,22 @@ module parameters
         params(i)%P = sqrt(params(i)%EP*const)
         params(i)%A = 1.0_dp/params(i)%meff
 
-        if (renormalization .or. params(i)%A < 0) then
+        if (apply_renormalization .or. params(i)%A < 0) then
 
           gamma0 = params(i)%A
           EP = (gamma0-1.0_dp)*params(i)%Eg*(params(i)%Eg+params(i)%deltaSO)/(params(i)%Eg+(2.0_dp/3.0_dp)*params(i)%deltaSO)
+          ! Kane energy represents a real squared interband coupling.
+          ! Reject invalid mass-based rescaling before taking its square root.
+          if (.not. ieee_is_finite(EP)) &
+            error stop 'paramDatabase renormalization: nonfinite Kane energy for '//trim(material(i))
+          if (EP < 0.0_dp) &
+            error stop 'paramDatabase renormalization: negative Kane energy for '//trim(material(i))
           P = sqrt(EP*const)
           A = - ((params(i)%Eg+(2.0_dp/3.0_dp)*params(i)%deltaSO)/(params(i)%Eg+params(i)%deltaSO))*(EP/params(i)%Eg) + gamma0
 
-          gamma1 = const*(params(i)%gamma1 - EP/(3.0_dp*params(i)%Eg))
-          gamma2 = const*(params(i)%gamma2 - EP/(6.0_dp*params(i)%Eg))
-          gamma3 = const*(params(i)%gamma3 - EP/(6.0_dp*params(i)%Eg))
+          gamma1 = params(i)%gamma1 - EP/(3.0_dp*params(i)%Eg)
+          gamma2 = params(i)%gamma2 - EP/(6.0_dp*params(i)%Eg)
+          gamma3 = params(i)%gamma3 - EP/(6.0_dp*params(i)%Eg)
 
           print *, "Material: ", trim(material(i))
           print *, "Old parameters / Renormalized parameters"
@@ -811,7 +823,7 @@ module parameters
 
           params(i)%EP = EP
           params(i)%P = P
-          params(i)%A = const*A
+          params(i)%A = A
           params(i)%gamma1 = gamma1
           params(i)%gamma2 = gamma2
           params(i)%gamma3 = gamma3

@@ -16,6 +16,7 @@ accuracy of computed eigenvalues for the 8-band k.p Hamiltonian:
 
 Saved to docs/lecture/figures/lecture_11_grid_convergence.png
 """
+EVIDENCE_IDS = ("A11-FD-ORDER", "A11-GRID", "A11-GFACTOR")
 import os
 import sys
 import tempfile

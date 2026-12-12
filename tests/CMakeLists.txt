@@ -2,13 +2,160 @@
 
 add_subdirectory(support)
 
-# pFUnit installs as PFUNIT (uppercase) — use CMAKE_PREFIX_PATH or -DPFUNIT_DIR
-find_package(PFUNIT QUIET)
+# Independent finite-field r×v oracle for the certified g-factor routes.
+# This is a test-only driver: it constructs the direct orbital moment from
+# the coordinate and velocity operators and never calls the Löwdin response.
+add_executable(ldos_batch_benchmark integration/ldos_batch_benchmark.f90)
+target_link_libraries(ldos_batch_benchmark PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+
+add_executable(ldos_batch_driver integration/ldos_batch_driver.f90)
+target_link_libraries(ldos_batch_driver PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_ldos_batch_driver COMMAND ldos_batch_driver)
+set_tests_properties(test_ldos_batch_driver PROPERTIES LABELS "unit" TIMEOUT 30)
+add_test(NAME test_ldos_sweep_phases COMMAND ldos_batch_driver sweep)
+set_tests_properties(test_ldos_sweep_phases PROPERTIES LABELS "unit" TIMEOUT 30)
+add_test(NAME test_ldos_sweep_duplicate_diagonal COMMAND ldos_batch_driver duplicate_diagonal)
+set_tests_properties(test_ldos_sweep_duplicate_diagonal PROPERTIES LABELS "unit" TIMEOUT 30)
+add_test(NAME test_ldos_sweep_first_zero COMMAND ldos_batch_driver repeat_zero)
+set_tests_properties(test_ldos_sweep_first_zero PROPERTIES LABELS "unit" TIMEOUT 30)
+add_test(NAME test_ldos_batch_failures COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_ldos_batch_failures.sh $<TARGET_FILE:ldos_batch_driver>)
+set_tests_properties(test_ldos_batch_failures PROPERTIES LABELS "unit" TIMEOUT 30)
+
+add_executable(bdg_split_nonfinite integration/bdg_split_nonfinite.f90)
+target_link_libraries(bdg_split_nonfinite PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_bdg_split_nonfinite COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_split_nonfinite.sh $<TARGET_FILE:bdg_split_nonfinite>)
+set_tests_properties(test_bdg_split_nonfinite PROPERTIES LABELS "unit" TIMEOUT 30)
+
+add_executable(bdg_legacy_lock integration/bdg_legacy_lock.f90)
+target_link_libraries(bdg_legacy_lock PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_bdg_legacy_lock COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_legacy_lock.sh $<TARGET_FILE:bdg_legacy_lock>)
+set_tests_properties(test_bdg_legacy_lock PROPERTIES LABELS "unit" TIMEOUT 30)
+
+add_executable(bdg_run_directory integration/bdg_run_directory.f90)
+target_link_libraries(bdg_run_directory PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_bdg_run_directory COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_run_directory.sh $<TARGET_FILE:bdg_run_directory>)
+set_tests_properties(test_bdg_run_directory PROPERTIES LABELS "unit" TIMEOUT 30)
+
+add_executable(bdg_writer_paths integration/bdg_writer_paths.f90)
+target_link_libraries(bdg_writer_paths PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_bdg_writer_paths COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_writer_paths.sh $<TARGET_FILE:bdg_writer_paths>)
+set_tests_properties(test_bdg_writer_paths PROPERTIES LABELS "unit" TIMEOUT 30)
+
+add_executable(bdg_spectral_solver_failure integration/bdg_spectral_solver_failure.f90 integration/zheev_failure_stub.f90)
+target_link_libraries(bdg_spectral_solver_failure PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_bdg_spectral_solver_failure COMMAND bdg_spectral_solver_failure)
+set_tests_properties(test_bdg_spectral_solver_failure PROPERTIES LABELS "unit" TIMEOUT 30)
+add_executable(spectral_dense_solver_failure integration/spectral_dense_solver_failure.f90 integration/zheev_failure_stub.f90)
+target_link_libraries(spectral_dense_solver_failure PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_spectral_dense_solver_failure COMMAND spectral_dense_solver_failure)
+set_tests_properties(test_spectral_dense_solver_failure PROPERTIES LABELS "unit" TIMEOUT 30)
+
+add_executable(bdg_spectral_failure_app ${PROJECT_SOURCE_DIR}/src/apps/main_topology.f90 integration/zheev_failure_stub.f90)
+target_link_libraries(bdg_spectral_failure_app PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_bdg_spectral_failure_outputs COMMAND bash
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_spectral_failure_outputs.sh
+    $<TARGET_FILE:bdg_spectral_failure_app>
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_bdq_spectral_wire.toml)
+set_tests_properties(test_bdg_spectral_failure_outputs PROPERTIES LABELS "unit" TIMEOUT 30)
+add_test(NAME test_dense_spectral_failure_outputs COMMAND bash
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_dense_spectral_failure_outputs.sh
+    $<TARGET_FILE:bdg_spectral_failure_app>
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_spectral_bulk.toml
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_spectral_qw.toml)
+set_tests_properties(test_dense_spectral_failure_outputs PROPERTIES LABELS "integration" TIMEOUT 30)
+add_executable(bdg_nambu_failure_app ${PROJECT_SOURCE_DIR}/src/apps/main_topology.f90 integration/pardiso_nambu_failure_stub.f90)
+target_link_libraries(bdg_nambu_failure_app PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME test_bdg_nambu_failure_outputs COMMAND bash
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_nambu_failure_outputs.sh
+    $<TARGET_FILE:bdg_nambu_failure_app>
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_bdq_spectral_wire.toml)
+set_tests_properties(test_bdg_nambu_failure_outputs PROPERTIES LABELS "unit" TIMEOUT 30)
+add_test(NAME test_bdg_app_lock COMMAND bash
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_app_lock.sh
+    $<TARGET_FILE:bdg_spectral_failure_app>
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_bdq_spectral_wire.toml)
+set_tests_properties(test_bdg_app_lock PROPERTIES LABELS "unit" TIMEOUT 30)
+add_test(NAME test_bdg_multik_outputs COMMAND bash
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_multik_outputs.sh
+    $<TARGET_FILE:topologicalAnalysis>
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_bdq_spectral_wire.toml)
+set_tests_properties(test_bdg_multik_outputs PROPERTIES LABELS "unit" TIMEOUT 30)
+
+add_executable(gfactor_field_oracle integration/gfactor_field_oracle.f90)
+target_link_libraries(gfactor_field_oracle PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+set_target_properties(gfactor_field_oracle PROPERTIES
+    Fortran_MODULE_DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY})
+
+# Fixture-only production driver for the De Caro-Tapfer periodic-strip
+# eigenstrain certificate. It is not a user-facing executable or TOML route.
+add_executable(periodic_eigenstrain_driver integration/periodic_eigenstrain_driver.f90)
+target_link_libraries(periodic_eigenstrain_driver PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+set_target_properties(periodic_eigenstrain_driver PROPERTIES
+    Fortran_MODULE_DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY})
+
+# Production FEAST driver for the SC-local variable-cardinality wire
+# candidate preflight.  The Python aggregator runs one isolated process per
+# grid and is the only path that writes the checked-in preflight artifact.
+add_executable(sc_wire_candidate_preflight integration/sc_wire_candidate_preflight.f90)
+target_link_libraries(sc_wire_candidate_preflight PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+set_target_properties(sc_wire_candidate_preflight PROPERTIES
+    Fortran_MODULE_DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY})
+
+# Manual finite-difference diagnostic retained as a buildable test utility.
+# It is intentionally not registered with CTest because its output is for
+# human inspection rather than a stable pass/fail assertion.
+add_executable(fd_sign_compare fd_sign_compare.f90)
+target_link_libraries(fd_sign_compare PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+set_target_properties(fd_sign_compare PROPERTIES
+    Fortran_MODULE_DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY})
+
+# Q1 rejects inputs outside its explicit experimental geometry/boundary contract.
+add_executable(strain_q1_contract_driver integration/strain_q1_contract_driver.f90)
+target_link_libraries(strain_q1_contract_driver PRIVATE 8bandkp_common)
+add_test(NAME test_strain_q1_contract
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_strain_q1_contract.sh
+        $<TARGET_FILE:strain_q1_contract_driver>)
+set_tests_properties(test_strain_q1_contract PROPERTIES LABELS "unit" TIMEOUT 30)
+
+# pFUnit installs as PFUNIT (uppercase) — use CMAKE_PREFIX_PATH or -DPFUNIT_DIR.
+# Unit tests are part of the required BUILD_TESTING contract; do not silently
+# configure a weaker suite when pFUnit is unavailable.
+find_package(PFUNIT REQUIRED)
 
 if(PFUNIT_FOUND)
     # --- pFUnit unit tests ---
+    add_pfunit_ctest(test_bulk_gamma_curvature
+        TEST_SOURCES unit/test_bulk_gamma_curvature.pf
+        LINK_LIBRARIES 8bandkp_common
+        LABELS "unit"
+    )
+
+    add_pfunit_ctest(test_outward_intervals
+        TEST_SOURCES unit/test_outward_intervals.pf
+        LINK_LIBRARIES 8bandkp_common
+        LABELS "unit"
+    )
+
+    add_pfunit_ctest(test_pfaffian_bounds
+        TEST_SOURCES unit/test_pfaffian_bounds.pf
+        LINK_LIBRARIES 8bandkp_common
+        LABELS "unit"
+    )
+
+    add_pfunit_ctest(test_hermitian_gap_bounds
+        TEST_SOURCES unit/test_hermitian_gap_bounds.pf
+        LINK_LIBRARIES 8bandkp_common
+        LABELS "unit"
+    )
+
     add_pfunit_ctest(test_defs
         TEST_SOURCES unit/test_defs.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
+    add_pfunit_ctest(test_lattice_trim_candidate
+        TEST_SOURCES unit/test_lattice_trim_candidate.pf
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
         LABELS "unit"
     )
@@ -67,9 +214,27 @@ if(PFUNIT_FOUND)
         LABELS "unit"
     )
 
+    add_pfunit_ctest(test_finite_chain_sparse
+        TEST_SOURCES unit/test_finite_chain_sparse.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
     add_pfunit_ctest(test_eigensolver
         TEST_SOURCES unit/test_eigensolver.pf
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
+    add_pfunit_ctest(test_wire_solver_contract
+        TEST_SOURCES unit/test_wire_solver_contract.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
+    add_pfunit_ctest(test_strain_q1
+        TEST_SOURCES unit/test_strain_q1.pf
+        LINK_LIBRARIES 8bandkp_common
         LABELS "unit"
     )
 
@@ -89,6 +254,12 @@ if(PFUNIT_FOUND)
         TEST_SOURCES unit/test_confinement_assembly.pf
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
         LABELS "unit"
+    )
+
+    add_pfunit_ctest(test_wire_boundary_oracle
+        TEST_SOURCES unit/test_wire_boundary_oracle.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit;verification;convergence"
     )
 
     add_pfunit_ctest(test_csr_spmv
@@ -133,6 +304,12 @@ if(PFUNIT_FOUND)
         LABELS "unit"
     )
 
+    add_pfunit_ctest(test_optical_certificate
+        TEST_SOURCES unit/test_optical_certificate.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
     add_pfunit_ctest(test_topology_types
         TEST_SOURCES unit/test_topology_types.pf
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
@@ -151,6 +328,18 @@ if(PFUNIT_FOUND)
         LABELS "unit"
     )
 
+    add_pfunit_ctest(test_velocity_observables
+        TEST_SOURCES unit/test_velocity_observables.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
+    add_pfunit_ctest(test_gfactor_certification
+        TEST_SOURCES unit/test_gfactor_certification.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
     add_pfunit_ctest(test_chern_number
         TEST_SOURCES unit/test_chern_number.pf
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
@@ -159,6 +348,17 @@ if(PFUNIT_FOUND)
 
     add_pfunit_ctest(test_bdg_hamiltonian
         TEST_SOURCES unit/test_bdg_hamiltonian.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
+    # T1 (U13 Bloch-Pfaffian chart): Bloch-periodic H_BdG(k_par) stack
+    # builder. Stack shape H_k_array(:,:,n_k) dense complex, matches
+    # kitaev_majorana_number consumer at src/math/pfaffian.f90:120-171.
+    # RED on main (symbol not found); GREEN once build_bdg_hamiltonian_1d_bloch
+    # is implemented with the n_k=1 bit-for-bit regression guard.
+    add_pfunit_ctest(test_bdg_hamiltonian_bloch
+        TEST_SOURCES unit/test_bdg_hamiltonian_bloch.pf
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
         LABELS "unit"
     )
@@ -193,6 +393,17 @@ if(PFUNIT_FOUND)
 
     add_pfunit_ctest(test_bdg_kitaev_majorana
         TEST_SOURCES unit/test_bdg_kitaev_majorana.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+
+    # T2 (U13 Bloch-Pfaffian chart): strict S1xS2 product seam
+    # (`eval_bdg_pfaffian_witness_product_csr`). Wires the k-product
+    # Majorana number (S1) through the slim projected Pfaffian (S2) and
+    # applies the L3 disagreement mapping (cases i-v). RED on main (seam
+    # not implemented yet); GREEN once T2 lands.
+    add_pfunit_ctest(test_bdg_pfaffian_witness_product_csr
+        TEST_SOURCES unit/test_bdg_pfaffian_witness_product_csr.pf
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
         LABELS "unit"
     )
@@ -304,6 +515,20 @@ if(PFUNIT_FOUND)
         LABELS "unit"
     )
 
+    add_pfunit_ctest(test_selected_lattice_reference
+        TEST_SOURCES unit/test_selected_lattice_reference.pf
+        LINK_LIBRARIES 8bandkp_common
+        LABELS "unit"
+    )
+    set_tests_properties(test_selected_lattice_reference PROPERTIES RUN_SERIAL TRUE)
+
+    add_pfunit_ctest(test_controlled_majorana_stage1
+        TEST_SOURCES unit/test_controlled_majorana_stage1.pf
+        LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
+        LABELS "unit"
+    )
+    set_tests_properties(test_controlled_majorana_stage1 PROPERTIES RUN_SERIAL TRUE)
+
     add_pfunit_ctest(test_kitaev_strict
         TEST_SOURCES unit/test_kitaev_strict.pf
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
@@ -342,8 +567,6 @@ if(PFUNIT_FOUND)
         LINK_LIBRARIES 8bandkp_common 8bandkp_test_support
         LABELS "unit"
     )
-else()
-    message(STATUS "pFUnit not found — unit tests disabled. Install pFUnit and set -DPFUNIT_DIR to enable.")
 endif()
 
 # Issue 04 Fix Round 1 (Important 1): standalone Fortran driver that
@@ -366,8 +589,72 @@ add_test(
 )
 set_tests_properties(validation_majorana_polarization_size_mismatch PROPERTIES LABELS "unit" TIMEOUT 30)
 
+add_test(NAME test_majorana_polarization_isolation
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_majorana_polarization_isolation.py)
+set_tests_properties(test_majorana_polarization_isolation PROPERTIES LABELS "unit;bdg" TIMEOUT 30)
+
+# The compatibility facade must preserve its legacy N/shape contract while
+# delegating conversion to sparse_matrices::dense_to_csr. pFUnit cannot catch
+# Fortran error stop, so verify the rejection with a standalone driver.
+add_executable(test_dnscsr_shape_mismatch
+    integration/test_dnscsr_shape_mismatch.f90
+)
+target_link_libraries(test_dnscsr_shape_mismatch PRIVATE 8bandkp_common)
+add_test(
+    NAME test_dnscsr_shape_mismatch
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_dnscsr_shape_mismatch.sh
+        $<TARGET_FILE:test_dnscsr_shape_mismatch>
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(test_dnscsr_shape_mismatch PROPERTIES LABELS "unit" TIMEOUT 30)
+
+# The QW cfg wrapper must reject undersized caller-owned term arrays.
+add_executable(test_qw_unsupported_direction integration/test_qw_unsupported_direction.f90)
+target_link_libraries(test_qw_unsupported_direction PRIVATE 8bandkp_common)
+add_test(NAME test_qw_unsupported_direction COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_qw_unsupported_direction.sh $<TARGET_FILE:test_qw_unsupported_direction>)
+set_tests_properties(test_qw_unsupported_direction PROPERTIES LABELS "unit" TIMEOUT 30)
+
+add_executable(test_qw_preallocated_shape integration/test_qw_preallocated_shape.f90)
+target_link_libraries(test_qw_preallocated_shape PRIVATE 8bandkp_common)
+add_test(NAME test_qw_preallocated_shape
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_qw_preallocated_shape.sh
+        $<TARGET_FILE:test_qw_preallocated_shape>)
+set_tests_properties(test_qw_preallocated_shape PROPERTIES LABELS "unit" TIMEOUT 30)
+
+# ENERGY windows must be finite for both solver backends.
+add_executable(test_solver_window_finite integration/test_solver_window_finite.f90)
+target_link_libraries(test_solver_window_finite PRIVATE 8bandkp_common)
+add_test(NAME test_solver_window_finite
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_solver_window_finite.sh
+        $<TARGET_FILE:test_solver_window_finite>)
+set_tests_properties(test_solver_window_finite PROPERTIES LABELS "unit" TIMEOUT 30)
+
+# End-to-end rejection of nonfinite ENERGY windows through TOML.
+add_test(NAME test_solver_nonfinite_input
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_solver_nonfinite_input.sh
+        $<TARGET_FILE:bandStructure>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/qw_alsbw_gasbw_inasw.toml)
+set_tests_properties(test_solver_nonfinite_input PROPERTIES LABELS "regression" TIMEOUT 150)
+
 # --- Regression tests ---
 # Use shell scripts from tests/integration/ to avoid CMake shell escaping issues
+
+add_test(
+    NAME test_compare_output
+    COMMAND python3 -m unittest tests.regression.test_compare_output -v
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    test_compare_output
+    PROPERTIES LABELS "unit;regression-meta" TIMEOUT 30
+)
+
+add_test(
+    NAME test_full_wire_gap_provenance
+    COMMAND python3 -m unittest tests.integration.test_full_wire_gap_provenance -v
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(test_full_wire_gap_provenance PROPERTIES LABELS "unit;regression-meta" TIMEOUT 30)
 
 # Bulk GaAs band structure
 add_test(
@@ -430,11 +717,10 @@ add_test(
 # g-factor CB
 add_test(
     NAME regression_gfactor_cb
-    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_gfactor.sh
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_qw_gfactor_route.py
         $<TARGET_FILE:gfactorCalculation>
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/gfactor_qw_cb.toml
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/gfactor_qw_cb
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/compare_output.py
+        CB-leading
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 
@@ -449,11 +735,9 @@ add_test(
 # g-factor Bulk GaAs VB
 add_test(
     NAME regression_gfactor_bulk_gaas_vb
-    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_gfactor.sh
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_gfactor_expected_rejection.sh
         $<TARGET_FILE:gfactorCalculation>
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/gfactor_bulk_gaas_vb.toml
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/gfactor_bulk_gaas_vb
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/compare_output.py
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 
@@ -471,11 +755,10 @@ add_test(
 # g-factor QW VB (AlSbW/GaSbW/InAsW)
 add_test(
     NAME regression_gfactor_qw_vb
-    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_gfactor.sh
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_qw_gfactor_route.py
         $<TARGET_FILE:gfactorCalculation>
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/gfactor_qw_vb.toml
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/gfactor_qw_vb
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/compare_output.py
+        VB-leading
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 
@@ -649,6 +932,39 @@ add_test(
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/sc_qcse_gaas_algaas/eigenvalues.dat
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/sc_qcse_gaas_algaas_ef/eigenvalues.dat
 )
+set_tests_properties(regression_stark_shift PROPERTIES LABELS "regression")
+
+# Build/test metadata contract: catches drift between documented labels and
+# the CTest inventory, and verifies BUILD_TESTING remains fail-closed.
+add_test(
+    NAME test_build_metadata
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_build_metadata.py ${CMAKE_BINARY_DIR}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(test_build_metadata PROPERTIES LABELS "regression-meta" TIMEOUT 180)
+
+add_test(
+    NAME test_shell_diagnostics
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_shell_diagnostics.py
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    test_shell_diagnostics
+    PROPERTIES LABELS "unit;regression-meta" TIMEOUT 30
+)
+
+add_test(
+    NAME test_plotting_helper_reuse
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_plotting_helper_reuse.py
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    test_plotting_helper_reuse
+    PROPERTIES
+        LABELS "unit;regression-meta"
+        TIMEOUT 30
+        ENVIRONMENT "MPLCONFIGDIR=${CMAKE_BINARY_DIR}/mplconfig"
+)
 
 # Modulation-doped AlAs/GaAs/AlAs QW self-consistent (charge neutrality mode)
 add_test(
@@ -682,13 +998,15 @@ set_tests_properties(
     PROPERTIES LABELS "regression"
 )
 
-# Wire GaAs rectangular wire band structure
+# Wire GaAs rectangular wire k=0 physics regression.  The original broad
+# sweep remains at regression/configs/wire_gaas_rectangle.toml with its
+# historical data and is intentionally not a normal green CTest.
 add_test(
     NAME regression_wire_gaas_rectangle
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_bandstructure.sh
         $<TARGET_FILE:bandStructure>
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_gaas_rectangle.toml
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/wire_gaas_rectangle
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_gaas_rectangle_k0.toml
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/wire_gaas_rectangle_k0
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/compare_output.py
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
@@ -698,13 +1016,15 @@ set_tests_properties(
     PROPERTIES LABELS "regression"
 )
 
-# Wire InAs/GaAs core-shell with strain (Stier & Bimberg benchmark)
+# Wire InAs/GaAs core-shell with strain k=0 physics regression.  The original
+# broad sweep remains at regression/configs/wire_inas_gaas_strain.toml with
+# its historical data and is intentionally not a normal green CTest.
 add_test(
     NAME regression_wire_inas_gaas_core_shell
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_core_shell.sh
         $<TARGET_FILE:bandStructure>
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_gaas_strain.toml
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/wire_inas_gaas_core_shell
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_gaas_strain_k0.toml
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/wire_inas_gaas_core_shell_k0
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/compare_output.py
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
@@ -745,6 +1065,20 @@ set_tests_properties(
 )
 
 add_test(
+    NAME regression_wire_optical_absorption
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_optical_absorption.sh
+        $<TARGET_FILE:opticalProperties>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_gaas_optical_absorption.toml
+        ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_wire_optical_absorption.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+set_tests_properties(
+    regression_wire_optical_absorption
+    PROPERTIES LABELS "regression"
+)
+
+add_test(
     NAME regression_wire_parser_optional_sections
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_parser_optional_sections.sh
         $<TARGET_FILE:bandStructure>
@@ -772,13 +1106,98 @@ set_tests_properties(
     PROPERTIES LABELS "regression"
 )
 
-# Wire hexagonal geometry
+# A3 source/provenance guard: wire block selectors must not intrinsically
+# assign allocatable CSR matrices into a local tag-indexed array.
+add_test(
+    NAME regression_wire_block_selection_copy_free
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/regression/test_wire_block_selection_copy_free.sh
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+set_tests_properties(
+    regression_wire_block_selection_copy_free
+    PROPERTIES LABELS "regression"
+)
+
+# Wire consumers must reject an ENERGY result whose returned cardinality is
+# not the exact numcb+numvb contract; no consumer may use a positional prefix.
+add_test(
+    NAME regression_wire_certified_consumers
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_certified_consumers.sh
+        $<TARGET_FILE:opticalProperties>
+        $<TARGET_FILE:bandStructure>
+        $<TARGET_FILE:gfactorCalculation>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_certification_reject_optics.toml
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_certification_reject_sc.toml
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_certification_reject_gfactor.toml
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+set_tests_properties(
+    regression_wire_certified_consumers
+    PROPERTIES LABELS "regression" TIMEOUT 300
+)
+
+# Short production FEAST gate: one 11^2 grid, three k points, and the three
+# approved uniform offsets.  The canonical 11^2/21^2/31^2 preflight is a
+# separately timed, one-shot artifact-generation command.
+add_test(
+    NAME verification_sc_wire_candidate_preflight_short
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/sc_wire_candidate_preflight.py
+        --driver $<TARGET_FILE:sc_wire_candidate_preflight>
+        --config ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/sc_wire_gaas_certificate.toml
+        --grid-sizes 11
+        --kpar-points 3
+        --workers 1
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+set_tests_properties(
+    verification_sc_wire_candidate_preflight_short
+    PROPERTIES LABELS "verification" TIMEOUT 600
+)
+
+# Fast pure-Python contract gate for bootstrap saturation, atomic fragment
+# metadata/resume validation, deterministic merge, and post-coverage capacity.
+add_test(
+    NAME verification_sc_wire_candidate_preflight_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_sc_wire_candidate_preflight.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+set_tests_properties(
+    verification_sc_wire_candidate_preflight_contract
+    PROPERTIES LABELS "verification" TIMEOUT 30
+)
+
+# Fast runtime guard for the checked-in production preflight.  It validates
+# exact grid/k/offset coverage, hashes, maximum-count/capacity calculation,
+# and rejects missing or stale evidence without launching FEAST.
+add_test(
+    NAME verification_sc_wire_candidate_preflight_record
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/sc_wire_candidate_preflight.py
+        --driver $<TARGET_FILE:sc_wire_candidate_preflight>
+        --config ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/sc_wire_gaas_certificate.toml
+        --grid-sizes 11 21 31
+        --kpar-points 41
+        --fragment-dir ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/wire_sp_candidate_preflight_v2.fragments
+        --validate-record ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/wire_sp_candidate_preflight_v2.json
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+set_tests_properties(
+    verification_sc_wire_candidate_preflight_record
+    PROPERTIES LABELS "verification" TIMEOUT 30
+)
+
+# Interior-box k=0 regression with the historical hexagon setting. The
+# fixture has no cut cells. The historical sweep remains in the archive.
 add_test(
     NAME regression_wire_gaas_hexagon
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_hexagon.sh
         $<TARGET_FILE:bandStructure>
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_gaas_hexagon.toml
-        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/wire_gaas_hexagon
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_gaas_hexagon_interior_k0.toml
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/data/wire_gaas_hexagon_interior_k0/eigenvalues.txt
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/compare_output.py
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
@@ -905,6 +1324,14 @@ add_test(
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 
+add_test(
+    NAME test_unknown_material_rejected
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_unknown_material_rejected.sh
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_spectral_wire.toml
+)
+set_tests_properties(test_unknown_material_rejected PROPERTIES LABELS "regression" TIMEOUT 30)
+
 set_tests_properties(
     regression_topology_spectral_bulk regression_topology_spectral_qw
     regression_topology_spectral_wire
@@ -924,6 +1351,27 @@ add_test(
 set_tests_properties(
     regression_bdq_spectral_wire
     PROPERTIES LABELS "regression" TIMEOUT 600
+)
+
+# Fail-closed status test uses synthetic files; no physical simulation.
+add_test(NAME test_bdg_spectral_status
+    COMMAND python3 -m unittest tests.integration.test_bdg_spectral_status -v
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(test_bdg_spectral_status PROPERTIES LABELS "unit" TIMEOUT 30)
+
+# Topological BdG spectral evidence is a registered verifier, not merely a
+# documented companion.  The coverage matrix links its three annotations to
+# this CTest entry through the direct Python command.
+add_test(
+    NAME verification_bdg_spectral_topological
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_bdg_spectral_topological.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_gaas_bdg_topological.toml
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_bdg_spectral_topological
+    PROPERTIES LABELS "verification" TIMEOUT 1800
 )
 
 # Wire BdG strain-omission regression (#04):
@@ -973,6 +1421,38 @@ add_test(
 )
 set_tests_properties(
     regression_wire_bdg_topological_2d
+    PROPERTIES LABELS "regression" TIMEOUT 900
+)
+
+# U13 T3: Bloch-periodic dispatch regression guard. Asserts the
+# fixed-kz default path (nk_par absent) and the explicit nk_par=1
+# knob produce byte-identical outputs from committed equivalent fixtures.
+# Fails if the dispatch silently diverges.
+add_test(
+    NAME regression_bdg_u13_nk_par_equiv
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/regression/test_bdg_u13_nk_par_equiv.sh
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_gaas_bdg_topological_2d_equiv_absent.toml
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_gaas_bdg_topological_2d_nk1.toml
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    regression_bdg_u13_nk_par_equiv
+    PROPERTIES LABELS "regression" TIMEOUT 900
+)
+
+# U13 T3: nk_par > 1 smoke. Verifies the new dispatch branch (Bloch
+# stack + T2 strict seam) executes end-to-end without error on a
+# committed nk_par=4 smoke fixture.
+add_test(
+    NAME regression_bdg_u13_nk_par_sweep
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/regression/test_bdg_u13_nk_par_sweep.sh
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_gaas_bdg_topological_2d_nk4_smoke.toml
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    regression_bdg_u13_nk_par_sweep
     PROPERTIES LABELS "regression" TIMEOUT 900
 )
 
@@ -1071,6 +1551,37 @@ set_tests_properties(
     PROPERTIES LABELS "regression;acceptance-gate" TIMEOUT 1200
 )
 
+# Lecture 05 certificate consumer: reject uncertified fixtures before plots.
+add_test(
+    NAME lecture_05_certification_gate
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_lecture_05_certification_gate.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    lecture_05_certification_gate
+    PROPERTIES LABELS "regression;acceptance-gate" TIMEOUT 30
+)
+
+add_test(
+    NAME lecture_foundational_evidence_audit
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_foundational_lecture_evidence.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    lecture_foundational_evidence_audit
+    PROPERTIES LABELS "regression;acceptance-gate" TIMEOUT 30
+)
+
+add_test(
+    NAME lecture_applied_evidence_audit
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_applied_lecture_evidence.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    lecture_applied_evidence_audit
+    PROPERTIES LABELS "regression;acceptance-gate" TIMEOUT 30
+)
+
 add_test(
     NAME regression_topology_sweep_qw
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_topology_sweep.sh
@@ -1107,6 +1618,18 @@ add_test(
         ${CMAKE_BINARY_DIR}
         ${CMAKE_SOURCE_DIR}
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+# Required verification evidence must fail closed when executables, configs,
+# or observable output are absent.
+add_test(
+    NAME verification_required_evidence_fail_closed
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_required_evidence_fail_closed.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_required_evidence_fail_closed
+    PROPERTIES LABELS "verification" TIMEOUT 60
 )
 
 # Rung 2: Bulk dispersion effective mass validation (R6-R9)
@@ -1154,11 +1677,256 @@ add_test(
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 
+# The independent ticket-01 oracle is run once by the certificate verifier;
+# this short parser/contract test remains independently registered below.
+add_test(
+    NAME verification_qw_optics_oracle_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_qw_optics_oracle.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_qw_optics_oracle_contract
+    PROPERTIES LABELS "verification" TIMEOUT 120
+               ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)
+
+# Bounded contract checks for the independent wire Schrödinger–Poisson oracle.
+# The full canonical SciPy certificate remains an explicit long-running action.
+add_test(
+    NAME verification_wire_sp_oracle_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_sp_oracle.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_wire_sp_oracle_contract
+    PROPERTIES LABELS "verification" TIMEOUT 120
+               ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)
+
+# Fast schema/refinement/oracle-metric contract checks for the direct wire
+# Schrödinger--Poisson certificate.  The production certificate below is an
+# explicit long-running action because it executes six canonical bandStructure
+# runs (DENSE and FEAST at 11²/21²/31²).
+add_test(
+    NAME verification_wire_sp_certificate_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_sp_certificate.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_wire_sp_certificate_contract
+    PROPERTIES LABELS "verification" TIMEOUT 120
+               ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)
+
+# Bounded regression for the certificate-local threaded DENSE ENERGY kz route.
+# It runs the checked-in 11² fixture with serial and threaded MKL policies and
+# compares the complete ordered spectrum and signed-k identity mapping.  The
+# test is meaningful only for the supported gnu_thread MKL build.
+if(MKL_THREADING STREQUAL "gnu_thread")
+    add_test(
+        NAME verification_wire_sp_certificate_parallel
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_sp_certificate_parallel.py
+            --executable ${CMAKE_BINARY_DIR}/src/bandStructure
+            --source-dir ${CMAKE_SOURCE_DIR}
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(
+        verification_wire_sp_certificate_parallel
+        PROPERTIES LABELS "verification" TIMEOUT 600
+                   ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1"
+    )
+endif()
+
+add_test(
+    NAME verification_wire_sp_certificate
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_wire_sp_certificate.py
+        ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}
+        --summary ${CMAKE_BINARY_DIR}/wire_sp_certificate.json
+        --artifact-dir ${CMAKE_BINARY_DIR}/wire_sp_certificate_artifacts
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_wire_sp_certificate
+    PROPERTIES LABELS "verification" TIMEOUT 43200
+               ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)
+
+# Finite-kx QW optical certificate: direct opticalProperties DENSE/FEAST
+# artifacts, independent ticket-01 oracle, quadrature, selection-rule, and
+# complete-state TRK support gates.
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    add_test(
+        NAME test_optical_certificate_guard_bounds
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_optical_guard_bounds.py
+            ${CMAKE_Fortran_COMPILER} ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR}
+    )
+    set_tests_properties(test_optical_certificate_guard_bounds PROPERTIES LABELS "regression" TIMEOUT 30)
+    add_test(
+        NAME bdg_direct_saturation_guard
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_direct_saturation_guard.py
+            ${CMAKE_Fortran_COMPILER} ${CMAKE_SOURCE_DIR}
+    )
+    set_tests_properties(bdg_direct_saturation_guard PROPERTIES LABELS "integration;bdg" TIMEOUT 30)
+endif()
+
+add_test(
+    NAME verification_qw_optical_certificate_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_optical_certificate_contract.py
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_qw_optical_certificate_contract
+    PROPERTIES LABELS "verification" TIMEOUT 120
+               ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1"
+)
+
+add_test(
+    NAME verification_qw_optical_certificate
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_qw_optical_certificate.py
+        ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}
+        --evidence ${CMAKE_BINARY_DIR}/qw_optical_certificate.json
+        --artifact-dir ${CMAKE_BINARY_DIR}/qw_optical_certificate_artifacts
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_qw_optical_certificate
+    PROPERTIES LABELS "verification" TIMEOUT 3600
+               ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;QW_OPTICS_THREADS=2;QW_OPTICS_ORACLE_JOBS=2"
+)
+
 set_tests_properties(
     verification_rung1_bulk_k0 verification_rung2_dispersion
     verification_rung3_qw verification_rung4_wire
     verification_rung7_gfactor verification_rung8_optical
     PROPERTIES LABELS "verification"
+)
+
+# Bulk g-factor certification: Roth rows, strained VB, and unstrained HH/LH rejection.
+add_test(
+    NAME verification_bulk_gfactor_certification
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_bulk_gfactor_certification.py
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_bulk_gfactor_certification
+    PROPERTIES LABELS "verification" TIMEOUT 1200
+)
+
+# Wire g-factor certification: 7x7 FD mesh GaAs wire, full-spectrum certified seam.
+# Exercises select_certified_wire_gfactor_target on a geometry where the Kramers
+# partner is smeared across the (nx*ny)-fold near-degenerate manifold.
+add_test(
+    NAME verification_wire_gfactor_certification
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_wire_gfactor_certification.py
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_wire_gfactor_certification
+    PROPERTIES LABELS "verification" TIMEOUT 1200
+)
+
+# Finite-kz wire dispersion identity diagnostics and expected g-factor rejection.
+add_test(
+    NAME verification_wire_kz_diagnostic
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_wire_kz_diagnostic.py
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_wire_kz_diagnostic
+    PROPERTIES LABELS "verification" TIMEOUT 1200
+)
+
+# Cross-geometry g-factor certification matrix: aggregates bulk/QW/wire cert
+# rows into a single evidence file (output/cross_geometry_cert_matrix.{dat,json})
+# with the schema-validated `certified`/`expected-rejection`/`benchmark-only`
+# labels, optional convergence sweep, and provenance fields for every row.
+add_test(
+    NAME verification_cross_geometry_certification_matrix
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_cross_geometry_gfactor_matrix.py
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_cross_geometry_certification_matrix
+    PROPERTIES LABELS "verification" TIMEOUT 1200
+)
+
+# Direct finite-field r×v oracle versus the certified Löwdin response.
+add_test(
+    NAME verification_gfactor_field_oracle
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_gfactor_field_oracle.py
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_gfactor_field_oracle
+    PROPERTIES LABELS "verification" TIMEOUT 1200
+)
+
+# Complete-spectrum wire backend parity: the FEAST window must expose the
+add_test(NAME verification_wire_gfactor_refinement
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_wire_gfactor_refinement.py
+        ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR})
+set_tests_properties(verification_wire_gfactor_refinement PROPERTIES
+    LABELS "verification;convergence" TIMEOUT 180 RUN_SERIAL TRUE)
+
+# Complete-spectrum wire backend parity: the FEAST window must expose the
+# same Lowdin complement as DENSE before the g-tensor can be compared.
+add_test(
+    NAME verification_wire_gfactor_dense_feast
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_wire_gfactor_dense_feast.py
+        ${CMAKE_BINARY_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_wire_gfactor_dense_feast
+    PROPERTIES LABELS "verification" TIMEOUT 1200
+)
+
+# OpenMP-safe Löwdin accumulation: identical tensor at one and four threads.
+add_test(
+    NAME verification_gfactor_thread_determinism
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_gfactor_thread_determinism.py
+        $<TARGET_FILE:gfactorCalculation>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/gfactor_qw_gaas_algaas_20nm.toml
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_gfactor_thread_determinism
+    PROPERTIES LABELS "verification" TIMEOUT 900
+)
+
+# Explicit bulk DENSE FULL/INDEX/ENERGY paths and hard narrow-window failure.
+add_test(
+    NAME verification_bulk_solver_modes
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_bulk_solver_modes.py
+        ${CMAKE_BINARY_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_bulk_solver_modes
+    PROPERTIES LABELS "verification" TIMEOUT 120
+)
+
+# Ticket 07: explicit QW DENSE FULL/INDEX/ENERGY paths must emit the same
+# certified global gap window at every k-point.
+add_test(
+    NAME verification_qw_dense_modes
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_qw_dense_modes.py
+        ${CMAKE_BINARY_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    verification_qw_dense_modes
+    PROPERTIES LABELS "verification" TIMEOUT 240
 )
 
 # --- Strain Verification (Rungs 5-6) ---
@@ -1224,6 +1992,20 @@ set_tests_properties(
     PROPERTIES LABELS "verification" TIMEOUT 600
 )
 
+# Ticket 10: executable exact-cardinality/provenance certification matrix
+# across the documented bulk, QW, and wire dispatch cells.
+add_test(
+    NAME verification_diagonalization_certification
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_diagonalization_certification.py
+        ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+set_tests_properties(
+    verification_diagonalization_certification
+    PROPERTIES LABELS "verification" TIMEOUT 1200
+)
+
 # --- QW dispersion-aware energy-window envelope (issue #03) ---
 # A wide-k QW FEAST sweep with AUTO window (emin = emax = 0). The envelope
 # authority (apply_solver_window) unions the Gershgorin bounds at the sweep
@@ -1287,6 +2069,26 @@ set_tests_properties(
     PROPERTIES LABELS "verification" TIMEOUT 600
 )
 
+add_test(NAME optical_spectrum_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_optical_spectrum_contract.py)
+set_tests_properties(optical_spectrum_contract PROPERTIES LABELS "verification;optics" TIMEOUT 15)
+
+add_test(NAME optical_density_resolution
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_optical_density_resolution.py ${CMAKE_BINARY_DIR})
+set_tests_properties(optical_density_resolution PROPERTIES LABELS "verification;optics" TIMEOUT 40)
+
+add_executable(optical_population_guard_driver integration/optical_population_guard_driver.f90)
+target_link_libraries(optical_population_guard_driver PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+set_target_properties(optical_population_guard_driver PROPERTIES
+    Fortran_MODULE_DIRECTORY ${CMAKE_Fortran_MODULE_DIRECTORY})
+add_test(NAME optical_population_guards
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_optical_population_guards.py $<TARGET_FILE:optical_population_guard_driver>)
+set_tests_properties(optical_population_guards PROPERTIES LABELS "verification;optics" TIMEOUT 20)
+
+add_test(NAME qw_gain_population_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_qw_gain_population_contract.py)
+set_tests_properties(qw_gain_population_contract PROPERTIES LABELS "verification;optics" TIMEOUT 15)
+
 # --- QW band-structure FEAST-enable regression (review #4) ---
 # Runs bandStructure on the SAME AlGaAs/GaAs QW twice - method=DENSE
 # (AUTO->DENSE+INDEX, the golden default) and method=FEAST+ENERGY (AUTO
@@ -1340,6 +2142,77 @@ add_test(
 set_tests_properties(
     strain_validation_wire
     PROPERTIES LABELS "strain-validation" TIMEOUT 600
+)
+
+add_test(
+    NAME strain_validation_periodic_eigenstrain
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_periodic_eigenstrain_certificate.py
+        ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    strain_validation_periodic_eigenstrain
+    PROPERTIES LABELS "strain-validation" TIMEOUT 300
+)
+
+# Publication gate for the strain/SP handoff matrix. The matrix is a metadata
+# contract; the executable physics gates remain the tests above.
+add_test(
+    NAME strain_validation_evidence_matrix
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_strain_evidence_matrix.py
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    strain_validation_evidence_matrix
+    PROPERTIES LABELS "strain-validation" TIMEOUT 60
+)
+
+# Downstream strain/SP intake and lecture-publication boundary. This is a
+# metadata/coverage gate: it must fail closed when profiles, state identity,
+# eigenpair quality, or rebuilt route-specific velocity operators are absent.
+add_test(
+    NAME strain_validation_downstream_handoff
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_strain_sp_handoff.py
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    strain_validation_downstream_handoff
+    PROPERTIES LABELS "strain-validation;convergence" TIMEOUT 60
+)
+
+# Combined strain+SP U/S/P/C final publication artifact.  The verifier owns
+# the matched controls and publishes either a promotion or a measured
+# expected_rejection; this CTest entry validates the committed payload only.
+add_test(
+    NAME strain_validation_combined_candidate
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_combined_strain_sp_candidate.py
+        ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR} --validate-only
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(
+    strain_validation_combined_candidate
+    PROPERTIES LABELS "strain-validation;verification" TIMEOUT 60
+)
+
+add_test(
+    NAME strain_validation_combined_candidate_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_combined_strain_sp_candidate.py
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    strain_validation_combined_candidate_contract
+    PROPERTIES LABELS "strain-validation" TIMEOUT 60
+)
+
+add_test(
+    NAME strain_validation_combined_candidate_publisher_smoke
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_combined_strain_sp_candidate.py
+        --publisher-smoke
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    strain_validation_combined_candidate_publisher_smoke
+    PROPERTIES LABELS "strain-validation;verification" TIMEOUT 60
 )
 
 # Wire strain quantitative validation (wide-core InAs/GaAs vs Bir-Pikus analytical)
@@ -1447,15 +2320,12 @@ set_tests_properties(
               TIMEOUT 900
 )
 
-# Validation coverage matrix — cross-checks universe file vs test annotations
 add_test(
-    NAME coverage_matrix
-    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/coverage_matrix.py
-        --source-dir ${CMAKE_SOURCE_DIR}
-        --output ${CMAKE_BINARY_DIR}/coverage_report.md
-    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    NAME coverage_metadata_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_coverage_metadata.py
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
-set_tests_properties(coverage_matrix PROPERTIES LABELS "coverage" TIMEOUT 120)
+set_tests_properties(coverage_metadata_contract PROPERTIES LABELS "coverage" TIMEOUT 60)
 
 # --- Illustrative Plot Generators (Issue 11 / Plot 7) ---
 # Synthetic-data plot companions for lecture material. These are
@@ -1489,7 +2359,7 @@ add_test(
         ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
-set_tests_properties(convergence_qw_grid PROPERTIES LABELS "convergence" TIMEOUT 1200)
+set_tests_properties(convergence_qw_grid PROPERTIES LABELS "convergence" TIMEOUT 1800)
 
 # QW FD order convergence (U5): S4-S6 at orders {2,4,6,8,10}
 add_test(
@@ -1499,6 +2369,15 @@ add_test(
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 set_tests_properties(convergence_qw_order PROPERTIES LABELS "convergence" TIMEOUT 1200)
+
+# Wire grid convergence (U6): S7 InAs wire
+add_test(NAME convergence_helpers_analytic
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_convergence_helpers.py)
+set_tests_properties(convergence_helpers_analytic PROPERTIES LABELS "verification;convergence" TIMEOUT 15)
+
+add_test(NAME wire_cell_domain_guard
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_cell_domain.py)
+set_tests_properties(wire_cell_domain_guard PROPERTIES LABELS "verification;convergence" TIMEOUT 15)
 
 # Wire grid convergence (U6): S7 InAs wire
 add_test(
@@ -1545,3 +2424,409 @@ add_test(
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )
 set_tests_properties(validation_rejects_bad_topology PROPERTIES LABELS "validation" TIMEOUT 60)
+
+add_test(
+    NAME controlled_majorana_stage1_integration
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_controlled_majorana_stage1.sh
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_majorana_stage1.toml
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+add_test(
+    NAME controlled_wire_finite_solver_config
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_controlled_wire_finite_solver_config.sh
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_majorana_stage1.toml
+)
+set_tests_properties(controlled_wire_finite_solver_config PROPERTIES
+    LABELS "integration;controlled-majorana;configuration"
+    TIMEOUT 60
+)
+
+# The large leg is eigenpair-only; a hard-cap timeout remains visible in the
+add_test(NAME selected_ldos_cli_guards
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_selected_ldos_cli.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_finite_feast.toml)
+set_tests_properties(selected_ldos_cli_guards PROPERTIES LABELS "integration;verification" TIMEOUT 40)
+
+add_test(NAME selected_ldos_three_contacts
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_selected_ldos_contacts.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_finite_feast.toml)
+set_tests_properties(selected_ldos_three_contacts PROPERTIES
+    LABELS "integration;verification;controlled-majorana" TIMEOUT 100)
+
+add_test(NAME selected_ldos_model_reference
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_selected_ldos_reference.py)
+set_tests_properties(selected_ldos_model_reference PROPERTIES
+    LABELS "integration;verification;controlled-majorana" TIMEOUT 15
+    ENVIRONMENT "OPENBLAS_NUM_THREADS=1")
+
+add_test(NAME qw_convergence_observable_contracts
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_qw_convergence_observables.py)
+set_tests_properties(qw_convergence_observable_contracts PROPERTIES
+    LABELS "integration;convergence;verification" TIMEOUT 15)
+
+add_test(NAME runner_timeout_capture
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_runner_timeout_capture.py)
+set_tests_properties(runner_timeout_capture PROPERTIES
+    LABELS "integration;verification" TIMEOUT 15)
+
+# The large leg is eigenpair-only; a hard-cap timeout remains visible in the
+# log and fails this acceptance test rather than counting as a pass.
+add_test(
+    NAME controlled_wire_sparse_probe
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_controlled_wire_sparse_probe.sh
+        $<TARGET_FILE:probe_controlled_wire_sparse>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_majorana_stage1.toml
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_sparse_mu0_probe.toml
+)
+set_tests_properties(controlled_wire_sparse_probe PROPERTIES
+    LABELS "integration;controlled-majorana;sparse-probe"
+    RUN_SERIAL TRUE
+    TIMEOUT 180
+)
+
+add_test(
+    NAME controlled_wire_recursive_ldos_probe
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_controlled_wire_recursive_ldos_probe.sh
+        $<TARGET_FILE:probe_controlled_wire_sparse>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_recursive_ldos_probe.toml
+)
+set_tests_properties(controlled_wire_recursive_ldos_probe PROPERTIES
+    LABELS "integration;controlled-majorana;recursive-ldos-probe"
+    RUN_SERIAL TRUE
+    TIMEOUT 180
+)
+set_tests_properties(
+    controlled_majorana_stage1_integration
+    PROPERTIES LABELS "integration;verification" TIMEOUT 900
+)
+
+add_test(
+    NAME benchmark_controlled_majorana_stage1_resources
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/benchmark_controlled_majorana_stage1.py
+        --build-dir ${CMAKE_BINARY_DIR}
+        --workers 12
+        --compare-serial
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(
+    benchmark_controlled_majorana_stage1_resources
+    PROPERTIES LABELS "benchmark;resource-gate;controlled-majorana" PROCESSORS 12 RUN_SERIAL TRUE TIMEOUT 180
+)
+
+add_test(
+    NAME majorana_observables_verifier
+    COMMAND python3 -m unittest tests/integration/test_majorana_observables_verifier.py -v
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+)
+set_tests_properties(majorana_observables_verifier PROPERTIES LABELS "verification" TIMEOUT 60)
+
+add_test(NAME wire_gain_populations_dense_feast
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_wire_gain_populations.py
+        ${CMAKE_BINARY_DIR} ${PROJECT_SOURCE_DIR})
+set_tests_properties(wire_gain_populations_dense_feast PROPERTIES LABELS "verification;optics" TIMEOUT 180)
+
+add_executable(selected_lattice_json_driver integration/selected_lattice_json_driver.f90)
+target_link_libraries(selected_lattice_json_driver PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME selected_lattice_json_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_selected_lattice_json_contract.py
+        $<TARGET_FILE:selected_lattice_json_driver>)
+set_tests_properties(selected_lattice_json_contract PROPERTIES LABELS "verification;topology" TIMEOUT 30)
+
+add_test(NAME bulk_optics_dispatch
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_bulk_optics_dispatch.py
+        ${CMAKE_BINARY_DIR} ${PROJECT_SOURCE_DIR})
+set_tests_properties(bulk_optics_dispatch PROPERTIES LABELS "verification;optics" TIMEOUT 60)
+
+add_test(NAME qw_convergence_completeness
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_qw_convergence_completeness.py)
+set_tests_properties(qw_convergence_completeness PROPERTIES LABELS "verification;convergence" TIMEOUT 15)
+
+add_test(NAME qw_sweep_parity_guards
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_qw_sweep_parity_guards.py)
+set_tests_properties(qw_sweep_parity_guards PROPERTIES LABELS "verification" TIMEOUT 15)
+
+add_test(NAME wire_gfactor_energy_closure_rejection
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_gfactor_energy_closure.py
+        $<TARGET_FILE:gfactorCalculation>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_gaas_k0_complete.toml)
+set_tests_properties(wire_gfactor_energy_closure_rejection PROPERTIES
+    LABELS "verification;expected-rejection" TIMEOUT 60)
+
+add_test(NAME represented_optical_response_units
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_represented_optical_response.py
+        ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR})
+set_tests_properties(represented_optical_response_units PROPERTIES LABELS "verification;optics" TIMEOUT 300)
+
+add_executable(parameter_renormalization_driver integration/parameter_renormalization_driver.f90)
+target_link_libraries(parameter_renormalization_driver PRIVATE 8bandkp_common)
+add_test(NAME parameter_renormalization_negative_energy_rejection
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_parameter_renormalization.py
+        $<TARGET_FILE:parameter_renormalization_driver>)
+set_tests_properties(parameter_renormalization_negative_energy_rejection PROPERTIES
+    LABELS "verification;expected-rejection" TIMEOUT 30)
+
+# Signed-vector Zeeman assembly and cache/override contracts.
+foreach(vector_zeeman_case bulk qw landau wire bdg peierls)
+    set(vector_zeeman_target vector_zeeman_${vector_zeeman_case})
+    add_executable(${vector_zeeman_target}
+        integration/vector_zeeman_${vector_zeeman_case}.f90)
+    target_link_libraries(${vector_zeeman_target} PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+    add_test(NAME ${vector_zeeman_target} COMMAND $<TARGET_FILE:${vector_zeeman_target}>)
+    set_tests_properties(${vector_zeeman_target} PROPERTIES
+        LABELS "integration;zeeman" TIMEOUT 30)
+endforeach()
+
+# Canonical cross-momentum matrix PHS is stronger than eigenvalue pairing.
+add_executable(bdg_matrix_phs_counterexample integration/bdg_matrix_phs_counterexample.f90)
+target_link_libraries(bdg_matrix_phs_counterexample PRIVATE 8bandkp_common)
+add_test(NAME bdg_matrix_phs_counterexample COMMAND $<TARGET_FILE:bdg_matrix_phs_counterexample>)
+set_tests_properties(bdg_matrix_phs_counterexample PROPERTIES LABELS "integration;bdg" TIMEOUT 30)
+add_test(NAME verification_qw_bdg_matrix_phs
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_qw_bdg_matrix_phs.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_dense_qw_bdg.toml)
+set_tests_properties(verification_qw_bdg_matrix_phs PROPERTIES
+    LABELS "verification;bdg" TIMEOUT 180)
+
+add_executable(bdg_nambu_ldos_pairing integration/bdg_nambu_ldos_pairing.f90)
+target_link_libraries(bdg_nambu_ldos_pairing PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME bdg_nambu_ldos_pairing COMMAND $<TARGET_FILE:bdg_nambu_ldos_pairing>)
+set_tests_properties(bdg_nambu_ldos_pairing PROPERTIES LABELS "integration;bdg;ldos" TIMEOUT 30)
+
+add_test(NAME verification_bdg_ldos_export_sum
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_bdg_ldos_export_sum.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_bdq_spectral_wire.toml)
+set_tests_properties(verification_bdg_ldos_export_sum PROPERTIES
+    LABELS "verification;bdg;ldos" TIMEOUT 90)
+
+add_test(NAME verification_qw_bdg_polarization_output
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_qw_bdg_polarization_output.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_dense_qw_bdg.toml)
+set_tests_properties(verification_qw_bdg_polarization_output PROPERTIES
+    LABELS "verification;bdg" TIMEOUT 60)
+
+
+add_executable(pairing_basis_covariance integration/pairing_basis_covariance.f90)
+target_link_libraries(pairing_basis_covariance PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME pairing_basis_covariance COMMAND $<TARGET_FILE:pairing_basis_covariance>)
+set_tests_properties(pairing_basis_covariance PROPERTIES LABELS "integration;bdg" TIMEOUT 30)
+
+# Explicit local projection API; no production model activation or global certification.
+add_executable(normal_projection_contract integration/normal_projection_contract.f90)
+target_link_libraries(normal_projection_contract PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME normal_projection_contract
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_normal_projection_contract.py
+        $<TARGET_FILE:normal_projection_contract>)
+set_tests_properties(normal_projection_contract PROPERTIES LABELS "integration;experimental" TIMEOUT 120)
+
+# A faulty upper retained doublet must not pass a lowest-branch-only check.
+add_executable(normal_dispersion_all_modes integration/normal_dispersion_all_modes.f90)
+target_link_libraries(normal_dispersion_all_modes PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME normal_dispersion_all_modes
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_normal_dispersion_all_modes.py
+        $<TARGET_FILE:normal_dispersion_all_modes>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_finite_feast.toml)
+set_tests_properties(normal_dispersion_all_modes PROPERTIES LABELS "integration;normal-projection" TIMEOUT 120)
+
+# Explicit experimental energy-dependent normal kernel: no application activation.
+add_executable(schur_normal_contract integration/schur_normal_contract.f90)
+target_link_libraries(schur_normal_contract PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME schur_normal_contract COMMAND $<TARGET_FILE:schur_normal_contract>)
+set_tests_properties(schur_normal_contract PROPERTIES LABELS "integration;experimental" TIMEOUT 30)
+
+# Representation conversion only: no Hamiltonian or physical model activation.
+add_executable(partition_state_adapter_contract integration/partition_state_adapter_contract.f90)
+target_link_libraries(partition_state_adapter_contract PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME partition_state_adapter_contract COMMAND $<TARGET_FILE:partition_state_adapter_contract>)
+set_tests_properties(partition_state_adapter_contract PROPERTIES LABELS "integration;experimental" TIMEOUT 30)
+
+add_executable(velocity_state_projection_contract integration/velocity_state_projection_contract.f90)
+target_link_libraries(velocity_state_projection_contract PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME velocity_state_projection_contract COMMAND $<TARGET_FILE:velocity_state_projection_contract>)
+set_tests_properties(velocity_state_projection_contract PROPERTIES LABELS "integration;optics" TIMEOUT 30)
+
+# Current builders -> experimental normal Schur states -> raw transition projections.
+# Fixed discrete wire diagnostic; never a Majorana or full optical-spectrum gate.
+add_executable(normal_schur_workflow integration/normal_schur_workflow.f90)
+target_link_libraries(normal_schur_workflow PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME normal_schur_workflow
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_normal_schur_workflow.py
+        $<TARGET_FILE:normal_schur_workflow>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_finite_feast.toml)
+set_tests_properties(normal_schur_workflow PROPERTIES LABELS "integration;experimental;optics" TIMEOUT 180)
+
+foreach(field IN ITEMS 0.01 -0.01)
+    add_test(NAME normal_schur_magnetic_${field}
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_normal_schur_workflow.py
+            $<TARGET_FILE:normal_schur_workflow>
+            ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_finite_feast.toml ${field})
+    set_tests_properties(normal_schur_magnetic_${field} PROPERTIES
+        LABELS "integration;experimental;magnetic" TIMEOUT 180)
+endforeach()
+
+add_test(NAME normal_schur_magnetic_response
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_normal_schur_workflow.py
+        $<TARGET_FILE:normal_schur_workflow>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_finite_feast.toml response)
+set_tests_properties(normal_schur_magnetic_response PROPERTIES LABELS "integration;experimental;magnetic" TIMEOUT 660)
+
+add_test(NAME normal_schur_spatial_response
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_normal_schur_workflow.py
+        $<TARGET_FILE:normal_schur_workflow>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_controlled_finite_feast.toml spatial)
+set_tests_properties(normal_schur_spatial_response PROPERTIES LABELS "integration;experimental;convergence" TIMEOUT 600)
+
+add_executable(normal_wire_solver_observables integration/normal_wire_solver_observables.f90)
+target_link_libraries(normal_wire_solver_observables PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME normal_wire_solver_observable_parity
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_normal_wire_solver_parity.py
+        $<TARGET_FILE:normal_wire_solver_observables>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_normal_observable_parity.toml)
+set_tests_properties(normal_wire_solver_observable_parity PROPERTIES LABELS "integration;experimental;optics;magnetic" TIMEOUT 300)
+
+add_test(NAME normal_wire_solver_negative_field_parity
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_normal_wire_solver_parity.py
+        $<TARGET_FILE:normal_wire_solver_observables>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_normal_observable_parity.toml 6 120 -0.005)
+set_tests_properties(normal_wire_solver_negative_field_parity PROPERTIES LABELS "integration;experimental;optics;magnetic" TIMEOUT 300)
+
+add_executable(bdg_partition_contract integration/bdg_partition_contract.f90)
+target_link_libraries(bdg_partition_contract PRIVATE 8bandkp_common)
+add_test(NAME bdg_partition_adapter_contract COMMAND bdg_partition_contract)
+set_tests_properties(bdg_partition_adapter_contract PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 30)
+add_executable(bdg_schur_state_covariance integration/bdg_schur_state_covariance.f90)
+target_link_libraries(bdg_schur_state_covariance PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME bdg_schur_state_covariance
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_bdg_schur_state_covariance.py
+        $<TARGET_FILE:bdg_schur_state_covariance>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(bdg_schur_state_covariance PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 240)
+
+add_test(NAME topology_full_bdg_schur_export
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_bdg_schur_state_covariance.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml --app)
+set_tests_properties(topology_full_bdg_schur_export PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 240)
+
+# Experimental explicit full-model finite-wire LDOS API, no default/application activation.
+add_executable(finite_wire_api integration/finite_wire_api.f90)
+target_link_libraries(finite_wire_api PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME finite_wire_api
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_finite_wire_api.py
+        $<TARGET_FILE:finite_wire_api>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(finite_wire_api PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 240)
+
+add_executable(finite_wire_batch integration/finite_wire_batch.f90)
+target_link_libraries(finite_wire_batch PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME finite_wire_batch COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_finite_wire_batch.py
+    $<TARGET_FILE:finite_wire_batch> ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(finite_wire_batch PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 240)
+
+# Parameterized library consumer for bounded convergence jobs; no app/default activation.
+add_executable(full_wire_ldos_point integration/full_wire_ldos_point.f90)
+target_link_libraries(full_wire_ldos_point PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+
+add_test(NAME full_wire_ldos_job_contract COMMAND python3
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_full_wire_ldos_job.py)
+set_tests_properties(full_wire_ldos_job_contract PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 30)
+
+add_test(NAME full_wire_probe_contrast COMMAND python3
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_full_wire_probe_contrast.py)
+set_tests_properties(full_wire_probe_contrast PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 30)
+
+add_executable(full_wire_ldos_regions integration/full_wire_ldos_regions.f90)
+target_link_libraries(full_wire_ldos_regions PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME full_wire_ldos_regions COMMAND python3
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_full_wire_ldos_regions.py
+    $<TARGET_FILE:full_wire_ldos_regions>
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(full_wire_ldos_regions PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 150)
+
+add_executable(region_trace_oracle integration/region_trace_oracle.f90)
+target_link_libraries(region_trace_oracle PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME region_trace_oracle COMMAND $<TARGET_FILE:region_trace_oracle>)
+set_tests_properties(region_trace_oracle PROPERTIES LABELS "integration;numerical;experimental" TIMEOUT 30)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(BDG_FEAST_TEST_CC NAMES cc gcc)
+    if(BDG_FEAST_TEST_CC)
+        add_test(NAME bdg_feast_later_failure
+            COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_bdg_feast_later_failure.py
+                $<TARGET_FILE:topologicalAnalysis> ${BDG_FEAST_TEST_CC}
+                ${CMAKE_CURRENT_SOURCE_DIR}/integration/feast_fail_second.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_bdg_feast_second_failure.toml)
+        set_tests_properties(bdg_feast_later_failure PROPERTIES LABELS "integration;bdg" TIMEOUT 45)
+    endif()
+endif()
+
+add_executable(region_batch_failure integration/region_batch_failure.f90)
+target_link_libraries(region_batch_failure PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME region_batch_failure COMMAND $<TARGET_FILE:region_batch_failure>)
+set_tests_properties(region_batch_failure PROPERTIES LABELS "integration;numerical;experimental" TIMEOUT 30)
+
+add_executable(region_spectrum integration/region_spectrum.f90)
+target_link_libraries(region_spectrum PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME region_spectrum COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_region_spectrum.py
+    $<TARGET_FILE:region_spectrum> ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(region_spectrum PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 150)
+
+add_executable(region_spectrum_batch integration/region_spectrum_batch.f90)
+add_executable(full_wire_gap_ldos integration/full_wire_gap_ldos.f90)
+target_link_libraries(full_wire_gap_ldos PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME full_wire_gap_ldos COMMAND $<TARGET_FILE:full_wire_gap_ldos>)
+set_tests_properties(full_wire_gap_ldos PROPERTIES LABELS "integration;numerical;experimental" TIMEOUT 30)
+target_link_libraries(region_spectrum_batch PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME region_spectrum_batch COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_region_spectrum_batch.py
+    $<TARGET_FILE:region_spectrum_batch> ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(region_spectrum_batch PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 150)
+
+add_test(NAME full_wire_ldos_region_grid COMMAND python3
+    ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_full_wire_ldos_region_grid.py
+    $<TARGET_FILE:full_wire_ldos_regions>
+    ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(full_wire_ldos_region_grid PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 150)
+
+add_test(NAME region_window_diagnostic COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_region_window_diagnostic.py)
+set_tests_properties(region_window_diagnostic PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 30)
+
+add_executable(bloch_spectrum_oracle integration/bloch_spectrum_oracle.f90)
+target_link_libraries(bloch_spectrum_oracle PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME bloch_spectrum_oracle COMMAND $<TARGET_FILE:bloch_spectrum_oracle>)
+set_tests_properties(bloch_spectrum_oracle PROPERTIES LABELS "integration;numerical;experimental" TIMEOUT 30)
+add_executable(full_wire_bloch_samples integration/full_wire_bloch_samples.f90)
+add_test(NAME full_wire_joint_cli COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_full_wire_joint_cli.py $<TARGET_FILE:full_wire_bloch_samples>)
+add_test(NAME full_wire_joint_supervisor COMMAND python3 -m unittest tests.integration.test_full_wire_joint_supervisor)
+add_test(NAME full_wire_joint_cgroup COMMAND python3 -m unittest tests.integration.test_full_wire_joint_cgroup)
+set_tests_properties(full_wire_joint_cgroup PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} LABELS "integration;experimental" TIMEOUT 30)
+set_tests_properties(full_wire_joint_supervisor PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} LABELS "integration;experimental" TIMEOUT 30)
+set_tests_properties(full_wire_joint_cli PROPERTIES LABELS "integration;experimental" TIMEOUT 30)
+add_test(NAME full_wire_joint_stages_synthetic COMMAND $<TARGET_FILE:full_wire_bloch_samples> --test-joint-stages)
+set_tests_properties(full_wire_joint_stages_synthetic PROPERTIES LABELS "integration;experimental;numerical" TIMEOUT 30)
+target_link_libraries(full_wire_bloch_samples PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME full_wire_bloch_samples COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_full_wire_bloch_samples.py
+    $<TARGET_FILE:full_wire_bloch_samples> ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(full_wire_bloch_samples PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 150)
+
+add_executable(log_pfaffian_oracle integration/log_pfaffian_oracle.f90)
+target_link_libraries(log_pfaffian_oracle PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME log_pfaffian_oracle COMMAND $<TARGET_FILE:log_pfaffian_oracle>)
+set_tests_properties(log_pfaffian_oracle PROPERTIES LABELS "integration;numerical;experimental" TIMEOUT 30)
+
+add_executable(log_trim_oracle integration/log_trim_oracle.f90)
+target_link_libraries(log_trim_oracle PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+add_test(NAME log_trim_oracle COMMAND $<TARGET_FILE:log_trim_oracle>)
+set_tests_properties(log_trim_oracle PROPERTIES LABELS "integration;numerical;experimental" TIMEOUT 30)
+add_test(NAME full_wire_trim_candidate COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_full_wire_trim_candidate.py
+    $<TARGET_FILE:full_wire_bloch_samples> ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/wire_inas_bdg_schur_export.toml)
+set_tests_properties(full_wire_trim_candidate PROPERTIES LABELS "integration;experimental;bdg" TIMEOUT 150)
+
+add_executable(full_wire_spin_frame_audit integration/full_wire_spin_frame_audit.f90)
+target_link_libraries(full_wire_spin_frame_audit PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)

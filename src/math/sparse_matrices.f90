@@ -27,6 +27,7 @@ module sparse_matrices
   public :: csr_conjugate_transpose, csr_conjugate_transpose_to_preallocated
   public :: csr_to_dense_work
   public :: extract_block_csr
+  public :: dense_to_csr
 
   ! ------------------------------------------------------------------
   ! Compressed Sparse Row (CSR) matrix type for complex-valued
@@ -1065,7 +1066,11 @@ contains
       do k = A%rowptr(row), A%rowptr(row + 1) - 1
         dot = dot + A%values(k) * x(A%colind(k))
       end do
-      y(row) = alpha * dot + beta * y(row)
+      if (beta == cmplx(0.0_dp, 0.0_dp, kind=dp)) then
+        y(row) = alpha * dot
+      else
+        y(row) = alpha * dot + beta * y(row)
+      end if
     end do
     !$omp end parallel do
 
@@ -1220,5 +1225,56 @@ contains
     end if
     deallocate(rows_out, colind_out, values_out)
   end subroutine extract_block_csr
+
+  ! ==================================================================
+  ! dense_to_csr — public dense->CSR converter.
+  !
+  ! Inverse of csr_to_dense_work. Counts exact nonzeros, then fills fresh CSR
+  ! storage directly in row-major order. The caller owns the returned
+  ! csr_matrix and must call csr_free on it.
+  !
+  ! Used by U13 T3 dispatch (eval_wire_bdg_gap_bloch converts Bloch slice 1
+  ! back to CSR for FEAST) and by bdg_observables.f90's
+  ! eval_bdg_pfaffian_witness_product_csr (S2 reference-slice conversion).
+  !
+  ! Shape contract: dense is N x N, square. Returns csr with nrows = ncols = N.
+  ! ==================================================================
+  subroutine dense_to_csr(csr, dense)
+    type(csr_matrix), intent(out) :: csr
+    complex(kind=dp), intent(in), contiguous :: dense(:,:)
+    integer :: i, j, n, nnz, pos
+
+    n = size(dense, 1)
+    if (n /= size(dense, 2)) then
+      print *, 'ERROR: dense_to_csr: shape mismatch (', size(dense,1), 'x', size(dense,2), ')'
+      error stop 'dense_to_csr: dense matrix must be square'
+    end if
+
+    nnz = 0
+    do i = 1, n
+      do j = 1, n
+        if (abs(dense(i, j)) > 0.0_dp) nnz = nnz + 1
+      end do
+    end do
+
+    csr%nrows = n
+    csr%ncols = n
+    csr%nnz = nnz
+    allocate(csr%rowptr(n + 1))
+    allocate(csr%colind(nnz), csr%values(nnz))
+
+    pos = 1
+    csr%rowptr(1) = pos
+    do i = 1, n
+      do j = 1, n
+        if (abs(dense(i, j)) > 0.0_dp) then
+          csr%colind(pos) = j
+          csr%values(pos) = dense(i, j)
+          pos = pos + 1
+        end if
+      end do
+      csr%rowptr(i + 1) = pos
+    end do
+  end subroutine dense_to_csr
 
 end module sparse_matrices

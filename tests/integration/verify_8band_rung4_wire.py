@@ -2,8 +2,8 @@
 """Verify 8-band wire internal consistency (Rung 4 of verification ladder).
 
 Validates:
-  R14: Wire-to-QW convergence -- ground-state CB energy decreases monotonically
-       as transverse wire dimensions increase (constant grid spacing dx=dy=3 A).
+  R14: Wire convergence -- ground-state CB energy decreases monotonically as
+       the transverse wire dimensions increase.
   R15: Dense vs sparse solver agreement -- eigenvalues from dense LAPACK
        and FEAST (m0=64) agree within 1e-8 for a small grid.
   R16: Eigenvalue count -- number of eigenvalues matches numcb + numvb per k-point.
@@ -154,14 +154,12 @@ def check_r14_convergence(exe_path, configs_dir):
     print("R14: Wire convergence (monotonic CB ground state)")
     print("=" * 60)
 
-    # Wire configs in order of increasing size, using FEAST (sparse) solver.
-    # Dense LAPACK is O(N^3) with N = 8*nx*ny, so we use FEAST which scales
-    # as O(nnz * m0) per iteration. Two grid sizes (21x21 and 26x26) are
-    # sufficient to verify the monotonic convergence trend while keeping the
-    # total wall-clock under 5 minutes.
+    # Use small, exact-count-compatible near-gap fixtures.  The old 21x21 and
+    # 26x26 broad ENERGY windows returned variable-width spectra; accepting
+    # those would violate the shared certification contract.
     wire_configs = [
-        ('wire_gaas_21x21.toml', 21, 21, 63.0),
-        ('wire_gaas_26x26.toml', 26, 26, 78.0),
+        ('wire_gaas_convergence_5x5.toml', 5, 5, 12.0),
+        ('wire_gaas_convergence_11x11.toml', 11, 11, 55.0),
     ]
 
     cb_grounds = []
@@ -201,16 +199,16 @@ def check_r14_convergence(exe_path, configs_dir):
             print(f"    VB top          = {vb_top:.6f} eV")
             print(f"    Band gap        = {gap:.6f} eV")
 
-            # R16 inline: eigenvalue count check (numcb + numvb = 24)
-            expected_per_k = 24
-            if len(evals) < expected_per_k:
+            # R16 inline: exact eigenvalue count check (numcb + numvb = 20)
+            expected_per_k = 20
+            if len(evals) != expected_per_k:
                 failures.append(
                     f"R16: {cfg_name} returned {len(evals)} eigenvalues, "
-                    f"expected >= {expected_per_k}"
+                    f"expected exactly {expected_per_k}"
                 )
-                print(f"    FAIL: {len(evals)} < {expected_per_k} eigenvalues")
+                print(f"    FAIL: {len(evals)} != {expected_per_k} eigenvalues")
             else:
-                print(f"    R16 OK: {len(evals)} >= {expected_per_k} eigenvalues")
+                print(f"    R16 OK: {len(evals)} == {expected_per_k} eigenvalues")
 
     # Check monotonic convergence: CB ground state should decrease as wire
     # gets larger (less confinement energy above bulk CB edge)
@@ -244,8 +242,7 @@ def check_r15_dense_sparse(exe_path, configs_dir):
     print("R15: Dense vs FEAST solver agreement (1e-8 tolerance)")
     print("=" * 60)
 
-    # Use the 11x11 grid from existing dense-sparse configs for a fast test
-    # (21x21 dense is very slow; 11x11 is the standard dense-sparse test size)
+    # Use the small exact-count dense/FEAST fixtures for a fast test.
     dense_cfg = os.path.join(configs_dir, 'wire_gaas_dense_sparse_dense.toml')
     if not os.path.exists(dense_cfg):
         return ["R15: Dense config not found: " + dense_cfg]
@@ -328,14 +325,14 @@ def check_r16_eigenvalue_count(exe_path, configs_dir):
     print("R16: Eigenvalue count (numcb + numvb per k-point)")
     print("=" * 60)
 
-    numcb = 8
-    numvb = 16
-    expected_per_k = numcb + numvb  # 24
+    numcb = 2
+    numvb = 18
+    expected_per_k = numcb + numvb  # 20
 
-    # Only test eigenvalue count for the smallest grid (21x21) to avoid
-    # redundant runs -- R14 already exercises all three grid sizes.
+    # Only test eigenvalue count for the smallest convergence fixture to avoid
+    # redundant runs -- R14 exercises both convergence sizes.
     wire_configs = [
-        ('wire_gaas_21x21.toml', 21, 21),
+        ('wire_gaas_convergence_5x5.toml', 5, 5),
     ]
 
     failures = []
@@ -362,25 +359,21 @@ def check_r16_eigenvalue_count(exe_path, configs_dir):
             k, evals = rows[0]
             n_evals = len(evals)
 
-            # Wire mode with dense solver returns ALL eigenvalues
-            # in the FEAST energy window, not just numcb+numvb. The total is
-            # determined by the matrix size (8*nx*ny) and the energy window.
-            # Verify that we get a reasonable number: at least numcb+numvb,
-            # and the total is consistent with 8*nx*ny matrix dimension.
+            # The shared wire selector requires exactly numcb+numvb states.
             matrix_dim = 8 * nx * ny
             print(f"    Matrix dimension: {matrix_dim}")
             print(f"    Eigenvalues found: {n_evals}")
-            print(f"    Expected >= {expected_per_k} (numcb+numvb)")
+            print(f"    Expected exactly {expected_per_k} (numcb+numvb)")
 
-            if n_evals < expected_per_k:
+            if n_evals != expected_per_k:
                 msg = (
                     f"R16: {cfg_name} returned {n_evals} eigenvalues, "
-                    f"expected >= {expected_per_k}"
+                    f"expected exactly {expected_per_k}"
                 )
                 failures.append(msg)
                 print(f"    FAIL: {msg}")
             else:
-                print(f"    OK: {n_evals} >= {expected_per_k}")
+                print(f"    OK: {n_evals} == {expected_per_k}")
 
             # Also verify that eigenvalue count is consistent with grid size
             # The dense solver returns all eigenvalues; they should be <= matrix_dim

@@ -1,0 +1,37 @@
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+which_band = 0
+band_idx = 1
+
+[wave_vector]
+mode = "k0"
+max = 0.0
+nsteps = 1
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 21
+ny = 21
+dx = 3.0
+dy = 3.0
+
+[wire.geometry]
+shape = "hexagon"
+radius = 50.0
+
+[[region]]
+material = "GaAs"
+inner = 0.0
+outer = 50.0
+
+[solver]
+method = "FEAST"
+mode = "ENERGY"
+m0 = 64
+# Exact k=0 window for the highest 8 valence and lowest 4 conduction states.
+emin = -0.99
+emax = 1.71

@@ -1,0 +1,185 @@
+{
+  "bundle_schema": "wire-sp-oracle-evidence-bundle-v2",
+  "checkpoint_policy": {
+    "schema": "wire-sp-evidence-checkpoint-snapshot-v1",
+    "evidence_only": true,
+    "immutable": true,
+    "resumable": false,
+    "resume_input": false,
+    "description": "Compact final-state snapshots are review evidence only; raw resumable arrays remain temporary."
+  },
+  "canonical_output": {
+    "path": "wire_sp_oracle_v1.json",
+    "sha256": "sha256:8230bb07150b6a0f5b4b8b372f3b79ed6ca53d121b70928cb9ded72fe582028a",
+    "bytes": 377470,
+    "schema": "sp-wire-fixed-point-certificate-v1",
+    "status": "converged",
+    "r_mixed_derivative_fix": "canonical bulk substitution +2j*g3*cross inside R bracket"
+  },
+  "checked_in_dense_preflight": {
+    "path": "../wire_sp_preflight_v2.json",
+    "sha256": "sha256:fd6f548ec7432300599cbf905d407c03ba1b799245b3587ac0d467cb85347279",
+    "schema": "sp-wire-preflight-v2",
+    "backend_identity": {
+      "backend": "scipy",
+      "preflight_backend": "scipy.linalg.eigh/evr",
+      "scipy_version": "1.18.0",
+      "lapack_driver": "evr",
+      "lapack_method": "scipy.linalg.eigh(subset_by_value, driver=evr, check_finite=False)",
+      "reuse_rule": "H(V)=H(0)-V*I; E(V)=E(0)-V"
+    },
+    "physical_rows_sha256": "sha256:d24f5ba842880d9ee247a7c3e2e3fcd6ee6ea58278d09433a18c3b429fdb7abe",
+    "physical_rows_unchanged_from_previous_record": false,
+    "physical_rows_changed_by_r_sign_fix": true
+  },
+  "runtime": {
+    "solver": "scipy.sparse.linalg.eigsh/shift-invert",
+    "scipy_version": "1.18.0",
+    "lapack_driver": "ARPACK",
+    "method": "scipy.sparse.linalg.eigsh(k, sigma, which=LM, mode=normal, tol=1e-11)",
+    "mixer": "constrained-nullspace-svd-v2",
+    "mixer_rcond": 1e-12,
+    "coefficient_norm_limit": 2.0,
+    "workers": 8,
+    "math_threads": 1,
+    "checkpoint_root": "/tmp/wire-sp-oracle-sign-v1/runtime",
+    "raw_checkpoint_retention": "temporary only; immutable evidence snapshots are copied below, raw NPZ arrays are not tracked",
+    "ritz_order_policy": "pre-repair-stable-pair-sort-v1/order-insensitive-subspace",
+    "canonical_output_note": "Regenerated after the independent dense/sparse R mixed-derivative sign correction at HEAD b68f7d7b; numeric spectra and physical fields are intentionally updated.",
+    "fixed_point_stage": {
+      "workers": 8,
+      "math_threads": 1,
+      "planning_baseline_bytes": 2179500000,
+      "observation_scope": "31\u00b2 fixed-point worker observations; rounded conservative baseline is used for all stages"
+    },
+    "final_stage": {
+      "policy": "isolated-process-csr",
+      "workers": 8,
+      "math_threads": 1,
+      "kpoints": 41,
+      "observed_peak_rss_bytes_by_grid": {
+        "11": 176091136,
+        "21": 386441216,
+        "31": 798322688
+      },
+      "iteration_wall_time_s_by_grid": {
+        "11": 34.87655781398644,
+        "21": 103.14958910498535,
+        "31": 249.43551570997806
+      },
+      "planning_baseline_bytes": 2179500000,
+      "memory_reserve_bytes": 12884901888,
+      "memory_safety_factor": 1.3,
+      "provenance_note": "Corrected canonical final-spectrum pass used the bounded eight-worker pool with one math thread per worker."
+    },
+    "source_closure": {
+      "head": "b68f7d7b",
+      "oracle_source": "tests/integration/wire_sp_oracle.py",
+      "oracle_source_sha256": "sha256:e8aeb9084b01215016236eb460d57b23f2517c7c9875f5d8c1af99137c758e61",
+      "test_source": "tests/integration/test_wire_sp_oracle.py",
+      "test_source_sha256": "sha256:d695113acc05a129ef62983fa6ae3f49a610ad192586859074d546c2e5695312",
+      "preflight_source": "tests/regression/data/wire_sp_preflight_v2.json",
+      "preflight_source_sha256": "sha256:fd6f548ec7432300599cbf905d407c03ba1b799245b3587ac0d467cb85347279"
+    }
+  },
+  "final_checkpoint_snapshots": [
+    {
+      "grid_size": 11,
+      "path": "checkpoint/grid_11.progress.json",
+      "sha256": "sha256:6ed87f7521f244a01df895e8d8a7fd0e6dbf80544d0c2c3d5991f8ce5dca9a88",
+      "bytes": 4161,
+      "schema": "wire-sp-evidence-checkpoint-snapshot-v1",
+      "evidence_only": true,
+      "resumable": false,
+      "source_progress_sha256": "sha256:28c00280bf2176f81c6c3bce3f236899b9f9ad0afe42915e56a4369322368d97",
+      "source_progress_bytes": 15400,
+      "fixed_point_iteration": 1,
+      "runtime_fragment_iteration": 2,
+      "runtime_fragment_count": 41,
+      "runtime_fragment_bytes": 52299922,
+      "runtime_fragment_ordered_name_digest": "sha256:0b3be1de7bd1503a0e6d106dda7ab3c57c4b013b5295ddc9da6c75036d64c458"
+    },
+    {
+      "grid_size": 21,
+      "path": "checkpoint/grid_21.progress.json",
+      "sha256": "sha256:dd5002ed026c87dc20f20095abdb6a9b443fd02516e866eaffdb674c3dd1e613",
+      "bytes": 4164,
+      "schema": "wire-sp-evidence-checkpoint-snapshot-v1",
+      "evidence_only": true,
+      "resumable": false,
+      "source_progress_sha256": "sha256:f0974f1c3caea2b5fc1775db64312b2b6d3516729a2d01a2a64439016d915cb4",
+      "source_progress_bytes": 29770,
+      "fixed_point_iteration": 1,
+      "runtime_fragment_iteration": 2,
+      "runtime_fragment_count": 41,
+      "runtime_fragment_bytes": 201747042,
+      "runtime_fragment_ordered_name_digest": "sha256:ade49236e8a3f5a5c951341f66592b3b497ae27f44c811eee9c3a003d04a4bfd"
+    },
+    {
+      "grid_size": 31,
+      "path": "checkpoint/grid_31.progress.json",
+      "sha256": "sha256:4a496bd71962421aae535c53c63d61131f76a5c9a72c39e6f66bb3ee74b731cd",
+      "bytes": 4164,
+      "schema": "wire-sp-evidence-checkpoint-snapshot-v1",
+      "evidence_only": true,
+      "resumable": false,
+      "source_progress_sha256": "sha256:44a583e659d2797dd88da8aaa3e859120d22d1b7aace6b5a0299525f04e6e303",
+      "source_progress_bytes": 53963,
+      "fixed_point_iteration": 1,
+      "runtime_fragment_iteration": 2,
+      "runtime_fragment_count": 41,
+      "runtime_fragment_bytes": 483966106,
+      "runtime_fragment_ordered_name_digest": "sha256:79188b1325d01cf49e98ec6473f59770c29e7ca3f98bdfab28963d5a6dcd19ea"
+    }
+  ],
+  "existing_candidate_preflight_fragments": {
+    "directory": "../wire_sp_candidate_preflight_v2.fragments",
+    "backend": "production-fragment-source; not consumed by independent oracle",
+    "files": [
+      "grid_11_k_001_004.csv:d41b538515852057ca59a9ff3a15600aa22de30d8e91f7680e3663131a6aba06",
+      "grid_11_k_005_008.csv:ae1f00a9487338dacf97f610f661c0c1a86f9ca00f79f699912c754af2104192",
+      "grid_11_k_009_012.csv:83796e34d43949e20adbf6b470cfc373dcec95eb29437f00252f41987fcdede7",
+      "grid_11_k_013_016.csv:2749cb9885d13f727a41056f3b60f952fdafdd3905103ef35fe1b8bde05c883c",
+      "grid_11_k_017_020.csv:2b23d0cdd4e706d6e92fab1ce8e76343ba494a652ccd78b452c2823735e570ca",
+      "grid_11_k_021_024.csv:cc5df162a7915e7c08115a84290fdef8372ce923470a21d0517d19c5502e3c56",
+      "grid_11_k_025_028.csv:9172b569730d6febcaf8dc813d3caaf7c0072bc38ac547e9919c56fa36ab5a1f",
+      "grid_11_k_029_032.csv:5810d9266d91e88eec2c64e8ffa7f5afd5a964ca8c6662c2f209b010803a1e0b",
+      "grid_11_k_033_036.csv:506cb662655969bee5d5025e8dd32c6460c4f9257b0002e8d25f0ccb7e4d2461",
+      "grid_11_k_037_040.csv:745f93e63dd56b6840af3e80998d7689483afd19b0a323bec4837adfe7aa1810",
+      "grid_11_k_041_041.csv:8a8d05c476514f5764934566f7655cfdd9836bae780624211fd3afea00de7949",
+      "grid_21_k_001_004.csv:02673eb84d348f9e2c25d0d90cc2579cd9c97f2d701fa186073d378d69d7a644",
+      "grid_21_k_005_008.csv:9843de7faebf329cc0c71e7ff82dac79ec10af12e8e54196f40b2ae1504603ee",
+      "grid_21_k_009_012.csv:d996c2cc4edbcb5ae202986d6894ba767802695b4a350d88dc2abe7b279051ed",
+      "grid_21_k_013_016.csv:5b6c9205045f1a0f39cd70905d3b4a156bda9c6864e6d4034dad756510ec1e97",
+      "grid_21_k_017_020.csv:1fbe17d3d218fb5359c1ba40e1b62d2ffc5f03433fbe52516a07caea458d4755",
+      "grid_21_k_021_024.csv:cd375cc4ea6d7d167922d05735e64832fb6171a5d83c88ab8eb761cdd8d4f4e2",
+      "grid_21_k_025_028.csv:542d6d733a20efa73c3d814fd343ca556c0c469bac7dcc8045649eba44b1e1b7",
+      "grid_21_k_029_032.csv:fa424eb437707834b7aac49af93d9e2cbb4ad01ae91c35ac2149cd3acff72fdb",
+      "grid_21_k_033_036.csv:ad0aacab3b4e18180260caebe295c9239ef9ff975316399ac02a4908a039ba80",
+      "grid_21_k_037_040.csv:e6c573ba90e34065c54a4aee6d6e03ae7cfb301aa09c25f591c8713a97bf4af6",
+      "grid_21_k_041_041.csv:e0dcf94e3a10b99c42c380eca345d9a8e356819fa5716b347636e0a5d684164d",
+      "grid_31_k_001_004.csv:326f44538a789fdf5f11ae13c98999f18aa7ed07f81dfa71390df0665ec0e31f",
+      "grid_31_k_005_008.csv:782faf22a7e92d70c2fd204ee71a003a4e1f5e0bbb36bee7e75d1446d83b399a",
+      "grid_31_k_009_012.csv:9e10fc2eeed89d5f4f812bf5612a6bfc366f87ebcf738a02d9f75ad5056ab9ae",
+      "grid_31_k_013_016.csv:0fd330c84f0d488509bd1decc1835363386ec272c9b2e5cf606ec0a9f168b577",
+      "grid_31_k_017_020.csv:85c047661af916871c486da730dece54d4cb4f4d7b689918fa233eea413f766c",
+      "grid_31_k_021_024.csv:c79e739f02224533b4e2944d1f399de779ff2ef2cb7025a5c92350378156781c",
+      "grid_31_k_025_028.csv:6837ecd85ba20e4fdbd522e7b20924d93bf9df7ed32d7781b556c6107a609c40",
+      "grid_31_k_029_032.csv:ec113b168e9ceb983ac31f29cb1c5d44e801e0c1b54fb5d3b77b44c4846f47b9",
+      "grid_31_k_033_036.csv:d1a46ff7bdf37ef42d63df716592d7ba447b9179e054b180754231f5082fa59f",
+      "grid_31_k_037_040.csv:0a188366e6e53a1f3067ce69fad98e0bb296f60d49a8440a7a9d5a97d3ad26fd",
+      "grid_31_k_041_041.csv:2be9c1753a9779ac34b261ad68635138ac5bf1474fc7ad03dbb4ac19353b3e1c"
+    ]
+  },
+  "source_closure": {
+    "head": "b68f7d7b",
+    "oracle_source": "tests/integration/wire_sp_oracle.py",
+    "oracle_source_sha256": "sha256:e8aeb9084b01215016236eb460d57b23f2517c7c9875f5d8c1af99137c758e61",
+    "regression_test_source": "tests/integration/test_wire_sp_oracle.py",
+    "regression_test_source_sha256": "sha256:d695113acc05a129ef62983fa6ae3f49a610ad192586859074d546c2e5695312",
+    "preflight_source": "tests/regression/data/wire_sp_preflight_v2.json",
+    "preflight_source_sha256": "sha256:fd6f548ec7432300599cbf905d407c03ba1b799245b3587ac0d467cb85347279",
+    "r_mixed_derivative": "dense and sparse R use +2j*g3*cross inside the canonical bulk-substituted bracket",
+    "production_guardrail": "production Hamiltonian, self-consistent solver, and charge-density code were not changed"
+  }
+}

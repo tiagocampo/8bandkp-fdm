@@ -1,0 +1,106 @@
+{
+  "schema": "wire-sp-evidence-checkpoint-snapshot-v1",
+  "evidence_only": true,
+  "immutable": true,
+  "resumable": false,
+  "resume_input": false,
+  "reason": "Raw potential history and per-k NPZ arrays are intentionally omitted; use the corrected canonical output for physical fields.",
+  "grid_size": 11,
+  "fixed_point_iteration": 1,
+  "final_spectrum_iteration": 2,
+  "stage": "final-spectrum",
+  "stage_status": "complete",
+  "converged": true,
+  "potential_change_eV": 2.293247329756884e-18,
+  "potential_hash": "sha256:193423e9185795f7f9e0e7e7c428b63a736385684b66b53294e01915cecd4cfe",
+  "configuration_hash": "sha256:29e1da4301950b73affdb03efb4ade5c0784e259d5ec8fc4db2acdcfffb3b30c",
+  "solver_identity": "scipy.sparse.linalg.eigsh/shift-invert",
+  "runtime_backend": "sparse",
+  "diis_algorithm": "constrained-nullspace-svd-v2",
+  "provenance": {
+    "oracle_version": "wire-sp-oracle-v2",
+    "ritz_order_policy": "pre-repair-stable-pair-sort-v1/order-insensitive-subspace",
+    "solver_identity": "scipy.sparse.linalg.eigsh/shift-invert",
+    "mixer_identity": "constrained-nullspace-svd-v2",
+    "r_mixed_derivative": "canonical bulk substitution: +2j*g3*cross inside the R bracket (final -2i*sqrt(3) mixed term)"
+  },
+  "backend_identity": {
+    "backend": "scipy",
+    "interval_selection": "scipy evr subset_by_value with nextafter bounds and exact inclusive filter",
+    "lapack_driver": "evr",
+    "lapack_method": "scipy.linalg.eigh(subset_by_value, driver=evr, check_finite=False)",
+    "preflight_backend": "scipy.linalg.eigh/evr",
+    "preflight_reuse": {
+      "base_window_eV": [
+        -2.25,
+        6.0
+      ],
+      "offsets_eV": [
+        -0.5,
+        0.0,
+        0.5
+      ],
+      "rule": "H(V)=H(0)-V*I; E(V)=E(0)-V",
+      "scope": "one zero-potential solve per grid and k_parallel; no cross-kpar or nonuniform reuse"
+    },
+    "runtime_backend": "sparse",
+    "runtime_lapack_driver": "ARPACK",
+    "runtime_method": "scipy.sparse.linalg.eigsh(k, sigma, which=LM, mode=normal, tol=1e-11)",
+    "runtime_solver": "scipy.sparse.linalg.eigsh/shift-invert",
+    "scipy_version": "1.18.0"
+  },
+  "mixer_summary": {
+    "history_count": 1,
+    "modes": {
+      "linear": 1
+    },
+    "coefficient_norm_limit": 2.0,
+    "svd_rcond": 1e-12
+  },
+  "final_stage_runtime": {
+    "policy": "isolated-process-csr",
+    "workers": 8,
+    "math_threads": 1,
+    "observed_kpoints": 41,
+    "observed_peak_rss_bytes": 176091136,
+    "iteration_wall_time_s": 34.87655781398644,
+    "planning_baseline_bytes": 2179500000,
+    "memory_reserve_bytes": 12884901888,
+    "memory_safety_factor": 1.3,
+    "available_memory_bytes": 50379087872
+  },
+  "final_gates": {
+    "potential_change_eV": 2.293247329756884e-18,
+    "maximum_potential_eV": 2.293247329756884e-18,
+    "lowest_selected_cb_energy_eV": 1.2564696993881723,
+    "line_charge_cm1": 1.0110583730238431e-20,
+    "neutrality_residual_cm1": 1.0110583730238431e-20,
+    "poisson_residual_V_nm2": 1.0270509726778733e-17,
+    "boundary_max_eV": 0.0,
+    "candidate_count_max": 94,
+    "capacity": 178,
+    "selected_count": 12,
+    "returned_state_status": "complete",
+    "manifold_classification": "ok"
+  },
+  "runtime_fragments": {
+    "present": false,
+    "source_count": 41,
+    "source_bytes": 52299922,
+    "ordered_name_digest": "sha256:0b3be1de7bd1503a0e6d106dda7ab3c57c4b013b5295ddc9da6c75036d64c458"
+  },
+  "source_progress": {
+    "path": "/tmp/wire-sp-oracle-sign-v1/runtime/grid_11.progress.json",
+    "sha256": "sha256:28c00280bf2176f81c6c3bce3f236899b9f9ad0afe42915e56a4369322368d97",
+    "bytes": 15400
+  },
+  "source_closure": {
+    "head": "b68f7d7b",
+    "oracle_source": "tests/integration/wire_sp_oracle.py",
+    "oracle_source_sha256": "sha256:e8aeb9084b01215016236eb460d57b23f2517c7c9875f5d8c1af99137c758e61",
+    "test_source": "tests/integration/test_wire_sp_oracle.py",
+    "test_source_sha256": "sha256:d695113acc05a129ef62983fa6ae3f49a610ad192586859074d546c2e5695312",
+    "preflight_source": "tests/regression/data/wire_sp_preflight_v2.json",
+    "preflight_source_sha256": "sha256:fd6f548ec7432300599cbf905d407c03ba1b799245b3587ac0d467cb85347279"
+  }
+}

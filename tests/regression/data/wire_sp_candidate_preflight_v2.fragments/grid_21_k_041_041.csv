@@ -1,0 +1,13 @@
+# schema=sp-wire-sc-candidate-preflight-fragment-v2
+# grid_size=21
+# k_start=41
+# k_end=41
+# kpar_points=41
+# offsets_eV=-0.5,0,0.5
+# fingerprint_schema=sp-wire-sc-candidate-preflight-fingerprint-v1
+# fingerprint_sha256=f03fcfb6cc9288980165a4f6b72e7627b118704f1ad07d7b5f7091f577bbec3f
+# content_sha256=1592805ce3c26a29abb49a7b24b84f5a5928c76423916aab25454041b7c71a7e
+grid_size,k_index,kpar_A_inv,offset_eV,returned_count,cb_count,vb_count
+21,41,  2.0000000000000001E-01, -5.0000000000000000E-01,113,6,107
+21,41,  2.0000000000000001E-01,  0.0000000000000000E+00,72,12,60
+21,41,  2.0000000000000001E-01,  5.0000000000000000E-01,48,12,36

@@ -1,9 +1,11 @@
 module gfactorFunctions
 
+  use spin_matrices_8band, only: get_spin_matrices_8band
   use definitions, only: IU, RQS2, RQS3, SQR2, SQR2o3, SQR3, UM, ZERO, &
     dp, g_free, hbar2O2m0, optical_transition, paramStruct, &
     simulation_config, spatial_grid, tolerance, wavevector
   use hamiltonianConstructor
+  use kramers_convention, only: qw_spin_phase
   use utils, only: simpson
   use sparse_matrices, only: csr_matrix, csr_spmv
   use OMP_lib
@@ -14,6 +16,8 @@ module gfactorFunctions
   public :: sigmaElem, sigmaElem_2d
   public :: gfactorCalculation, gfactorCalculation_wire
   public :: compute_optical_matrix_wire, compute_optical_matrix_qw
+  public :: get_spin_operators
+  public :: get_spin_operators_qw
 
   ! Module-level spin matrices (8-band basis).
   ! Shared between sigmaElem (QW) and sigmaElem_2d (wire).
@@ -36,36 +40,47 @@ module gfactorFunctions
   ! ------------------------------------------------------------------
   subroutine init_spin_matrices()
     if (spin_matrices_initialized) return
-
-    SIGMA_X(1,:) = (/ ZERO, -IU*RQS3, ZERO, ZERO, UM*SQR2o3, ZERO, ZERO, ZERO /)
-    SIGMA_X(2,:) = (/ IU*RQS3, ZERO, -IU*2.0_dp/3.0_dp, ZERO, ZERO, -UM*SQR2/3.0_dp, ZERO, ZERO /)
-    SIGMA_X(3,:) = (/ ZERO, 2.0_dp*IU/3.0_dp, ZERO, -IU*RQS3, UM*SQR2/3.0_dp, ZERO, ZERO, ZERO /)
-    SIGMA_X(4,:) = (/ ZERO, ZERO, IU*RQS3, ZERO, ZERO, -UM*SQR2o3, ZERO, ZERO /)
-    SIGMA_X(5,:) = (/ UM*SQR2o3, ZERO, UM*SQR2/3.0_dp, ZERO, ZERO, -IU/3.0_dp, ZERO, ZERO /)
-    SIGMA_X(6,:) = (/ ZERO, -UM*SQR2/3.0_dp, ZERO, -UM*SQR2o3, IU/3.0_dp, ZERO, ZERO, ZERO /)
-    SIGMA_X(7,:) = (/ ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, UM /)
-    SIGMA_X(8,:) = (/ ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, UM, ZERO /)
-
-    SIGMA_Y(1,:) = (/ ZERO, UM*RQS3, ZERO, ZERO, IU*SQR2o3, ZERO, ZERO, ZERO /)
-    SIGMA_Y(2,:) = (/ UM*RQS3, ZERO, UM*2.0_dp/3.0_dp, ZERO, ZERO, -IU*SQR2/3.0_dp, ZERO, ZERO /)
-    SIGMA_Y(3,:) = (/ ZERO, UM*2.0_dp/3.0_dp, ZERO, UM*RQS3, -IU*SQR2/3.0_dp, ZERO, ZERO, ZERO /)
-    SIGMA_Y(4,:) = (/ ZERO, ZERO, UM*RQS3, ZERO, ZERO, IU*SQR2o3, ZERO, ZERO /)
-    SIGMA_Y(5,:) = (/ -IU*SQR2o3, ZERO, IU*SQR2/3.0_dp, ZERO, ZERO, UM/3.0_dp, ZERO, ZERO /)
-    SIGMA_Y(6,:) = (/ ZERO, IU*SQR2/3.0_dp, ZERO, -IU*SQR2o3, UM/3.0_dp, ZERO, ZERO, ZERO /)
-    SIGMA_Y(7,:) = (/ ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, IU /)
-    SIGMA_Y(8,:) = (/ ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, -IU, ZERO /)
-
-    SIGMA_Z(1,:) = (/ UM, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO /)
-    SIGMA_Z(2,:) = (/ ZERO, UM/3.0_dp, ZERO, ZERO, -2.0_dp*IU*SQR2/3.0_dp, ZERO, ZERO, ZERO /)
-    SIGMA_Z(3,:) = (/ ZERO, ZERO, -UM/3.0_dp, ZERO, ZERO, 2.0_dp*IU*SQR2/3.0_dp, ZERO, ZERO /)
-    SIGMA_Z(4,:) = (/ ZERO, ZERO, ZERO, -UM, ZERO, ZERO, ZERO, ZERO /)
-    SIGMA_Z(5,:) = (/ ZERO, 2.0_dp*IU*SQR2/3.0_dp, ZERO, ZERO, -UM/3.0_dp, ZERO, ZERO, ZERO /)
-    SIGMA_Z(6,:) = (/ ZERO, ZERO, -2.0_dp*IU*SQR2/3.0_dp, ZERO, ZERO, UM/3.0_dp, ZERO, ZERO /)
-    SIGMA_Z(7,:) = (/ ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, UM, ZERO /)
-    SIGMA_Z(8,:) = (/ ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, -UM /)
-
+    call get_spin_matrices_8band(SIGMA_X, SIGMA_Y, SIGMA_Z)
     spin_matrices_initialized = .true.
   end subroutine init_spin_matrices
+
+  subroutine get_spin_operators(spin)
+    complex(kind=dp), intent(out) :: spin(8,8,3)
+
+    call init_spin_matrices()
+    spin(:,:,1) = SIGMA_X
+    spin(:,:,2) = SIGMA_Y
+    spin(:,:,3) = SIGMA_Z
+  end subroutine get_spin_operators
+
+  subroutine get_spin_operators_qw(spin, ngrid)
+    complex(kind=dp), allocatable, intent(out) :: spin(:,:,:)
+    integer, intent(in) :: ngrid
+
+    complex(kind=dp) :: spin_8(8,8,3)
+    integer :: band_i, band_j, site, direction
+    integer :: row, col
+
+    if (ngrid < 1) error stop 'get_spin_operators_qw: ngrid must be positive'
+
+    call get_spin_operators(spin_8)
+    allocate(spin(8 * ngrid, 8 * ngrid, 3))
+    spin = cmplx(0.0_dp, 0.0_dp, kind=dp)
+
+    ! The QW state layout is band-major: (band - 1) * ngrid + site.
+    do direction = 1, 3
+      do band_i = 1, 8
+        do band_j = 1, 8
+          do site = 1, ngrid
+            row = (band_i - 1) * ngrid + site
+            col = (band_j - 1) * ngrid + site
+            spin(row, col, direction) = qw_spin_phase(band_i) * &
+              spin_8(band_i, band_j, direction) * conjg(qw_spin_phase(band_j))
+          end do
+        end do
+      end do
+    end do
+  end subroutine get_spin_operators_qw
 
 subroutine set_perturbation_direction(d, smallk)
   integer, intent(in) :: d

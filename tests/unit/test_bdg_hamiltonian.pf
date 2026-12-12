@@ -10,7 +10,7 @@ module test_bdg_hamiltonian
   use hamiltonian_wire, only: wire_workspace, wire_workspace_free, ZB8bandGeneralized
   use hamiltonianConstructor, only: ZB8bandQW
   use linalg, only: zheev, zheevx
-  use magnetic_field, only: compute_zeeman_vz
+  use gfactorFunctions, only: get_spin_operators_qw
   use csr_test_helpers, only: csr_to_dense
   implicit none
 
@@ -673,9 +673,9 @@ contains
   subroutine test_bdg_qw_optional_zeeman_not_double_counted()
     type(simulation_config) :: cfg_zero, cfg_field
     real(kind=dp), allocatable :: profile(:,:), kpterms(:,:,:)
-    complex(kind=dp), allocatable :: H_zero(:,:), H_field(:,:)
-    real(kind=dp) :: Vz(8), B_vec(3), diag_delta, hole_delta
-    integer :: ib, row, n8
+    complex(kind=dp), allocatable :: H_zero(:,:), H_field(:,:), spin(:,:,:), zeeman(:,:)
+    real(kind=dp) :: B_vec(3), electron_error, hole_error
+    integer :: n8
 
     call setup_minimal_qw_bdg_fixture(cfg_zero, profile, kpterms)
     cfg_zero%bdg%enabled = .false.
@@ -691,16 +691,15 @@ contains
     call build_bdg_hamiltonian_qw(H_field, cfg_field, profile, kpterms, &
       & 0.0_dp, 0.0_dp, 0.001_dp, B_vec=B_vec, g_factor=cfg_field%bdg%g_factor)
 
-    call compute_zeeman_vz(cfg_field%bdg%g_factor, mu_B, sqrt(sum(B_vec**2)), Vz)
-
+    ! Compare the complete signed Zeeman block in the band-major QW basis.
+    call get_spin_operators_qw(spin, cfg_field%grid%npoints())
+    zeeman = -0.5_dp * cfg_field%bdg%g_factor * mu_B * &
+      & (B_vec(1) * spin(:,:,1) + B_vec(2) * spin(:,:,2) + B_vec(3) * spin(:,:,3))
     n8 = 8 * cfg_field%grid%npoints()
-    do ib = 1, 8
-      row = (ib - 1) * cfg_field%grid%npoints() + 1
-      diag_delta = real(H_field(row, row) - H_zero(row, row), kind=dp)
-      hole_delta = real(H_field(n8 + row, n8 + row) - H_zero(n8 + row, n8 + row), kind=dp)
-      @assertEqual(Vz(ib), diag_delta, tolerance=1.0e-12_dp)
-      @assertEqual(-Vz(ib), hole_delta, tolerance=1.0e-12_dp)
-    end do
+    electron_error = maxval(abs(H_field(:n8,:n8) - H_zero(:n8,:n8) - zeeman))
+    hole_error = maxval(abs(H_field(n8+1:,n8+1:) - H_zero(n8+1:,n8+1:) + conjg(zeeman)))
+    @assertEqual(0.0_dp, electron_error, tolerance=1.0e-12_dp, message="QW BdG electron Zeeman")
+    @assertEqual(0.0_dp, hole_error, tolerance=1.0e-12_dp, message="QW BdG hole Zeeman")
 
     deallocate(profile, kpterms, H_zero, H_field)
   end subroutine test_bdg_qw_optional_zeeman_not_double_counted

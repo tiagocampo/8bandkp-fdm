@@ -8,7 +8,8 @@ module test_green_functions
   use confinement_init, only: confinementInitialization_raw
   use green_functions
   use linalg
-  use spectral_bdg_wire, only: compute_spectral_function_bdg_wire, compute_bdg_ldos, compute_bdg_ldos_nambu
+  use spectral_bdg_wire, only: compute_spectral_function_bdg_wire, compute_bdg_ldos, compute_bdg_ldos_nambu, &
+    & split_bdg_ldos_nambu
   implicit none
 
 contains
@@ -37,6 +38,21 @@ contains
   !         = (1/pi) * eta / ((E - Er)^2 + eta^2)   (Lorentzian)
   ! This is always >= 0.
   ! ==================================================================
+  @test
+  subroutine test_ldos_sweep_matches_independent()
+    type(csr_matrix) :: mat
+    real(dp) :: energies(3), sweep(2,3), single(2)
+    integer :: j
+    energies = [-0.3_dp, 0.0_dp, 0.8_dp]
+    call build_diagonal_csr_2x2(0.5_dp, 1.5_dp, mat)
+    call compute_ldos_sweep_csr(mat, energies, 0.1_dp, sweep)
+    do j = 1, size(energies)
+      call compute_ldos_csr(mat, energies(j), 0.1_dp, single)
+      @assertTrue(all(abs(sweep(:,j) - single) < 1.0e-10_dp))
+    end do
+    call csr_free(mat)
+  end subroutine test_ldos_sweep_matches_independent
+
   @test
   subroutine test_ldos_non_negative()
     type(csr_matrix) :: H
@@ -138,6 +154,71 @@ contains
     call H%free()
   end subroutine test_ldos_tridiagonal
 
+  @test
+  subroutine test_ldos_batch_remainder_matches_analytical()
+    type(csr_matrix) :: matrix
+    integer :: ids(18), i
+    complex(dp) :: values(18)
+    real(dp) :: ldos(18), expected(18), energy, eta
+    ids = [(i, i=1,18)]
+    values = [(cmplx(real(i,dp)*0.01_dp, 0.0_dp, dp), i=1,18)]
+    energy = 0.15_dp
+    eta = 0.02_dp
+    expected = [(eta / (pi_dp * ((energy-real(values(i),dp))**2 + eta**2)), i=1,18)]
+    call csr_build_from_coo(matrix, 18, 18, 18, ids, ids, values)
+    call compute_ldos_csr(matrix, energy, eta, ldos)
+    @assertTrue(maxval(abs(ldos-expected)) < 1.0e-10_dp, message="LDOS batch remainder differs from reference")
+    call csr_free(matrix)
+  end subroutine test_ldos_batch_remainder_matches_analytical
+
+  @test
+  subroutine test_ldos_batch_coupled_dense_reference()
+    type(csr_matrix) :: matrix
+    complex(dp) :: dense(18,18), eigvec(18,18), work(35)
+    real(dp) :: eigenvalues(18), rwork(52), ldos(18), unbatched(18), expected(18), energy, eta
+    real(dp) :: energies(3), sweep(18,3), totals(3), zero(18)
+    logical :: found_zero
+    integer :: i, j, info
+    dense = cmplx(0.0_dp, 0.0_dp, dp)
+    do i = 1, 18
+      dense(i,i) = cmplx(0.025_dp*real(i,dp), 0.0_dp, dp)
+      if (i < 18) then
+        dense(i,i+1) = cmplx(0.04_dp, 0.015_dp, dp)
+        dense(i+1,i) = conjg(dense(i,i+1))
+      end if
+    end do
+    call dense_to_csr(matrix, dense)
+    eigvec = dense
+    call zheev('V', 'U', 18, eigvec, 18, eigenvalues, work, size(work), rwork, info)
+    @assertEqual(0, info, message="dense reference must converge")
+    energy = 0.17_dp
+    eta = 0.03_dp
+    expected = 0.0_dp
+    do j = 1, 18
+      do i = 1, 18
+        expected(i) = expected(i) + abs(eigvec(i,j))**2 * eta / (pi_dp * ((energy-eigenvalues(j))**2 + eta**2))
+      end do
+    end do
+    call compute_ldos_csr(matrix, energy, eta, ldos)
+    call compute_ldos_csr(matrix, energy, eta, unbatched, rhs_batch=1)
+    @assertTrue(maxval(abs(ldos-expected)) < 1.0e-10_dp, message="batched LDOS differs from dense spectral reference")
+    @assertTrue(maxval(abs(ldos-unbatched)) < 1.0e-10_dp, message="batched LDOS differs from individual solves")
+    energies = [-0.1_dp, 0.0_dp, 0.35_dp]
+    call compute_ldos_sweep_csr(matrix, energies, eta, sweep)
+    do j = 1, 3
+      call compute_ldos_csr(matrix, energies(j), eta, unbatched)
+      @assertTrue(maxval(abs(sweep(:,j)-unbatched)) < 1.0e-10_dp)
+    end do
+    call compute_ldos_sweep_csr(matrix, energies, eta, totals=totals, zero_ldos=zero, zero_found=found_zero)
+    @assertTrue(found_zero)
+    @assertTrue(maxval(abs(totals - [sum(sweep(:,1)),sum(sweep(:,2)),sum(sweep(:,3))])) < 1.0e-10_dp)
+    @assertTrue(maxval(abs(zero-sweep(:,2))) < 1.0e-10_dp)
+    call compute_ldos_sweep_csr(matrix, energies([1,3]), eta, totals=totals(:2), zero_ldos=zero, zero_found=found_zero)
+    @assertFalse(found_zero)
+    @assertTrue(all(zero == 0.0_dp))
+    call csr_free(matrix)
+  end subroutine test_ldos_batch_coupled_dense_reference
+
   ! ==================================================================
   ! Test 4: Spectral function A(k,E) shape and non-negativity.
   !
@@ -202,6 +283,89 @@ contains
 
     deallocate(profile, kpterms, k_arr, E_arr, A_kE)
   end subroutine test_spectral_function_qw_sum_rule
+
+  @test
+  subroutine test_qw_spectral_inplane_direction()
+    type(simulation_config) :: cfg
+    type(wavevector) :: wv
+    real(dp) :: profile(5,3), kpterms(5,5,10), vals(40), rwork(118), expected(2)
+    complex(dp) :: h(40,40), work(79)
+    real(dp), allocatable :: spectrum(:,:)
+    real(dp) :: energies(2), k, x_reference(2)
+    integer :: info, i, j
+    cfg%confinement = 'qw'
+    cfg%fd_step = 5
+    cfg%FDorder = 2
+    cfg%num_layers = 1
+    cfg%totalSize = 50.0_dp
+    cfg%delta = 10.0_dp
+    cfg%dz = 10.0_dp
+    cfg%bands%num_cb = 2
+    cfg%bands%num_vb = 6
+    cfg%evnum = 8
+    cfg%wave_vector%mode = 'kxky'
+    call init_grid_from_config(cfg)
+    profile = 0.0_dp
+    profile(:,3) = 1.0_dp
+    kpterms = 0.0_dp
+    do i = 1, 5
+      kpterms(i,i,10) = 1.0_dp
+    end do
+    k = 0.1_dp
+    energies = [0.0_dp, 0.02_dp]
+    wv%kx = k
+    wv%ky = k
+    wv%kz = 0.0_dp
+    h = cmplx(0.0_dp, 0.0_dp, dp)
+    call ZB8bandQW(h, wv, profile, kpterms, cfg=cfg)
+    call zheev('N', 'U', 40, h, 40, vals, work, size(work), rwork, info)
+    @assertEqual(0, info, message="QW dense reference failed")
+    expected = 0.0_dp
+    do j = 1, size(energies)
+      do i = 1, size(vals)
+        expected(j) = expected(j) + 0.01_dp / (pi_dp*((energies(j)-vals(i))**2 + 0.01_dp**2))
+      end do
+    end do
+    call compute_spectral_function_qw(cfg, profile, kpterms, [k], energies, 0.01_dp, spectrum)
+    @assertEqual(2, size(spectrum), message="QW spectral solve failed")
+    @assertTrue(all(abs(spectrum(1,:) - expected) < 1.0e-8_dp), message="QW spectral direction differs from kxky")
+
+    ! A synthetic real R strain coupling breaks x/y equivalence; assert the
+    ! reference spectra differ so this test cannot pass vacuously.
+    allocate(cfg%strain_blocks%delta_Ec(5), cfg%strain_blocks%delta_EHH(5), &
+      cfg%strain_blocks%delta_ELH(5), cfg%strain_blocks%delta_ESO(5), cfg%strain_blocks%QT2_eps(5), &
+      cfg%strain_blocks%R_eps(5), cfg%strain_blocks%S_eps(5))
+    cfg%strain_blocks%delta_Ec = 0.0_dp
+    cfg%strain_blocks%delta_EHH = 0.0_dp
+    cfg%strain_blocks%delta_ELH = 0.0_dp
+    cfg%strain_blocks%delta_ESO = 0.0_dp
+    cfg%strain_blocks%QT2_eps = 0.0_dp
+    cfg%strain_blocks%R_eps = cmplx(0.03_dp,0.0_dp,dp)
+    cfg%strain_blocks%S_eps = cmplx(0.0_dp,0.0_dp,dp)
+    do i = 1, 5
+      kpterms(i,i,2) = 1.0_dp
+    end do
+    cfg%wave_vector%mode = 'kx'
+    call compute_spectral_function_qw(cfg, profile, kpterms, [k], energies, 0.01_dp, spectrum)
+    @assertEqual(2, size(spectrum), message="QW x-direction reference failed")
+    x_reference = spectrum(1,:)
+    wv%kx = 0.0_dp
+    wv%ky = k
+    call ZB8bandQW(h, wv, profile, kpterms, cfg=cfg)
+    call zheev('N', 'U', 40, h, 40, vals, work, size(work), rwork, info)
+    @assertEqual(0, info, message="QW ky dense reference failed")
+    expected = 0.0_dp
+    do j = 1, size(energies)
+      do i = 1, size(vals)
+        expected(j) = expected(j) + 0.01_dp / (pi_dp*((energies(j)-vals(i))**2 + 0.01_dp**2))
+      end do
+    end do
+    @assertTrue(maxval(abs(x_reference-expected)) > 1.0e-6_dp, message="ky fixture must distinguish x and y")
+    cfg%wave_vector%mode = 'ky'
+    call compute_spectral_function_qw(cfg, profile, kpterms, [k], energies, 0.01_dp, spectrum)
+    @assertEqual(2, size(spectrum), message="QW y-direction solve failed")
+    @assertTrue(all(abs(spectrum(1,:) - expected) < 1.0e-8_dp), message="QW spectral direction differs from ky")
+  end subroutine test_qw_spectral_inplane_direction
 
   @test
   subroutine test_ldos_csr_shifts_diagonal_only()
@@ -408,6 +572,61 @@ contains
     call H_bdg_csr%free()
   end subroutine test_spectral_function_bdg_wire_non_negative
 
+  @test
+  subroutine test_bdg_spectral_reports_invalid_broadening()
+    type(csr_matrix) :: H_bdg_csr
+    real(kind=dp), allocatable :: A_kE(:,:)
+    integer :: status
+
+    call build_bdg_synthetic_csr(H_bdg_csr)
+    call compute_spectral_function_bdg_wire(H_bdg_csr, [0.0_dp], [0.0_dp], 0.0_dp, A_kE, status)
+    @assertTrue(status /= 0, message="invalid broadening must report failure")
+    @assertEqual(0, size(A_kE), message="failed calculation must have no spectrum")
+    call H_bdg_csr%free()
+  end subroutine test_bdg_spectral_reports_invalid_broadening
+
+  @test
+  subroutine test_bdg_spectral_rejects_nonfinite_grid()
+    use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+    type(csr_matrix) :: H_bdg_csr
+    real(kind=dp), allocatable :: A_kE(:,:)
+    real(kind=dp) :: invalid
+    integer :: status
+    call build_bdg_synthetic_csr(H_bdg_csr)
+    invalid = ieee_value(0.0_dp, ieee_quiet_nan)
+    call compute_spectral_function_bdg_wire(H_bdg_csr, [0.0_dp], [invalid], 0.01_dp, A_kE, status)
+    @assertTrue(status /= 0, message="nonfinite energy must report failure")
+    @assertEqual(0, size(A_kE), message="invalid energy must not produce a spectrum")
+    call H_bdg_csr%free()
+  end subroutine test_bdg_spectral_rejects_nonfinite_grid
+
+  @test
+  subroutine test_bdg_spectral_rejects_nonfinite_matrix()
+    use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+    type(csr_matrix) :: H_bdg_csr
+    real(kind=dp), allocatable :: spectrum(:,:)
+    integer :: status
+    call build_bdg_synthetic_csr(H_bdg_csr)
+    H_bdg_csr%values(1) = cmplx(ieee_value(0.0_dp, ieee_quiet_nan), 0.0_dp, dp)
+    call compute_spectral_function_bdg_wire(H_bdg_csr, [0.0_dp], [0.0_dp], 0.01_dp, spectrum, status)
+    @assertTrue(status /= 0, message="nonfinite matrix must report failure")
+    @assertEqual(0, size(spectrum), message="invalid matrix must not produce spectrum")
+    call H_bdg_csr%free()
+  end subroutine test_bdg_spectral_rejects_nonfinite_matrix
+
+  @test
+  subroutine test_bdg_spectral_rejects_nonhermitian_matrix()
+    type(csr_matrix) :: matrix
+    real(dp), allocatable :: spectrum(:,:)
+    integer :: status
+    call csr_build_from_coo(matrix, 2, 2, 3, [1, 1, 2], [1, 2, 2], &
+      & [cmplx(-1.0_dp,0.0_dp,dp), cmplx(0.2_dp,0.0_dp,dp), cmplx(1.0_dp,0.0_dp,dp)])
+    call compute_spectral_function_bdg_wire(matrix, [0.0_dp], [0.0_dp], 0.01_dp, spectrum, status)
+    @assertTrue(status /= 0, message="non-Hermitian matrix must report failure")
+    @assertEqual(0, size(spectrum), message="invalid matrix must not produce spectrum")
+    call csr_free(matrix)
+  end subroutine test_bdg_spectral_rejects_nonhermitian_matrix
+
   ! ==================================================================
   ! Issue 06 / Test 2: BdG LDOS peak at E=0 in topological phase.
   !
@@ -472,6 +691,29 @@ contains
     call H_bdg_csr%free()
   end subroutine test_bdg_ldos_nambu_decomposition
 
+  @test
+  subroutine test_split_bdg_ldos_nambu_reuses_total()
+    real(dp), allocatable :: electron(:), hole(:)
+    call split_bdg_ldos_nambu([1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp], electron, hole)
+    @assertTrue(all(electron == [1.0_dp, 2.0_dp, 0.0_dp, 0.0_dp]))
+    @assertTrue(all(hole == [0.0_dp, 0.0_dp, 3.0_dp, 4.0_dp]))
+  end subroutine test_split_bdg_ldos_nambu_reuses_total
+
+  @test
+  subroutine test_bdg_reused_ldos_matches_coupled_resolvent()
+    type(csr_matrix) :: matrix
+    real(dp), allocatable :: total(:), reused_e(:), reused_h(:), direct_e(:), direct_h(:)
+    call csr_build_from_coo(matrix, 2, 2, 4, [1,1,2,2], [1,2,1,2], &
+      & [cmplx(0.3_dp,0.0_dp,dp), cmplx(0.2_dp,0.1_dp,dp), &
+      & cmplx(0.2_dp,-0.1_dp,dp), cmplx(-0.3_dp,0.0_dp,dp)])
+    call compute_bdg_ldos(matrix, 0.0_dp, 0.01_dp, total)
+    call split_bdg_ldos_nambu(total, reused_e, reused_h)
+    call compute_bdg_ldos_nambu(matrix, 0.0_dp, 0.01_dp, direct_e, direct_h)
+    @assertTrue(maxval(abs(reused_e-direct_e)) < 1.0e-12_dp)
+    @assertTrue(maxval(abs(reused_h-direct_h)) < 1.0e-12_dp)
+    call csr_free(matrix)
+  end subroutine test_bdg_reused_ldos_matches_coupled_resolvent
+
   ! ==================================================================
   ! Issue 06 / Test 4: KTD6 closure -- wire spectral function still
   ! produces non-negative A(k,E) after routing through apply_solver_window.
@@ -485,8 +727,13 @@ contains
   ! ==================================================================
   @test
   subroutine test_spectral_function_wire_ktd6_equivalence()
+    use wire_setup_mod, only: wire_setup, wire_setup_init, wire_setup_free
+    use hamiltonian_wire, only: ZB8bandGeneralized
     type(simulation_config) :: cfg
-    real(kind=dp), allocatable :: A_kE(:,:), k_arr(:), E_arr(:)
+    real(kind=dp), allocatable :: A_kE(:,:), A_single(:,:), k_arr(:), E_arr(:)
+    real(kind=dp) :: expected(3)
+    character(len=255) :: material(1)
+    integer :: ik
 
     cfg%confinement = 'wire'
     cfg%fd_step = 1
@@ -522,21 +769,84 @@ contains
     cfg%wire%regions(1)%outer = 100.0_dp
     cfg%wire%num_regions = 1
 
-    allocate(k_arr(1), E_arr(3))
-    k_arr = [0.0_dp]
+    ! Populate cfg%params so wire_setup_init -> confinementInitialization_2d
+    ! (confinement_init.f90:477) reads valid material parameters.
+    material(1) = 'GaAs'
+    allocate(cfg%params(1))
+    call paramDatabase(material, 1, cfg%params)
+
+    allocate(k_arr(3), E_arr(3))
+    k_arr = [0.0_dp, 0.01_dp, -0.01_dp]
     E_arr = [-1.0_dp, 0.0_dp, 1.0_dp]
+
+    block
+      type(wire_setup) :: setup
+      type(csr_matrix) :: matrix
+      complex(dp), allocatable :: dense(:,:), work(:)
+      real(dp), allocatable :: values(:), rwork(:)
+      integer :: n, info, i, j
+      call wire_setup_init(setup, cfg)
+      call ZB8bandGeneralized(matrix, 0.0_dp, setup%profile_2d, setup%kpterms_2d, cfg, ws=setup%ws)
+      n = matrix%nrows
+      allocate(dense(n,n), values(n), work(max(1,2*n-1)), rwork(max(1,3*n-2)))
+      call csr_to_dense_work(matrix, dense, n)
+      call zheev('N', 'U', n, dense, n, values, work, size(work), rwork, info)
+      @assertEqual(0, info, message="dense reference must converge")
+      @assertTrue(count(values >= -2.0_dp .and. values <= 2.0_dp) > 0, message="reference interval must contain states")
+      expected = 0.0_dp
+      do i = 1, n
+        if (values(i) < -2.0_dp .or. values(i) > 2.0_dp) cycle
+        do j = 1, 3
+          expected(j) = expected(j) + 0.01_dp / (pi_dp * ((E_arr(j)-values(i))**2 + 0.01_dp**2))
+        end do
+      end do
+      call csr_free(matrix)
+      call wire_setup_free(setup)
+    end block
 
     call compute_spectral_function_wire(cfg, k_arr, E_arr, eta=0.01_dp, A_kE=A_kE)
 
     @assertTrue(allocated(A_kE), message="A_kE must be allocated (fail-loud or populated)")
-    if (size(A_kE, 1) > 0 .and. size(A_kE, 2) > 0) then
-      @assertTrue(all(A_kE >= 0.0_dp), message="A(k,E) must be non-negative")
-    end if
+    @assertEqual(9, size(A_kE), message="spectral output must cover the k and energy grids")
+    @assertTrue(all(abs(A_kE(1,:) - expected) < 1.0e-8_dp), message="FEAST spectrum must match dense reference")
+    do ik = 1, size(k_arr)
+      call compute_spectral_function_wire(cfg, [k_arr(ik)], E_arr, eta=0.01_dp, A_kE=A_single)
+      @assertEqual(3, size(A_single), message="single-k spectral solve failed")
+      @assertTrue(all(abs(A_kE(ik,:) - A_single(1,:)) < 1.0e-8_dp), message="reused CSR spectrum differs from fresh single-k solve")
+    end do
 
     deallocate(k_arr, E_arr)
     if (allocated(A_kE)) deallocate(A_kE)
     if (allocated(cfg%wire%regions)) deallocate(cfg%wire%regions)
   end subroutine test_spectral_function_wire_ktd6_equivalence
+
+  @test
+  subroutine test_wire_spectral_rejects_nonfinite_eta()
+    use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+    type(simulation_config) :: cfg
+    real(dp), allocatable :: spectrum(:,:)
+    real(dp) :: bad_eta
+    bad_eta = ieee_value(0.0_dp, ieee_quiet_nan)
+    call compute_spectral_function_wire(cfg, [0.0_dp], [0.0_dp], bad_eta, spectrum)
+    @assertEqual(0, size(spectrum), message="nonfinite eta must fail before setup")
+  end subroutine test_wire_spectral_rejects_nonfinite_eta
+
+  @test
+  subroutine test_dense_spectral_rejects_nonfinite_inputs()
+    use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+    type(simulation_config) :: cfg
+    real(dp), allocatable :: spectrum(:,:)
+    real(dp) :: bad, profile(1,3), kpterms(1,1,10)
+    bad = ieee_value(0.0_dp, ieee_quiet_nan)
+    profile = 0.0_dp
+    kpterms = 0.0_dp
+    call compute_spectral_function_bulk(cfg, [0.0_dp], [0.0_dp], bad, spectrum)
+    @assertEqual(0, size(spectrum), message="bulk nonfinite eta must fail before setup")
+    call compute_spectral_function_qw(cfg, profile, kpterms, [bad], [0.0_dp], 0.1_dp, spectrum)
+    @assertEqual(0, size(spectrum), message="QW nonfinite k must fail before setup")
+    call compute_spectral_function_bulk(cfg, [0.0_dp], [bad], 0.1_dp, spectrum)
+    @assertEqual(0, size(spectrum), message="bulk nonfinite energy must fail before setup")
+  end subroutine test_dense_spectral_rejects_nonfinite_inputs
 
   ! ==================================================================
   ! Issue 06 / Test 5: KTD6 -- apply_solver_window used by wire spectral.
@@ -553,8 +863,11 @@ contains
   ! ==================================================================
   @test
   subroutine test_spectral_function_wire_user_override_honored()
+    use wire_setup_mod, only: wire_setup, wire_setup_init, wire_setup_free
+    use hamiltonian_wire, only: ZB8bandGeneralized
     type(simulation_config) :: cfg
     real(kind=dp), allocatable :: A_kE(:,:), k_arr(:), E_arr(:)
+    character(len=255) :: material(1)
 
     cfg%confinement = 'wire'
     cfg%fd_step = 1
@@ -587,6 +900,30 @@ contains
     cfg%wire%regions(1)%outer = 100.0_dp
     cfg%wire%num_regions = 1
 
+    ! Populate cfg%params so wire_setup_init -> confinementInitialization_2d
+    ! (confinement_init.f90:477) reads valid material parameters.
+    material(1) = 'GaAs'
+    allocate(cfg%params(1))
+    call paramDatabase(material, 1, cfg%params)
+
+    block
+      type(wire_setup) :: setup
+      type(csr_matrix) :: matrix
+      complex(dp), allocatable :: dense(:,:), work(:)
+      real(dp), allocatable :: values(:), rwork(:)
+      integer :: n, info
+      call wire_setup_init(setup, cfg)
+      call ZB8bandGeneralized(matrix, 0.0_dp, setup%profile_2d, setup%kpterms_2d, cfg, ws=setup%ws)
+      n = matrix%nrows
+      allocate(dense(n,n), values(n), work(max(1,2*n-1)), rwork(max(1,3*n-2)))
+      call csr_to_dense_work(matrix, dense, n)
+      call zheev('N', 'U', n, dense, n, values, work, size(work), rwork, info)
+      @assertEqual(0, info, message="dense reference must converge")
+      @assertEqual(0, count(values >= -1.0_dp .and. values <= 1.0_dp), message="fixture window has no dense eigenvalues")
+      call csr_free(matrix)
+      call wire_setup_free(setup)
+    end block
+
     allocate(k_arr(1), E_arr(3))
     k_arr = [0.0_dp]
     E_arr = [-0.5_dp, 0.0_dp, 0.5_dp]
@@ -594,9 +931,7 @@ contains
     call compute_spectral_function_wire(cfg, k_arr, E_arr, eta=0.01_dp, A_kE=A_kE)
 
     @assertTrue(allocated(A_kE), message="user-override A_kE must be allocated")
-    if (size(A_kE, 1) > 0 .and. size(A_kE, 2) > 0) then
-      @assertTrue(all(A_kE >= 0.0_dp), message="user-override A(k,E) must be non-negative")
-    end if
+    @assertEqual(0, size(A_kE), message="empty FEAST window must fail closed")
 
     deallocate(k_arr, E_arr)
     if (allocated(A_kE)) deallocate(A_kE)

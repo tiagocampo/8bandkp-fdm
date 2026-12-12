@@ -1,0 +1,1626 @@
+module test_hermitian_gap_bounds
+  use funit
+  use definitions, only: dp
+  use outward_intervals, only: real_interval_t, interval_ok
+  use hermitian_gap_bounds, only: enclose_minimum_singular_value, enclose_bloch_point_gap, &
+      enclose_bloch_lipschitz_bound, enclose_bloch_global_gap, bloch_gap_cache_t, bloch_gap_cell_t, export_bloch_gap_cache, enclose_block_contact_residual, &
+      enclose_lorentzian_point_cover, enclose_lorentzian_sample_cover, enclose_block_contact_ldos, gap_unresolved, gap_arithmetic, gap_success
+  use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+  use, intrinsic :: ieee_arithmetic, only: ieee_next_after, ieee_positive_inf, ieee_value
+  use, intrinsic :: ieee_arithmetic, only: ieee_set_rounding_mode,ieee_down,ieee_nearest, &
+      ieee_support_underflow_control,ieee_get_underflow_mode,ieee_set_underflow_mode
+  use omp_lib, only: omp_get_max_threads, omp_set_num_threads
+  implicit none
+  integer::progress_count=0,progress_stages(3)=0
+  integer::relative_cell_events=0
+  integer::cell_count=0
+  type(bloch_gap_cell_t)::reported_cells(4)
+  integer::sample_count=0
+  logical::sample_valid=.true.
+  real(dp)::sample_angles(64)=0._dp
+  type(real_interval_t)::sample_gaps(64)
+contains
+  @test
+  subroutine test_conditional_cell_restore_is_bound_and_transactional()
+    use hermitian_gap_bounds,only:export_bloch_gap_cells,restore_bloch_gap_cells_conditional,restore_bloch_gap_cache
+    complex(dp)::a(2,2),t(2,2),r(2,2),wrong(2,2),short(1,1)
+    complex(dp),allocatable::aa(:,:),tt(:,:),rr(:,:)
+    type(bloch_gap_cell_t),allocatable::cells(:),saved(:)
+    type(real_interval_t),allocatable::points(:)
+    real(dp),allocatable::angles(:)
+    type(real_interval_t)::gap,first
+    type(bloch_gap_cache_t)::cache,restored
+    integer::status,evaluations,hits,j
+    a=cmplx(0._dp,0._dp,dp);t=a;r=a;short=0._dp
+    a(1,1)=.01_dp;a(2,2)=100._dp
+    t(1,1)=.0005_dp;t(2,2)=20._dp
+    r(1,1)=100._dp;r(2,2)=.01_dp
+    call enclose_bloch_global_gap(a,t,3,first,evaluations,status,cache=cache,inverse_candidate=r)
+    @assertEqual(gap_success,status)
+    call export_bloch_gap_cells(cache,aa,tt,cells,rr,status)
+    @assertEqual(gap_success,status)
+    saved=cells
+    call export_bloch_gap_cache(cache,aa,tt,angles,points,status)
+    call restore_bloch_gap_cache(restored,a,t,angles,points,status)
+    @assertEqual(gap_success,status)
+    ! Records originate from this exact operator's successful cover above.
+    call restore_bloch_gap_cells_conditional(restored,a,t,cells,status,rr)
+    @assertEqual(gap_success,status)
+    do j=1,4
+      cells=saved
+      select case(j)
+      case(1);cells(1)%lower=-1._dp
+      case(2);cells(1)%left=cells(1)%right
+      case(3);cells(1)%p_norm=ieee_value(1._dp,ieee_quiet_nan)
+      case(4);cells(1)%valid=.false.
+      end select
+      call restore_bloch_gap_cells_conditional(restored,a,t,cells,status,rr)
+      @assertTrue(status/=gap_success)
+    enddo
+    cells=saved;wrong=a;wrong(1,1)=1._dp
+    call restore_bloch_gap_cells_conditional(restored,wrong,t,cells,status,rr)
+    @assertTrue(status/=gap_success)
+    call restore_bloch_gap_cells_conditional(restored,a,t,cells,status,short)
+    @assertTrue(status/=gap_success)
+    cells%lower=0._dp;rr=0._dp
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,cache=restored,inverse_candidate=r, &
+      max_new_evaluations=0,cell_cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(2,hits)
+    @assertTrue(gap%lo==first%lo.and.gap%hi==first%hi)
+  end subroutine
+  @test
+  subroutine test_cell_export_owns_records_operator_and_inverse()
+    use hermitian_gap_bounds,only:export_bloch_gap_cells,restore_bloch_gap_cache
+    complex(dp)::a(2,2),t(2,2),r(2,2)
+    complex(dp),allocatable::aa(:,:),tt(:,:),rr(:,:)
+    type(bloch_gap_cell_t),allocatable::cells(:)
+    type(real_interval_t),allocatable::points(:)
+    real(dp),allocatable::angles(:)
+    type(real_interval_t)::gap,first
+    type(bloch_gap_cache_t)::cache,empty
+    integer::status,evaluations,hits
+    a=cmplx(0._dp,0._dp,dp);t=a;r=a
+    a(1,1)=.01_dp;a(2,2)=100._dp
+    t(1,1)=.0005_dp;t(2,2)=20._dp
+    r(1,1)=100._dp;r(2,2)=.01_dp
+    call enclose_bloch_global_gap(a,t,3,first,evaluations,status,cache=cache,inverse_candidate=r)
+    @assertEqual(gap_success,status)
+    call export_bloch_gap_cells(cache,aa,tt,cells,rr,status)
+    @assertEqual(gap_success,status)
+    @assertEqual(2,size(cells))
+    @assertTrue(all(aa==a).and.all(tt==t).and.all(rr==r))
+    @assertTrue(all(cells%valid).and.all(cells%lower>0._dp))
+    aa=0._dp;tt=0._dp;rr=0._dp;cells%lower=huge(1._dp)
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,cache=cache,inverse_candidate=r, &
+      max_new_evaluations=0,cell_cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(2,hits)
+    @assertTrue(gap%lo==first%lo.and.gap%hi==first%hi)
+    call export_bloch_gap_cache(cache,aa,tt,angles,points,status)
+    call restore_bloch_gap_cache(cache,a,t,angles,points,status)
+    @assertEqual(gap_success,status)
+    call export_bloch_gap_cells(cache,aa,tt,cells,rr,status)
+    @assertEqual(gap_success,status)
+    @assertEqual(0,size(cells))
+    @assertFalse(allocated(rr))
+    call export_bloch_gap_cells(empty,aa,tt,cells,rr,status)
+    @assertTrue(status/=gap_success)
+    @assertFalse(allocated(aa).or.allocated(tt).or.allocated(cells).or.allocated(rr))
+  end subroutine
+  subroutine count_relative_cell(stage,left,right)
+    integer,intent(in)::stage
+    real(dp),intent(in)::left,right
+    if(stage==3)relative_cell_events=relative_cell_events+1
+  end subroutine
+  @test
+  subroutine test_completed_cell_cache_skips_kernel_and_invalidates_inputs()
+    complex(dp)::a(2,2),t(2,2),r(2,2)
+    type(real_interval_t)::gap,first
+    type(bloch_gap_cache_t)::cache
+    integer::status,evaluations,hits
+    a=cmplx(0._dp,0._dp,dp);t=a;r=a
+    a(1,1)=.01_dp;a(2,2)=100._dp
+    t(1,1)=.0005_dp;t(2,2)=20._dp
+    r(1,1)=100._dp;r(2,2)=.01_dp
+    relative_cell_events=0
+    call enclose_bloch_global_gap(a,t,3,first,evaluations,status,cache=cache,inverse_candidate=r, &
+      relative_progress=count_relative_cell,cell_cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(0,hits)
+    @assertEqual(2,relative_cell_events)
+    relative_cell_events=0
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,cache=cache,inverse_candidate=r, &
+      max_new_evaluations=0,relative_progress=count_relative_cell,cell_cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(2,hits)
+    @assertEqual(0,relative_cell_events)
+    @assertTrue(gap%lo==first%lo.and.gap%hi==first%hi)
+    r=cmplx(0._dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,cache=cache,inverse_candidate=r,cell_cache_hits=hits)
+    @assertEqual(0,hits)
+    @assertEqual(gap_unresolved,status)
+    a(1,1)=.02_dp
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,cache=cache,inverse_candidate=r,cell_cache_hits=hits)
+    @assertEqual(0,hits)
+  end subroutine
+  @test
+  subroutine test_cell_capacity_covers_subdivision_tree()
+    use hermitian_gap_bounds,only:export_bloch_gap_cells
+    type(bloch_gap_cache_t)::cache
+    type(bloch_gap_cell_t),allocatable::cells(:)
+    complex(dp)::a(1,1),t(1,1)
+    complex(dp),allocatable::aa(:,:),tt(:,:),inverse(:,:)
+    type(real_interval_t)::gap
+    integer::st,nev,completed,hits,computed
+    a=0._dp;t=.5_dp;cell_count=0
+    call enclose_bloch_global_gap(a,t,25,gap,nev,st,cache=cache,cell_progress=capture_completed_cell)
+    @assertEqual(gap_unresolved,st)
+    completed=cell_count
+    @assertTrue(completed>25)
+    call export_bloch_gap_cells(cache,aa,tt,cells,inverse,st)
+    @assertEqual(gap_success,st)
+    @assertEqual(completed,size(cells))
+    cell_count=0
+    call enclose_bloch_global_gap(a,t,25,gap,nev,st,cache=cache, &
+      max_new_evaluations=0,new_evaluations=computed,cell_cache_hits=hits,cell_progress=capture_completed_cell)
+    @assertEqual(gap_unresolved,st)
+    @assertEqual(0,computed)
+    @assertEqual(completed,cell_count)
+    @assertEqual(completed,hits)
+  end subroutine
+
+  subroutine capture_completed_cell(cell)
+    type(bloch_gap_cell_t),intent(in)::cell
+    cell_count=cell_count+1
+    if(cell_count<=size(reported_cells))reported_cells(cell_count)=cell
+  end subroutine
+  @test
+  subroutine test_global_cell_progress_preserves_partial_and_complete_cells()
+    complex(dp)::a(2,2),t(2,2),r(2,2)
+    type(real_interval_t)::gap
+    integer::status,evaluations
+    a=cmplx(0._dp,0._dp,dp);t=a;r=a
+    a(1,1)=.01_dp;a(2,2)=100._dp
+    t(1,1)=.0005_dp;t(2,2)=20._dp
+    r(1,1)=100._dp;r(2,2)=.01_dp
+    cell_count=0
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,cell_progress=capture_completed_cell)
+    @assertEqual(gap_unresolved,status)
+    @assertEqual(1,cell_count)
+    @assertTrue(reported_cells(1)%valid)
+    @assertTrue(reported_cells(1)%left==0._dp.and.reported_cells(1)%right==4._dp)
+    @assertTrue(reported_cells(1)%lower==0._dp)
+    cell_count=0
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,inverse_candidate=r,cell_progress=capture_completed_cell)
+    @assertEqual(gap_success,status)
+    @assertEqual(2,cell_count)
+    @assertTrue(all(reported_cells(1:2)%valid))
+    @assertTrue(all(reported_cells(1:2)%lower>0._dp))
+    @assertTrue(reported_cells(2)%left== -4._dp.and.reported_cells(2)%right==0._dp)
+    @assertTrue(gap%lo==minval(reported_cells(1:2)%lower))
+  end subroutine
+  @test
+  subroutine test_relative_induced_norm_closes_diagonal_dominant_cover()
+    complex(dp)::a(4,4),t(4,4),r(4,4)
+    type(real_interval_t)::gap
+    integer::i,status,evaluations
+    ! Independent scalar channels have H_j(theta)=a_j+2*t_j*cos(theta).
+    ! Exact global minimum is 0.6 eV. R=diag(1,.01,.01,.01) makes
+    ! each residual diagonal at most .4: n*max fails (1.6), row sums close.
+    a=cmplx(0._dp,0._dp,dp);t=a;r=a
+    do i=1,4
+      a(i,i)=100._dp;t(i,i)=20._dp;r(i,i)=.01_dp
+    enddo
+    a(1,1)=1._dp;t(1,1)=.2_dp;r(1,1)=1._dp
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,inverse_candidate=r)
+    @assertEqual(gap_success,status)
+    @assertTrue(gap%lo>.59_dp)
+    @assertTrue(gap%lo<=.6_dp)
+  end subroutine
+  @test
+  subroutine test_lorentzian_cover_uses_sharp_positive_measure_factor()
+    integer,parameter::qp=selected_real_kind(30,4000)
+    type(real_interval_t)::cover,sample,domain
+    real(qp)::factor
+    integer::status
+    ! For distance/eta=1 the optimal factor is (3+sqrt(5))/2,
+    ! attained by one shifted Lorentzian. The triangle factor was 4.
+    sample=real_interval_t(1.0_dp,1.0_dp);domain=real_interval_t(-1.0_dp,1.0_dp)
+    call enclose_lorentzian_point_cover(0.0_dp,sample,domain,1.0_dp,cover,status)
+    factor=(3.0_qp+sqrt(5.0_qp))/2.0_qp
+    @assertEqual(gap_success,status)
+    @assertTrue(real(cover%lo,qp)<=1.0_qp/factor)
+    @assertTrue(real(cover%hi,qp)>=factor)
+    @assertTrue(cover%lo>0.381_dp)
+    @assertTrue(cover%hi<2.619_dp)
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_rejects_non_nearest_and_flush_to_zero()
+    complex(dp)::a(1,1),t(1,1),x(1,1,1)
+    type(real_interval_t)::bound
+    integer::status,ftz_status
+    logical::saved_mode,active_mode
+    a=cmplx(0.0_dp,0.0_dp,dp);t=a;x=cmplx(0.0_dp,-1.0_dp,dp)
+    call ieee_set_rounding_mode(ieee_down)
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,[1],x,1,bound,status)
+    call ieee_set_rounding_mode(ieee_nearest)
+    @assertNotEqual(gap_success,status)
+    @assertFalse(interval_ok(bound))
+    if(.not.ieee_support_underflow_control(1.0_dp))return
+    call ieee_get_underflow_mode(saved_mode)
+    call ieee_set_underflow_mode(.false.)
+    call ieee_get_underflow_mode(active_mode)
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,[1],x,1,bound,ftz_status)
+    call ieee_set_underflow_mode(saved_mode)
+    if(.not.active_mode)then
+      @assertNotEqual(gap_success,ftz_status)
+      @assertFalse(interval_ok(bound))
+    end if
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_norm_identity_away_from_pole()
+    complex(dp)::a(1,1),t(1,1),x(1,1,1)
+    type(real_interval_t)::bound
+    real(dp)::expected
+    integer::status
+    a=cmplx(1.0_dp,0.0_dp,dp);t=cmplx(0.0_dp,0.0_dp,dp)
+    ! Truncated exact scalar inverse: residual magnitude eta**2. The trace
+    ! bound loses 1/eta; the norm identity has a much smaller valid radius.
+    x=cmplx(-1.0_dp,-1.e-6_dp,dp)
+    expected=1.e-6_dp/(acos(-1.0_dp)*(1.0_dp+1.e-12_dp))
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.e-6_dp,[1],x,1,bound,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(bound%lo<=expected)
+    @assertTrue(bound%hi>=expected)
+    @assertTrue(bound%hi-bound%lo<1.e-10_dp)
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_norm_scales_and_trace_fallback()
+    integer,parameter::qp=selected_real_kind(30,4000)
+    complex(dp)::a(1,1),t(1,1),x(1,1,1)
+    type(real_interval_t)::bound
+    real(dp)::scales(3),scale
+    real(qp)::expected
+    integer::i,status
+    scales=[1.e-150_dp,1.e150_dp,1.e300_dp]
+    a=cmplx(0.0_dp,0.0_dp,dp);t=a
+    do i=1,size(scales)
+      scale=scales(i);x=cmplx(0.0_dp,-scale,dp)
+      ! In the last case the solution norm square is unrepresentable.
+      ! The existing trace certificate must remain usable as fallback.
+      call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp/scale,[1],x,1,bound,status)
+      expected=1.0_qp/(acos(-1.0_qp)*real(1.0_dp/scale,qp))
+      @assertEqual(gap_success,status)
+      @assertTrue(real(bound%lo,qp)<=expected)
+      @assertTrue(real(bound%hi,qp)>=expected)
+    enddo
+  end subroutine
+
+  @test
+  subroutine test_contact_residual_failed_worker_rejects_whole_bound()
+    complex(dp)::a(1,1),t(1,1),x(1,3,2)
+    type(real_interval_t)::bound
+    integer::rows(2),status,saved,failed_column
+    a=cmplx(0.0_dp,0.0_dp,dp);t=cmplx(1.0_dp,0.0_dp,dp);rows=[1,3]
+    saved=omp_get_max_threads();call omp_set_num_threads(2)
+    do failed_column=1,2
+      x=cmplx(0.0_dp,0.0_dp,dp)
+      x(1,:,failed_column)=cmplx(1.0e308_dp,0.0_dp,dp)
+      ! Global normalization succeeds. Only one column's restored neighbor
+      ! contribution overflows; the other is valid and must not mask failure.
+      call enclose_block_contact_residual(a,t,0.0_dp,1.0_dp,rows,x,bound,status)
+      @assertEqual(gap_arithmetic,status)
+      @assertFalse(interval_ok(bound))
+    enddo
+    call omp_set_num_threads(saved)
+  end subroutine
+
+  @test
+  subroutine test_contact_residual_worker_and_nested_parity()
+    complex(dp) :: a(2,2),t(2,2),x(2,4,5)
+    type(real_interval_t) :: serial,parallel,nested(2)
+    integer :: rows(5),status,saved,i,j,k,thread_status(2)
+    saved=omp_get_max_threads()
+    a=cmplx(0.0_dp,0.0_dp,dp); a(1,1)=0.125_dp; a(2,2)=-0.25_dp
+    t=reshape([cmplx(.2_dp,.1_dp,dp),cmplx(-.1_dp,.3_dp,dp), &
+      cmplx(.15_dp,-.2_dp,dp),cmplx(.05_dp,.1_dp,dp)],[2,2])
+    rows=[8,1,5,2,7]
+    do j=1,5
+      do i=1,4
+        do k=1,2
+          x(k,i,j)=cmplx(real(k+i+j,dp)/16,real(k-i+j,dp)/32,dp)
+        enddo
+      enddo
+    enddo
+    call omp_set_num_threads(1)
+    call enclose_block_contact_residual(a,t,.5_dp,.125_dp,rows,x,serial,status)
+    @assertEqual(gap_success,status)
+    call omp_set_num_threads(2)
+    call enclose_block_contact_residual(a,t,.5_dp,.125_dp,rows,x,parallel,status)
+    @assertEqual(gap_success,status)
+    @assertEqual(serial%lo,parallel%lo,tolerance=0.0_dp)
+    @assertEqual(serial%hi,parallel%hi,tolerance=0.0_dp)
+    !$omp parallel do num_threads(2) private(j) shared(a,t,x,rows,nested,thread_status)
+    do j=1,2
+      call enclose_block_contact_residual(a,t,.5_dp,.125_dp,rows,x,nested(j),thread_status(j))
+    enddo
+    !$omp end parallel do
+    call omp_set_num_threads(saved)
+    do j=1,2
+      @assertEqual(gap_success,thread_status(j))
+      @assertEqual(serial%lo,nested(j)%lo,tolerance=0.0_dp)
+      @assertEqual(serial%hi,nested(j)%hi,tolerance=0.0_dp)
+    enddo
+  end subroutine
+
+  @test
+  subroutine test_contact_residual_multicolumn_quad_oracle()
+    integer,parameter::qp=selected_real_kind(33,4931)
+    complex(dp)::a(2,2),t(2,2),x(2,3,3)
+    complex(qp)::matrix(6,6),residual(6,3),z
+    real(qp)::exact
+    type(real_interval_t)::bound
+    integer::rows(3),i,j,k,first,status,saved
+    a=cmplx(0.0_dp,0.0_dp,dp); a(1,1)=.125_dp; a(2,2)=-.25_dp
+    t=reshape([cmplx(.2_dp,.1_dp,dp),cmplx(-.1_dp,.3_dp,dp), &
+      cmplx(.15_dp,-.2_dp,dp),cmplx(.05_dp,.1_dp,dp)],[2,2])
+    rows=[6,1,3];z=cmplx(.5_qp,.125_qp,qp)
+    matrix=cmplx(0.0_qp,0.0_qp,qp)
+    do i=1,3
+      first=2*(i-1)+1
+      matrix(first:first+1,first:first+1)=-cmplx(a,kind=qp)
+      do k=first,first+1
+        matrix(k,k)=matrix(k,k)+z
+      enddo
+      if(i<3)then
+        matrix(first:first+1,first+2:first+3)=-cmplx(t,kind=qp)
+        matrix(first+2:first+3,first:first+1)=-conjg(transpose(cmplx(t,kind=qp)))
+      endif
+    enddo
+    do j=1,3
+      do i=1,3
+        do k=1,2
+          x(k,i,j)=cmplx(real(k+i+j,dp)/16,real(k-i+j,dp)/32,dp)
+        enddo
+      enddo
+      residual(:,j)=-matmul(matrix,reshape(cmplx(x(:,:,j),kind=qp),[6]))
+      residual(rows(j),j)=residual(rows(j),j)+1.0_qp
+    enddo
+    exact=sqrt(sum(abs(residual)**2))
+    saved=omp_get_max_threads();call omp_set_num_threads(2)
+    call enclose_block_contact_residual(a,t,.5_dp,.125_dp,rows,x,bound,status)
+    call omp_set_num_threads(saved)
+    @assertEqual(gap_success,status)
+    @assertTrue(interval_ok(bound).and.bound%lo==0.0_dp)
+    @assertTrue(real(bound%hi,qp)>=exact)
+  end subroutine
+
+  @test
+  subroutine test_bulk_residual_one_site_ignores_hopping()
+    complex(dp) :: a(2,2),t(2,2),x(2,1,1)
+    type(real_interval_t) :: bound
+    integer :: rows(1),status
+    a=cmplx(0.0_dp,0.0_dp,dp)
+    t=cmplx(0.2_dp,0.3_dp,dp)
+    x=cmplx(0.0_dp,0.0_dp,dp)
+    x(1,1,1)=cmplx(0.5_dp,-0.5_dp,dp)
+    rows=[1]
+    ! (1+i)*(.5-.5i)=1: no neighboring sites contribute despite nonzero T.
+    call enclose_block_contact_residual(a,t,1.0_dp,1.0_dp,rows,x,bound,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(interval_ok(bound) .and. bound%lo==0.0_dp)
+    @assertTrue(bound%hi<1.0e-12_dp)
+  end subroutine
+
+  @test
+  subroutine test_bulk_residual_three_site_quad_matrix_oracle()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: a(2,2),t(2,2),x(2,3,1)
+    complex(qp) :: matrix(6,6),residual(6),z
+    real(qp) :: exact
+    type(real_interval_t) :: bound
+    integer :: rows(1),status,i,k,first
+    a=cmplx(0.0_dp,0.0_dp,dp)
+    a(1,1)=0.4_dp; a(2,2)=-0.3_dp
+    t=reshape([cmplx(0.2_dp,0.1_dp,dp),cmplx(-0.1_dp,0.3_dp,dp), &
+        cmplx(0.15_dp,-0.2_dp,dp),cmplx(0.05_dp,0.1_dp,dp)],[2,2])
+    x(1,:,1)=[cmplx(0.3_dp,0.2_dp,dp),cmplx(-0.1_dp,0.4_dp,dp),cmplx(0.6_dp,-0.2_dp,dp)]
+    x(2,:,1)=[cmplx(-0.2_dp,0.3_dp,dp),cmplx(0.4_dp,-0.1_dp,dp),cmplx(0.2_dp,0.5_dp,dp)]
+    rows=[3]; z=cmplx(0.125_qp,0.25_qp,qp)
+    ! Independent full matrix construction and real128 MATMUL, with both neighbors.
+    matrix=cmplx(0.0_qp,0.0_qp,qp)
+    do i=1,3
+      first=2*(i-1)+1
+      matrix(first:first+1,first:first+1)=-cmplx(a,kind=qp)
+      do k=first,first+1
+        matrix(k,k)=matrix(k,k)+z
+      end do
+      if(i<3)then
+        matrix(first:first+1,first+2:first+3)=-cmplx(t,kind=qp)
+        matrix(first+2:first+3,first:first+1)=-conjg(transpose(cmplx(t,kind=qp)))
+      end if
+    end do
+    residual=-matmul(matrix,reshape(cmplx(x,kind=qp),[6]))
+    residual(rows(1))=residual(rows(1))+1.0_qp
+    exact=sqrt(sum(abs(residual)**2))
+    call enclose_block_contact_residual(a,t,0.125_dp,0.25_dp,rows,x,bound,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(interval_ok(bound) .and. bound%lo==0.0_dp)
+    @assertTrue(real(bound%lo,qp)<=exact .and. real(bound%hi,qp)>=exact)
+  end subroutine
+
+  @test
+  subroutine test_block_contact_ldos_encloses_analytic_one_site_value()
+    complex(dp) :: a(1,1),t(1,1),x(1,1,1)
+    integer :: rows(1),status
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; x=cmplx(0.0_dp,-0.8_dp,dp); rows=[1]
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,1,bound,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(bound))
+    @assertTrue(bound%lo<=1.0_dp/acos(-1.0_dp) .and. bound%hi>=1.0_dp/acos(-1.0_dp))
+  end subroutine
+
+  @test
+  subroutine test_block_contact_ldos_rejects_nonhermitian_and_bad_region()
+    complex(dp) :: a(2,2),t(2,2),x(2,1,1)
+    integer :: rows(1),status
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; x=cmplx(0.0_dp,0.0_dp,dp); rows=[1]
+    a(1,2)=cmplx(0.0_dp,1.0_dp,dp)
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,1,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    a(1,2)=cmplx(0.0_dp,0.0_dp,dp)
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,0,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+  end subroutine
+
+  @test
+  subroutine test_block_contact_ldos_encloses_two_site_reference()
+    complex(dp) :: a(1,1),t(1,1),x(1,2,1)
+    integer :: rows(1),status
+    real(dp) :: expected
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=cmplx(0.4_dp,0.0_dp,dp); rows=[1]
+    x(1,1,1)=cmplx(0.01_dp,-1.0_dp/1.16_dp,dp)
+    x(1,2,1)=cmplx(-0.4_dp/1.16_dp,0.0_dp,dp)
+    expected=1.0_dp/(acos(-1.0_dp)*1.16_dp)
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,1,bound,status)
+    @assertEqual(0,status)
+    @assertTrue(bound%lo<=expected .and. bound%hi>=expected)
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_permuted_selectors()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: a(2,2),t(2,2),x(2,3,2)
+    integer :: rows(2),status
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; x=cmplx(0.0_dp,0.0_dp,dp)
+    rows=[6,1]
+    x(2,3,1)=cmplx(0.0_dp,-1.0_dp,dp)
+    x(1,1,2)=cmplx(0.0_dp,-1.0_dp,dp)
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,2,bound,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(bound))
+    @assertTrue(real(bound%lo,qp)<=1.0_qp/acos(-1.0_qp))
+    @assertTrue(real(bound%hi,qp)>=1.0_qp/acos(-1.0_qp))
+    @assertTrue(bound%hi-bound%lo<1.0e-12_dp)
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_invalid_rows_nonfinite()
+    complex(dp) :: a(1,1),t(1,1),x(1,1,1)
+    integer :: rows(1),status
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; x=cmplx(0.0_dp,-1.0_dp,dp); rows=[0]
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,1,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    rows=[2]
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,1,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    rows=[1]
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,2,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    x=cmplx(0.0_dp,ieee_value(0.0_dp,ieee_quiet_nan),dp)
+    call enclose_block_contact_ldos(a,t,0.0_dp,1.0_dp,rows,x,1,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    x=cmplx(0.0_dp,-1.0_dp,dp)
+    call enclose_block_contact_ldos(a,t,ieee_value(0.0_dp,ieee_quiet_nan),1.0_dp, &
+        rows,x,1,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_arithmetic_range()
+    complex(dp) :: a(1,1),t(1,1),x(1,1,1)
+    integer :: rows(1),status
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; x=cmplx(1.0_dp,0.0_dp,dp); rows=[1]
+    call enclose_block_contact_ldos(a,t,0.0_dp,huge(0.0_dp),rows,x,1,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_rejects_underflowed_broadening_denominator()
+    complex(dp) :: a(1,1),t(1,1),x(1,1,1)
+    integer :: rows(1),status,residual_status
+    type(real_interval_t) :: bound,residual
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; x=cmplx(0.0_dp,0.0_dp,dp); rows=[1]
+    call enclose_block_contact_residual(a,t,0.0_dp,ieee_next_after(0.0_dp,1.0_dp), &
+        rows,x,residual,residual_status)
+    @assertEqual(gap_success,residual_status)
+    call enclose_block_contact_ldos(a,t,0.0_dp,ieee_next_after(0.0_dp,1.0_dp), &
+        rows,x,1,bound,status)
+    @assertEqual(gap_arithmetic,status)
+    @assertFalse(interval_ok(bound))
+  end subroutine
+
+  @test
+  subroutine test_block_contact_residual_encloses_complex_reference()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: a(1,1),t(1,1)
+    complex(dp) :: x(1,2,1),b(1,2,1),r(1,2,1)
+    complex(qp) :: zq, aq, tq, x1q, x2q, r1q, r2q
+    real(qp) :: exact
+    type(real_interval_t) :: bound
+    integer :: rows(1),status
+    a(1,1)=cmplx(0.2_dp,0.0_dp,dp); t(1,1)=cmplx(0.1_dp,0.05_dp,dp)
+    x(1,1,1)=cmplx(0.7_dp,0.2_dp,dp); x(1,2,1)=cmplx(-0.1_dp,0.3_dp,dp)
+    rows=[1]
+    zq=cmplx(0.5_qp,0.08_qp,qp); aq=cmplx(real(a(1,1),dp),aimag(a(1,1)),qp)
+    tq=cmplx(real(t(1,1),dp),aimag(t(1,1)),qp)
+    x1q=cmplx(real(x(1,1,1),dp),aimag(x(1,1,1)),qp)
+    x2q=cmplx(real(x(1,2,1),dp),aimag(x(1,2,1)),qp)
+    r1q=1.0_qp-(zq-aq)*x1q+tq*x2q
+    r2q=conjg(tq)*x1q-(zq-aq)*x2q
+    exact=sqrt(abs(r1q)**2+abs(r2q)**2)
+    call enclose_block_contact_residual(a,t,0.5_dp,0.08_dp,rows,x,bound,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(bound) .and. bound%lo==0.0_dp)
+    @assertTrue(real(bound%hi,qp)>=exact)
+    b=cmplx(0.0_dp,0.0_dp,dp); b(1,1,1)=1
+    r=b
+    @assertTrue(size(r,3)==1)
+  end subroutine
+
+  @test
+  subroutine test_block_contact_residual_zero_scale_and_invalid()
+    complex(dp) :: a(1,1),t(1,1),x(1,2,2),short_x(1,1,1)
+    integer :: rows(2),bad_rows(2),status,j
+    real(dp) :: scale
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; rows=[1,2]
+    x=cmplx(0.0_dp,0.0_dp,dp)
+    call enclose_block_contact_residual(a,t,0.0_dp,0.1_dp,rows,x,bound,status)
+    @assertEqual(0,status)
+    @assertTrue(bound%lo==0.0_dp .and. bound%hi>=sqrt(2.0_dp))
+    do j=1,2
+      if(j==1)then
+        scale=1.0e300_dp
+      else
+        scale=1.0e-300_dp
+      end if
+      x=cmplx(0.0_dp,0.0_dp,dp); x(1,1,1)=cmplx(1.0_dp/scale,0.0_dp,dp)
+      call enclose_block_contact_residual(a,t,scale,scale,rows(1:1),x(:,:,1:1),bound,status)
+      @assertEqual(0,status)
+      @assertTrue(interval_ok(bound) .and. bound%lo==0.0_dp .and. bound%hi>=1.0_dp)
+    end do
+    call enclose_block_contact_residual(a,t,0.0_dp,0.1_dp,rows,short_x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    bad_rows=[1,1]
+    call enclose_block_contact_residual(a,t,0.0_dp,0.1_dp,bad_rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+  end subroutine
+
+  @test
+  subroutine test_block_contact_residual_one_site_analytic()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: a(1,1),t(1,1),x(1,1,1)
+    integer :: rows(1),status
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; x=cmplx(2.0_dp,0.0_dp,dp); rows=[1]
+    call enclose_block_contact_residual(a,t,1.0_dp,1.0_dp,rows,x,bound,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(bound) .and. bound%lo==0.0_dp)
+    @assertTrue(real(bound%hi,qp)>=sqrt(5.0_qp))
+  end subroutine
+
+  @test
+  subroutine test_block_contact_residual_invalid_inputs_fail_closed()
+    complex(dp) :: a(1,1),t(1,1),x(1,1,1)
+    integer :: rows(1),status
+    type(real_interval_t) :: bound
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a; x=cmplx(1.0_dp,0.0_dp,dp); rows=[1]
+    a(1,1)=cmplx(ieee_value(0.0_dp,ieee_quiet_nan),0.0_dp,dp)
+    call enclose_block_contact_residual(a,t,0.0_dp,1.0_dp,rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    a=cmplx(0.0_dp,0.0_dp,dp); t(1,1)=cmplx(0.0_dp,ieee_value(0.0_dp,ieee_positive_inf),dp)
+    call enclose_block_contact_residual(a,t,0.0_dp,1.0_dp,rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    t=cmplx(0.0_dp,0.0_dp,dp); x(1,1,1)=cmplx(0.0_dp,ieee_value(0.0_dp,ieee_positive_inf),dp)
+    call enclose_block_contact_residual(a,t,0.0_dp,1.0_dp,rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    x=cmplx(1.0_dp,0.0_dp,dp)
+    call enclose_block_contact_residual(a,t,ieee_value(0.0_dp,ieee_quiet_nan),1.0_dp,rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    call enclose_block_contact_residual(a,t,0.0_dp,ieee_value(0.0_dp,ieee_positive_inf),rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    call enclose_block_contact_residual(a,t,0.0_dp,0.0_dp,rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    call enclose_block_contact_residual(a,t,0.0_dp,-1.0_dp,rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    rows=[0]
+    call enclose_block_contact_residual(a,t,0.0_dp,1.0_dp,rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    rows=[2]
+    call enclose_block_contact_residual(a,t,0.0_dp,1.0_dp,rows,x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    rows=[1]; x=cmplx(1.0e308_dp,0.0_dp,dp)
+    call enclose_block_contact_residual(a,t,1.0e308_dp,1.0_dp,rows, &
+        x,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+  end subroutine
+
+  @test
+  subroutine test_bloch_lipschitz_bound_analytic_complex_entries()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: t(2,2)
+    real(qp) :: exact
+    type(real_interval_t) :: bound
+    integer :: status
+    t=cmplx(0.0_dp,0.0_dp,dp)
+    t(1,1)=cmplx(3.0_dp,4.0_dp,dp); t(2,2)=cmplx(-5.0_dp,12.0_dp,dp)
+    call enclose_bloch_lipschitz_bound(t,bound,status)
+    @assertEqual(0,status)
+    exact=2.0_qp*sqrt(3.0_qp**2+4.0_qp**2+5.0_qp**2+12.0_qp**2)
+    @assertTrue(interval_ok(bound) .and. bound%lo==0.0_dp)
+    @assertTrue(real(bound%hi,qp)>=exact .and. real(bound%hi,qp)<exact*(1.0_qp+1.0e-14_qp))
+    t(1,2)=cmplx(0.25_dp,-0.75_dp,dp); t(2,1)=cmplx(1.5_dp,2.25_dp,dp)
+    call enclose_bloch_lipschitz_bound(t,bound,status)
+    @assertEqual(0,status)
+    exact=2.0_qp*sqrt(3.0_qp**2+4.0_qp**2+5.0_qp**2+12.0_qp**2+ &
+        0.25_qp**2+0.75_qp**2+1.5_qp**2+2.25_qp**2)
+    @assertTrue(real(bound%hi,qp)>=exact .and. real(bound%hi,qp)<exact*(1.0_qp+1.0e-14_qp))
+  end subroutine
+
+  @test
+  subroutine test_bloch_lipschitz_bound_extreme_scales_and_zero()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: t(2,2)
+    real(dp) :: scale,tiny_sub
+    real(qp) :: exact
+    type(real_interval_t) :: bound
+    integer :: status,j
+    do j=1,4
+      select case(j)
+      case(1); scale=1.0e300_dp
+      case(2); scale=1.0e-300_dp
+      case(3); scale=ieee_next_after(0.0_dp,ieee_value(0.0_dp,ieee_positive_inf))
+      case default; scale=0.0_dp
+      end select
+      t=cmplx(0.0_dp,0.0_dp,dp)
+      if(j/=4)t(1,1)=cmplx(scale,scale,dp)
+      call enclose_bloch_lipschitz_bound(t,bound,status)
+      @assertEqual(0,status)
+      @assertTrue(interval_ok(bound) .and. bound%lo==0.0_dp)
+      if(j==4)then
+        @assertEqual(0.0_dp,bound%hi)
+      else
+        exact=2.0_qp*sqrt(2.0_qp)*real(scale,qp)
+        @assertTrue(real(bound%hi,qp)>=exact)
+      end if
+    end do
+    tiny_sub=ieee_next_after(0.0_dp,ieee_value(0.0_dp,ieee_positive_inf))
+    @assertTrue(tiny_sub>0.0_dp)
+  end subroutine
+
+  @test
+  subroutine test_bloch_lipschitz_bound_invalid_and_overflow_fail_closed()
+    complex(dp) :: t(2,2), short_t(1,2), huge_t(1,1)
+    type(real_interval_t) :: bound
+    integer :: status
+    t=cmplx(0.0_dp,0.0_dp,dp)
+    call enclose_bloch_lipschitz_bound(short_t,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    t(1,1)=cmplx(ieee_value(0.0_dp,ieee_quiet_nan),0.0_dp,dp)
+    call enclose_bloch_lipschitz_bound(t,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    t(1,1)=cmplx(0.0_dp,ieee_value(0.0_dp,ieee_positive_inf),dp)
+    call enclose_bloch_lipschitz_bound(t,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+    huge_t(1,1)=cmplx(1.0e308_dp,1.0e308_dp,dp)
+    call enclose_bloch_lipschitz_bound(huge_t,bound,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(bound))
+  end subroutine
+
+  @test
+  subroutine test_bloch_global_gap_analytic_gapped_models_and_scales()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: a(2,2),t(2,2)
+    real(dp) :: scale
+    real(qp) :: exact
+    type(real_interval_t) :: gap
+    integer :: status,evaluations,j
+    do j=1,3
+      select case(j)
+      case(1); scale=1.0_dp
+      case(2); scale=1.0e300_dp
+      case default; scale=1.0e-300_dp
+      end select
+      ! Trivial Kitaev chain: mu=2 and t=delta=0.3, so min gap is mu-2t=1.4.
+      a=cmplx(0.0_dp,0.0_dp,dp); t=a
+      a(1,1)=-2.0_dp*scale; a(2,2)=2.0_dp*scale
+      t(1,1)=-0.3_dp*scale; t(2,2)=0.3_dp*scale
+      t(1,2)=-0.3_dp*scale; t(2,1)=0.3_dp*scale
+      call enclose_bloch_global_gap(a,t,400,gap,evaluations,status)
+      @assertEqual(0,status)
+      exact=abs(abs(real(a(1,1),qp))-2.0_qp*abs(real(t(1,1),qp)))
+      @assertTrue(interval_ok(gap) .and. gap%lo>0.0_dp)
+      @assertTrue(real(gap%lo,qp)<=exact .and. real(gap%hi,qp)>=exact)
+      @assertTrue(evaluations>=3 .and. evaluations<=400)
+    end do
+    ! Flat topological chain: mu=0 and t=delta gives gap 2|t| at every phase.
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a
+    t(1,1)=-0.3_dp; t(2,2)=0.3_dp; t(1,2)=-0.3_dp; t(2,1)=0.3_dp
+    exact=2.0_qp*abs(real(t(1,1),qp))
+    do j=0,4
+      call enclose_bloch_point_gap(a,t,real(j,dp),gap,status)
+      @assertEqual(0,status)
+      @assertTrue(interval_ok(gap) .and. gap%lo>0.0_dp)
+      @assertTrue(real(gap%lo,qp)<=exact .and. real(gap%hi,qp)>=exact)
+    end do
+    call enclose_bloch_global_gap(a,t,4000,gap,evaluations,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(gap) .and. gap%lo>0.0_dp)
+    @assertTrue(real(gap%lo,qp)<=exact .and. real(gap%hi,qp)>=exact)
+  end subroutine
+
+  @test
+  subroutine test_bloch_global_gap_trigonometric_cover_small_budget()
+    complex(dp) :: a(1,1),t(1,1)
+    type(real_interval_t) :: gap
+    integer :: status,evaluations
+    ! H=1.01+cos(theta): exact global minimum .01, quadratic near pi.
+    ! A tight cell variation must resolve this within a modest point budget.
+    a=cmplx(1.01_dp,0._dp,dp);t=cmplx(.5_dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,40,gap,evaluations,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(gap) .and. gap%lo>0._dp)
+    @assertTrue(gap%lo<=real(a(1,1),dp)-1._dp .and. gap%hi>=real(a(1,1),dp)-1._dp)
+    @assertTrue(evaluations<=40)
+  end subroutine
+
+  @test
+  subroutine test_bloch_global_gap_closings_and_budget_fail_closed()
+    complex(dp) :: a(2,2),t(2,2)
+    type(real_interval_t) :: gap
+    integer :: status,evaluations
+    ! Critical Kitaev chain closes at theta=pi, while other sample values are gapped.
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a
+    a(1,1)=-0.6_dp; a(2,2)=0.6_dp
+    t(1,1)=-0.3_dp; t(2,2)=0.3_dp; t(1,2)=-0.3_dp; t(2,1)=0.3_dp
+    call enclose_bloch_global_gap(a,t,24,gap,evaluations,status)
+    @assertEqual(gap_unresolved,status)
+    @assertFalse(interval_ok(gap))
+    @assertTrue(evaluations<=24)
+    ! Interior scalar closing at cos(theta)=-2/3; endpoints and theta=0 are nonzero.
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a
+    a(1,1)=0.4_dp; a(2,2)=-0.4_dp; t(1,1)=0.3_dp; t(2,2)=-0.3_dp
+    call enclose_bloch_global_gap(a,t,32,gap,evaluations,status)
+    @assertEqual(gap_unresolved,status)
+    @assertFalse(interval_ok(gap))
+    call enclose_bloch_global_gap(a,t,2,gap,evaluations,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+  end subroutine
+
+  @test
+  subroutine test_bloch_global_gap_constant_zero_and_invalid_inputs()
+    complex(dp) :: a(2,2),t(2,2),short_a(1,2),bad_t(2,2)
+    type(real_interval_t) :: gap
+    integer :: status,evaluations
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(gap) .and. gap%lo==0.0_dp .and. gap%hi==0.0_dp)
+    a(1,1)=cmplx(2.0_dp,0.0_dp,dp); a(2,2)=cmplx(3.0_dp,0.0_dp,dp)
+    call enclose_bloch_global_gap(a,t,3,gap,evaluations,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(gap) .and. gap%lo>0.0_dp)
+    short_a=cmplx(0.0_dp,0.0_dp,dp)
+    call enclose_bloch_global_gap(short_a,t,3,gap,evaluations,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+    bad_t=cmplx(0.0_dp,0.0_dp,dp)
+    bad_t(1,1)=cmplx(ieee_value(0.0_dp,ieee_quiet_nan),0.0_dp,dp)
+    call enclose_bloch_global_gap(a,bad_t,3,gap,evaluations,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+  end subroutine
+
+  @test
+  subroutine test_bloch_point_gap_matches_kitaev_formula()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: a(2,2), t(2,2)
+    real(dp) :: theta, scale
+    real(qp) :: expected
+    type(real_interval_t) :: gap
+    integer :: status, j
+    theta=0.37_dp
+    do j=1,3
+      select case(j)
+      case(1); scale=1.0_dp
+      case(2); scale=1.0e300_dp
+      case default; scale=1.0e-300_dp
+      end select
+      a=cmplx(0.0_dp,0.0_dp,dp); t=a
+      a(1,1)=cmplx(-0.4_dp*scale,0.0_dp,dp); a(2,2)=cmplx(0.4_dp*scale,0.0_dp,dp)
+      t(1,1)=cmplx(-0.3_dp*scale,0.0_dp,dp); t(2,2)=cmplx(0.3_dp*scale,0.0_dp,dp)
+      t(1,2)=cmplx(0.2_dp*scale,0.0_dp,dp); t(2,1)=cmplx(-0.2_dp*scale,0.0_dp,dp)
+      call enclose_bloch_point_gap(a,t,theta,gap,status)
+      @assertEqual(0,status)
+      expected=real(scale,qp)*sqrt((real(0.4_dp,qp)+2.0_qp*real(0.3_dp,qp)* &
+          cos(real(theta,qp)))**2+(2.0_qp*real(0.2_dp,qp)*sin(real(theta,qp)))**2)
+      @assertTrue(real(gap%lo,qp)<=expected .and. real(gap%hi,qp)>=expected)
+      @assertTrue(gap%lo>0.0_dp .and. gap%hi<2.0_dp*real(expected,dp))
+    end do
+  end subroutine
+
+  @test
+  subroutine test_bloch_point_gap_rejects_invalid_inputs()
+    complex(dp) :: a(2,2), t(2,2), short_a(1,2), short_t(2,1)
+    real(dp) :: theta
+    type(real_interval_t) :: gap
+    integer :: status, k
+    a=cmplx(0.0_dp,0.0_dp,dp); t=a
+    theta=0.0_dp
+
+    short_a=cmplx(0.0_dp,0.0_dp,dp)
+    call enclose_bloch_point_gap(short_a,t,theta,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+    call enclose_bloch_point_gap(a,short_t,theta,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+
+    theta=ieee_value(0.0_dp,ieee_quiet_nan)
+    call enclose_bloch_point_gap(a,t,theta,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+    theta=ieee_value(0.0_dp,ieee_positive_inf)
+    call enclose_bloch_point_gap(a,t,theta,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+    do k=1,2
+      if(k==1)then
+        theta=-4.000000000000001_dp
+      else
+        theta=4.000000000000001_dp
+      end if
+      call enclose_bloch_point_gap(a,t,theta,gap,status)
+      @assertNotEqual(0,status)
+      @assertFalse(interval_ok(gap))
+    end do
+
+    theta=0.0_dp
+    a(1,1)=cmplx(ieee_value(0.0_dp,ieee_quiet_nan),0.0_dp,dp)
+    call enclose_bloch_point_gap(a,t,theta,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+    a(1,1)=cmplx(0.0_dp,0.0_dp,dp)
+    t(2,1)=cmplx(0.0_dp,ieee_value(0.0_dp,ieee_positive_inf),dp)
+    call enclose_bloch_point_gap(a,t,theta,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+  end subroutine
+
+  @test
+  subroutine test_minimum_gap_two_thread_and_nested_parity()
+    complex(dp) :: h(3,3),v(3,3),phase
+    real(dp) :: lam(3),angle
+    type(real_interval_t) :: serial,parallel,nested(2)
+    integer :: status,saved,j,k,nested_status(2)
+    saved=omp_get_max_threads()
+    do j=1,3
+      do k=1,3
+        angle=2.0_dp*acos(-1.0_dp)*real((j-1)*(k-1),dp)/3.0_dp
+        v(j,k)=cmplx(cos(angle),sin(angle),dp)/sqrt(3.0_dp)
+      enddo
+    enddo
+    lam=[1.5_dp,2.75_dp,4.25_dp]
+    h=cmplx(0.0_dp,0.0_dp,dp)
+    do k=1,3
+      do j=1,3
+        phase=sum(v(j,:)*cmplx(lam,0.0_dp,dp)*conjg(v(k,:)))
+        h(j,k)=phase
+      enddo
+    enddo
+    call omp_set_num_threads(1)
+    call enclose_minimum_singular_value(h,lam,v,serial,status)
+    @assertEqual(gap_success,status)
+    call omp_set_num_threads(2)
+    call enclose_minimum_singular_value(h,lam,v,parallel,status)
+    @assertEqual(gap_success,status)
+    @assertEqual(serial%lo,parallel%lo,tolerance=0.0_dp)
+    @assertEqual(serial%hi,parallel%hi,tolerance=0.0_dp)
+    !$omp parallel do num_threads(2) private(j) shared(h,lam,v,nested,nested_status)
+    do j=1,2
+      call enclose_minimum_singular_value(h,lam,v,nested(j),nested_status(j))
+    enddo
+    !$omp end parallel do
+    call omp_set_num_threads(saved)
+    do j=1,2
+      @assertEqual(gap_success,nested_status(j))
+      @assertEqual(serial%lo,nested(j)%lo,tolerance=0.0_dp)
+      @assertEqual(serial%hi,nested(j)%hi,tolerance=0.0_dp)
+    enddo
+  end subroutine
+
+  @test
+  subroutine test_minimum_gap_failed_parallel_worker_rejects_whole_bound()
+    complex(dp)::h(2,2),v(2,2)
+    real(dp)::lam(2)
+    type(real_interval_t)::gap
+    integer::status,saved
+    saved=omp_get_max_threads();call omp_set_num_threads(2)
+    h=cmplx(0.0_dp,0.0_dp,dp);v=h
+    h(1,1)=1;h(2,2)=2;lam=[1.0_dp,2.0_dp]
+    v(1,1)=1;v(2,2)=1.e200_dp
+    ! Normalization is finite; only the second orthogonality column overflows.
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    call omp_set_num_threads(saved)
+    @assertEqual(gap_arithmetic,status)
+    @assertFalse(interval_ok(gap))
+  end subroutine
+
+  @test
+  subroutine test_point_gap_accounts_for_nonhermitian_reference_defect()
+    integer,parameter::qp=selected_real_kind(30,4000)
+    complex(dp)::a(2,2),t(2,2)
+    type(real_interval_t)::gap
+    real(qp)::trace,expected
+    integer::status
+    a=cmplx(0._dp,0._dp,dp);t=a
+    a(1,1)=2;a(2,2)=3;a(1,2)=cmplx(0._dp,.5_dp,dp)
+    ! Singular values of triangular A: det(A^H A)=36, trace=13.25.
+    ! The Hermitian reference copies the upper offdiagonal; its defect must stay.
+    trace=13.25_qp;expected=sqrt((trace-sqrt(trace*trace-144._qp))/2._qp)
+    call enclose_bloch_point_gap(a,t,.7_dp,gap,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(real(gap%lo,qp)<=expected)
+    @assertTrue(real(gap%hi,qp)>=expected)
+  end subroutine
+
+  @test
+  subroutine test_global_relative_cover_complex_rotated_channels()
+    complex(dp)::a(2,2),t(2,2),r(2,2)
+    type(real_interval_t)::gap
+    integer::st,nev
+    ! Same separated channels after U=[1,i;i,1]/sqrt(2), using exact
+    ! binary input entries rather than constructing a rounded U product.
+    a(1,1)=50.005_dp;a(2,2)=a(1,1)
+    a(1,2)=cmplx(0._dp,49.995_dp,dp);a(2,1)=conjg(a(1,2))
+    t(1,1)=10.00025_dp;t(2,2)=t(1,1)
+    t(1,2)=cmplx(0._dp,9.99975_dp,dp);t(2,1)=conjg(t(1,2))
+    r(1,1)=50.005_dp;r(2,2)=r(1,1)
+    r(1,2)=cmplx(0._dp,-49.995_dp,dp);r(2,1)=conjg(r(1,2))
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,inverse_candidate=r)
+    @assertEqual(gap_success,st)
+    @assertTrue(gap%lo>0._dp.and.gap%lo<.009_dp)
+    ! Original units restored in the lower bound; reciprocal R scaling.
+    call enclose_bloch_global_gap(a*1.e-100_dp,t*1.e-100_dp,3,gap,nev,st,inverse_candidate=r*1.e100_dp)
+    @assertEqual(gap_success,st)
+    @assertTrue(gap%lo>0._dp.and.gap%lo<.009e-100_dp)
+    ! Non-Hermitian perturbation must remain in all complex residual products.
+    a(1,2)=a(1,2)+10._dp
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,inverse_candidate=r)
+    @assertEqual(gap_unresolved,st)
+  end subroutine
+
+  @test
+  subroutine test_global_relative_cover_uses_full_original_operator()
+    complex(dp)::a(2,2),t(2,2),r(2,2)
+    type(real_interval_t)::plain,gap
+    integer::st,nev
+    a=cmplx(0._dp,0._dp,dp);t=a;r=a
+    a(1,1)=.01_dp;a(2,2)=100._dp
+    t(1,1)=.0005_dp;t(2,2)=20._dp
+    r(1,1)=100._dp;r(2,2)=.01_dp
+    call enclose_bloch_global_gap(a,t,3,plain,nev,st)
+    @assertEqual(gap_unresolved,st)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,inverse_candidate=r)
+    @assertEqual(gap_success,st)
+    @assertTrue(gap%lo>0._dp.and.gap%lo<=.009_dp.and.gap%hi>=.009_dp)
+    ! A non-Hermitian entry must stay in I-RH, even if the reference differs.
+    a(1,2)=100._dp
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,inverse_candidate=r)
+    @assertEqual(gap_unresolved,st)
+  end subroutine
+
+  @test
+  subroutine test_point_inverse_candidate_complete_basis_and_failure_cleanup()
+    complex(dp)::a(2,2),t(2,2),expected(2,2)
+    complex(dp),allocatable::inverse(:,:)
+    type(real_interval_t)::gap,plain
+    integer::st,j
+    t=cmplx(0._dp,0._dp,dp)
+    a(1,1)=2;a(2,2)=-3
+    a(1,2)=cmplx(0._dp,1._dp,dp);a(2,1)=conjg(a(1,2))
+    expected(1,1)=3._dp/7;expected(2,2)=-2._dp/7
+    expected(1,2)=cmplx(0._dp,1._dp/7,dp);expected(2,1)=conjg(expected(1,2))
+    call enclose_bloch_point_gap(a,t,0._dp,plain,st)
+    progress_count=0;progress_stages=0
+    call enclose_bloch_point_gap(a,t,0._dp,gap,st,record_point_progress,inverse)
+    @assertEqual(gap_success,st)
+    @assertTrue(allocated(inverse))
+    @assertTrue(maxval(abs(inverse-expected))<1.e-14_dp)
+    @assertEqual(plain%lo,gap%lo,tolerance=0._dp)
+    @assertEqual(plain%hi,gap%hi,tolerance=0._dp)
+    @assertEqual(3,progress_count)
+    @assertTrue(all(progress_stages==[1,2,3]))
+    a=a*1.e-100_dp
+    call enclose_bloch_point_gap(a,t,0._dp,gap,st,inverse_candidate=inverse)
+    @assertTrue(allocated(inverse))
+    @assertTrue(maxval(abs(inverse*1.e-100_dp-expected))<1.e-14_dp)
+    a=cmplx(0._dp,0._dp,dp)
+    call enclose_bloch_point_gap(a,t,0._dp,gap,st,inverse_candidate=inverse)
+    @assertEqual(gap_success,st)
+    @assertFalse(allocated(inverse))
+  end subroutine
+
+  @test
+  subroutine test_global_second_gram_level_tightens_coupled_blocks()
+    complex(dp)::a(16,16),t(16,16)
+    type(real_interval_t)::gap
+    type(bloch_gap_cell_t)::cell
+    integer::j,st,nev
+    a=cmplx(0._dp,0._dp,dp);t=a
+    do j=1,16
+      a(j,j)=5._dp
+    enddo
+    do j=1,16,2
+      t(j,j)=cmplx(0._dp,1._dp,dp)
+      t(j,j+1)=cmplx(0._dp,.5_dp,dp);t(j+1,j)=t(j,j+1)
+    enddo
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,last_cell=cell)
+    @assertTrue(cell%valid.and.cell%trig_valid)
+    ! Blocks H=[2,1;1,0]: exact norm 1+sqrt(2), first Gram sqrt(7),
+    ! second Gram fourth-root(41). No isolated channel replaces the full matrix.
+    @assertTrue(cell%q_norm>=1._dp+sqrt(2._dp).and.cell%q_norm<2.55_dp)
+  end subroutine
+
+  @test
+  subroutine test_global_gram_coefficient_bound_complex_coupling()
+    complex(dp)::a(2,2),t(2,2),h(2,2)
+    type(real_interval_t)::gap
+    type(bloch_gap_cell_t)::cell
+    integer::st,nev
+    h(1,1)=1;h(2,2)=-1
+    h(1,2)=cmplx(1._dp,1._dp,dp);h(2,1)=conjg(h(1,2))
+    t=cmplx(0._dp,.5_dp,dp)*h
+    a=cmplx(0._dp,0._dp,dp);a(1,1)=4;a(2,2)=4
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,last_cell=cell)
+    @assertTrue(cell%valid.and.cell%trig_valid)
+    ! H^2=3I, including imaginary offdiagonal entries: ||Q||2=sqrt(3).
+    @assertTrue(cell%q_norm>=sqrt(3._dp).and.cell%q_norm<1.733_dp)
+  end subroutine
+
+  @test
+  subroutine test_global_coefficient_norm_avoids_diagonal_dimension_penalty()
+    complex(dp)::a(8,8),t(8,8)
+    type(real_interval_t)::gap
+    type(bloch_gap_cell_t)::cell
+    integer::i,st,nev
+    a=cmplx(0._dp,0._dp,dp);t=a
+    do i=1,8
+      a(i,i)=3._dp;t(i,i)=cmplx(0._dp,.5_dp,dp)
+    enddo
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,last_cell=cell)
+    @assertTrue(cell%valid.and.cell%trig_valid)
+    ! Exact Q spectral norm is one, independently of the number of copies.
+    @assertTrue(cell%q_norm>=1._dp.and.cell%q_norm<1.000001_dp)
+  end subroutine
+
+  @test
+  subroutine test_global_cell_diagnostic_preserves_result()
+    complex(dp)::a(1,1),t(1,1)
+    type(real_interval_t)::plain,observed
+    type(bloch_gap_cell_t)::cell
+    integer::st,nev
+    a=cmplx(1.01_dp,0._dp,dp);t=cmplx(.5_dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,40,plain,nev,st)
+    @assertEqual(gap_success,st)
+    call enclose_bloch_global_gap(a,t,40,observed,nev,st,last_cell=cell)
+    @assertEqual(gap_success,st)
+    @assertEqual(plain%lo,observed%lo,tolerance=0._dp)
+    @assertEqual(plain%hi,observed%hi,tolerance=0._dp)
+    @assertTrue(cell%valid.and.cell%left<cell%right.and.cell%lower>0._dp)
+    @assertTrue(cell%penalty<=cell%linear_penalty.and.cell%trig_valid)
+    call enclose_bloch_global_gap(a,t,2,observed,nev,st,last_cell=cell)
+    @assertFalse(cell%valid)
+  end subroutine
+
+  @test
+  subroutine test_planned_phase_guard_precedes_new_point_attempt()
+    use hermitian_gap_bounds,only:gap_invalid
+    type(bloch_gap_cache_t)::cache
+    complex(dp)::a(1,1),t(1,1)
+    type(real_interval_t)::gap
+    integer::st,nev,hits,computed
+    a=cmplx(1.01_dp,0._dp,dp);t=cmplx(.5_dp,0._dp,dp)
+    ! Seed traversal phases -4 and 0; the final endpoint +4 remains missing.
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,cache=cache, &
+      max_new_evaluations=2,new_evaluations=computed)
+    @assertEqual(2,computed)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,cache=cache,cache_hits=hits, &
+      max_new_evaluations=1,new_evaluations=computed,allowed_new_theta=.125_dp)
+    @assertEqual(gap_invalid,st)
+    @assertEqual(0,computed)
+    @assertEqual(2,hits)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,cache=cache, &
+      max_new_evaluations=1,new_evaluations=computed,allowed_new_theta=ieee_value(0._dp,ieee_quiet_nan))
+    @assertEqual(gap_invalid,st)
+    @assertEqual(0,computed)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,cache=cache, &
+      max_new_evaluations=1,new_evaluations=computed,allowed_new_theta=4.1_dp)
+    @assertEqual(gap_invalid,st)
+    @assertEqual(0,computed)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,cache=cache,cache_hits=hits, &
+      max_new_evaluations=1,new_evaluations=computed,allowed_new_theta=4._dp)
+    @assertEqual(gap_unresolved,st)
+    @assertEqual(1,computed)
+    @assertEqual(2,hits)
+    ! Cached phases remain usable even when they differ from the allowed NEW phase.
+    call enclose_bloch_global_gap(a,t,3,gap,nev,st,cache=cache,cache_hits=hits, &
+      max_new_evaluations=1,new_evaluations=computed,allowed_new_theta=.125_dp)
+    @assertEqual(gap_unresolved,st)
+    @assertEqual(0,computed)
+    @assertEqual(3,hits)
+  end subroutine
+
+  @test
+  subroutine test_global_new_solve_limit_and_zero_solve_replay()
+    type(bloch_gap_cache_t)::cache
+    complex(dp)::a(1,1),t(1,1)
+    type(real_interval_t)::gap
+    integer::status,nev,hits,computed
+    a=cmplx(1.01_dp,0._dp,dp);t=cmplx(.5_dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,status,cache=cache, &
+      max_new_evaluations=0,new_evaluations=computed)
+    @assertEqual(gap_unresolved,status)
+    @assertEqual(0,computed)
+    @assertFalse(interval_ok(gap))
+    call enclose_bloch_global_gap(a,t,3,gap,nev,status,cache=cache, &
+      max_new_evaluations=2,new_evaluations=computed)
+    @assertEqual(gap_unresolved,status)
+    @assertEqual(2,computed)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,status,cache=cache,cache_hits=hits, &
+      max_new_evaluations=1,new_evaluations=computed)
+    @assertEqual(gap_unresolved,status)
+    @assertEqual(2,hits)
+    @assertEqual(1,computed)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,status,cache=cache,cache_hits=hits, &
+      max_new_evaluations=0,new_evaluations=computed)
+    @assertEqual(gap_unresolved,status)
+    @assertEqual(3,hits)
+    @assertEqual(0,computed)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,status,max_new_evaluations=-1,new_evaluations=computed)
+    @assertEqual(1,status)
+    @assertEqual(0,computed)
+  end subroutine
+
+  @test
+  subroutine test_global_cache_export_is_exact_independent_and_used_only()
+    type(bloch_gap_cache_t)::cache
+    complex(dp)::a(1,1),t(1,1)
+    complex(dp),allocatable::saved_a(:,:),saved_t(:,:)
+    real(dp),allocatable::theta(:)
+    type(real_interval_t),allocatable::values(:)
+    type(real_interval_t)::gap,point
+    integer::status,nev,hits,j
+    call export_bloch_gap_cache(cache,saved_a,saved_t,theta,values,status)
+    @assertEqual(1,status)
+    @assertFalse(allocated(saved_a).or.allocated(saved_t).or.allocated(theta).or.allocated(values))
+    a=cmplx(1.01_dp,0._dp,dp);t=cmplx(.5_dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,status,cache=cache)
+    @assertEqual(gap_unresolved,status)
+    call export_bloch_gap_cache(cache,saved_a,saved_t,theta,values,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(all(saved_a==a).and.all(saved_t==t))
+    @assertEqual(3,size(theta))
+    @assertEqual(3,size(values))
+    @assertTrue(all(theta==[-4._dp,0._dp,4._dp]))
+    do j=1,size(theta)
+      call enclose_bloch_point_gap(a,t,theta(j),point,status)
+      @assertEqual(gap_success,status)
+      @assertEqual(point%lo,values(j)%lo,tolerance=0._dp)
+      @assertEqual(point%hi,values(j)%hi,tolerance=0._dp)
+    enddo
+    ! Mutating exported arrays cannot install forged data in the opaque cache.
+    saved_a=0;saved_t=0;theta=99;values=real_interval_t(99._dp,99._dp)
+    call enclose_bloch_global_gap(a,t,3,gap,nev,status,cache=cache,cache_hits=hits)
+    @assertEqual(gap_unresolved,status)
+    @assertEqual(3,hits)
+    call export_bloch_gap_cache(cache,saved_a,saved_t,theta,values,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(all(saved_a==a).and.all(saved_t==t))
+    @assertTrue(all(theta==[-4._dp,0._dp,4._dp]))
+    @assertTrue(all(values%hi<99._dp))
+  end subroutine
+
+  @test
+  subroutine test_global_cache_reuses_only_same_operator_points()
+    type(bloch_gap_cache_t)::cache
+    type(real_interval_t)::plain,replayed
+    complex(dp)::a(1,1),t(1,1)
+    integer::status,nev,hits,plain_nev
+    a=cmplx(1.01_dp,0._dp,dp);t=cmplx(.5_dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,3,replayed,nev,status,cache=cache,cache_hits=hits)
+    @assertEqual(gap_unresolved,status)
+    @assertEqual(0,hits)
+    call enclose_bloch_global_gap(a,t,40,replayed,nev,status,cache=cache,cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(3,hits)
+    call enclose_bloch_global_gap(a,t,40,plain,plain_nev,status)
+    @assertEqual(gap_success,status)
+    @assertEqual(plain_nev,nev)
+    @assertEqual(plain%lo,replayed%lo,tolerance=0._dp)
+    @assertEqual(plain%hi,replayed%hi,tolerance=0._dp)
+    call enclose_bloch_global_gap(a,t,40,replayed,nev,status,cache=cache,cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(nev,hits)
+    ! A different operator cannot reuse any previous enclosure.
+    a=cmplx(2._dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,40,replayed,nev,status,cache=cache,cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(0,hits)
+    t=cmplx(0._dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,3,replayed,nev,status,cache=cache,cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(0,hits)
+    call enclose_bloch_global_gap(a,t,3,replayed,nev,status,cache=cache,cache_hits=hits)
+    @assertEqual(gap_success,status)
+    @assertEqual(1,hits)
+  end subroutine
+
+  subroutine record_global_sample(theta,point_gap,evaluation)
+    real(dp),intent(in)::theta
+    type(real_interval_t),intent(in)::point_gap
+    integer,intent(in)::evaluation
+    sample_count=sample_count+1
+    sample_valid=sample_valid.and.evaluation==sample_count.and.interval_ok(point_gap)
+    sample_valid=sample_valid.and.point_gap%lo>=0._dp.and.abs(theta)<=4._dp
+    if(sample_count<=64)then
+      sample_angles(sample_count)=theta;sample_gaps(sample_count)=point_gap
+    endif
+  end subroutine
+
+  @test
+  subroutine test_global_progress_preserves_completed_and_unresolved_results()
+    complex(dp)::a(1,1),t(1,1)
+    type(real_interval_t)::plain,observed,point
+    integer::status,plain_status,nev,observed_nev,j
+    a=cmplx(1.01_dp,0._dp,dp);t=cmplx(.5_dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,40,plain,nev,plain_status)
+    sample_count=0;sample_valid=.true.
+    call enclose_bloch_global_gap(a,t,40,observed,observed_nev,status,record_global_sample)
+    @assertEqual(gap_success,status)
+    @assertEqual(plain_status,status)
+    @assertEqual(nev,observed_nev)
+    @assertEqual(observed_nev,sample_count)
+    @assertTrue(sample_valid)
+    @assertTrue(all(sample_angles(1:3)==[-4._dp,0._dp,4._dp]))
+    @assertEqual(plain%lo,observed%lo,tolerance=0._dp)
+    @assertEqual(plain%hi,observed%hi,tolerance=0._dp)
+    ! Each reported sample is independently the unchanged point enclosure.
+    do j=1,sample_count
+      call enclose_bloch_point_gap(a,t,sample_angles(j),point,status)
+      @assertEqual(gap_success,status)
+      @assertEqual(point%lo,sample_gaps(j)%lo,tolerance=0._dp)
+      @assertEqual(point%hi,sample_gaps(j)%hi,tolerance=0._dp)
+    enddo
+    sample_count=0
+    call enclose_bloch_global_gap(a,t,3,observed,observed_nev,status,record_global_sample)
+    @assertEqual(gap_unresolved,status)
+    @assertEqual(3,sample_count)
+    @assertFalse(interval_ok(observed))
+    sample_count=0
+    call enclose_bloch_global_gap(a,t,2,observed,observed_nev,status,record_global_sample)
+    @assertEqual(0,sample_count)
+    ! Constant branch reports its sole successful sample.
+    t=cmplx(0._dp,0._dp,dp)
+    call enclose_bloch_global_gap(a,t,3,observed,observed_nev,status,record_global_sample)
+    @assertEqual(gap_success,status)
+    @assertEqual(1,sample_count)
+  end subroutine
+
+  subroutine record_point_progress(stage)
+    integer,intent(in)::stage
+    progress_count=progress_count+1
+    if(progress_count<=3)progress_stages(progress_count)=stage
+  end subroutine
+
+  @test
+  subroutine test_point_progress_preserves_result_and_fails_without_events()
+    complex(dp)::a(2,2),t(2,2)
+    type(real_interval_t)::plain,observed
+    integer::status
+    a=cmplx(0._dp,0._dp,dp);t=a;a(1,1)=2;a(2,2)=3
+    t(1,2)=cmplx(.1_dp,.2_dp,dp)
+    call enclose_bloch_point_gap(a,t,.7_dp,plain,status)
+    @assertEqual(gap_success,status)
+    progress_count=0;progress_stages=0
+    call enclose_bloch_point_gap(a,t,.7_dp,observed,status,record_point_progress)
+    @assertEqual(gap_success,status)
+    @assertEqual(plain%lo,observed%lo,tolerance=0._dp)
+    @assertEqual(plain%hi,observed%hi,tolerance=0._dp)
+    @assertEqual(3,progress_count)
+    @assertTrue(all(progress_stages==[1,2,3]))
+    progress_count=0
+    call enclose_bloch_point_gap(a,t,9._dp,observed,status,record_point_progress)
+    @assertNotEqual(gap_success,status)
+    @assertEqual(0,progress_count)
+  end subroutine
+
+  @test
+  subroutine test_exact_diagonal_and_singular_matrix()
+    complex(dp) :: h(2,2), v(2,2)
+    real(dp) :: lam(2)
+    type(real_interval_t) :: gap
+    integer :: status
+    h=cmplx(0.0_dp,0.0_dp,dp); v=h
+    h(1,1)=2; h(2,2)=4; v(1,1)=1; v(2,2)=1; lam=[2.0_dp,4.0_dp]
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(0,status)
+    @assertTrue(interval_ok(gap))
+    @assertTrue(gap%lo<=2.0_dp .and. gap%hi>=2.0_dp)
+    @assertTrue(gap%hi<2.1_dp)
+    h(1,1)=0; lam=[0.0_dp,4.0_dp]
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(0,status)
+    @assertTrue(gap%lo<=0.0_dp .and. gap%hi>=0.0_dp)
+  end subroutine
+
+  @test
+  subroutine test_extreme_scales_against_quad_reference()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: h(2,2), v(2,2)
+    real(dp) :: lam(2), scale
+    real(qp) :: exact_gap
+    type(real_interval_t) :: gap
+    integer :: status, j
+    v=cmplx(0.0_dp,0.0_dp,dp); v(1,1)=1; v(2,2)=1
+    do j=1,2
+      if(j==1)then
+        scale=1.0e300_dp
+      else
+        scale=1.0e-300_dp
+      end if
+      h=cmplx(0.0_dp,0.0_dp,dp); h(1,1)=2.0_dp*scale; h(2,2)=4.0_dp*scale
+      lam=[2.0_dp*scale,4.0_dp*scale]
+      call enclose_minimum_singular_value(h,lam,v,gap,status)
+      @assertEqual(0,status)
+      exact_gap=2.0_qp*real(scale,qp)
+      @assertTrue(real(gap%lo,qp)<=exact_gap .and. real(gap%hi,qp)>=exact_gap)
+    end do
+  end subroutine
+
+  @test
+  subroutine test_subnormal_gap_and_unrepresentable_upper_fail_closed()
+    complex(dp) :: h(2,2), v(2,2), h1(1,1), v1(1,1)
+    real(dp) :: lam(2), lam1(1), tiny_sub
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    type(real_interval_t) :: gap
+    integer :: status
+    tiny_sub=ieee_next_after(0.0_dp,ieee_value(0.0_dp,ieee_positive_inf))
+    h=cmplx(0.0_dp,0.0_dp,dp); h(1,1)=tiny_sub; h(2,2)=1.0_dp
+    v=cmplx(0.0_dp,0.0_dp,dp); v(1,1)=1; v(2,2)=1; lam=[tiny_sub,1.0_dp]
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(0,status)
+    @assertTrue(real(gap%lo,qp)<=real(tiny_sub,qp) .and. real(gap%hi,qp)>=real(tiny_sub,qp))
+    h1(1,1)=cmplx(0.0_dp,0.0_dp,dp); v1(1,1)=cmplx(1.4_dp,0.0_dp,dp); lam1=[1.0e308_dp]
+    call enclose_minimum_singular_value(h1,lam1,v1,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+  end subroutine
+
+  @test
+  subroutine test_complex_unitary_basis_known_spectrum()
+    complex(dp) :: h(2,2), v(2,2)
+    real(dp) :: lam(2), q
+    type(real_interval_t) :: gap
+    integer :: status
+    q=1.0_dp/sqrt(2.0_dp)
+    v=cmplx(0.0_dp,0.0_dp,dp)
+    v(1,:)=[cmplx(q,0.0_dp,dp),cmplx(0.0_dp,q,dp)]
+    v(2,:)=[cmplx(0.0_dp,q,dp),cmplx(q,0.0_dp,dp)]
+    lam=[2.0_dp,4.0_dp]
+    h=cmplx(3.0_dp,0.0_dp,dp); h(1,2)=cmplx(0.0_dp,1.0_dp,dp); h(2,1)=conjg(h(1,2))
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(0,status)
+    @assertTrue(gap%lo<=2.0_dp .and. gap%hi>=2.0_dp)
+  end subroutine
+
+  @test
+  subroutine test_perturbed_diagonal_lambda_is_enclosed()
+    complex(dp) :: h(2,2), v(2,2)
+    real(dp) :: lam(2)
+    type(real_interval_t) :: gap
+    integer :: status
+    h=cmplx(0.0_dp,0.0_dp,dp); h(1,1)=2; h(2,2)=5
+    v=cmplx(0.0_dp,0.0_dp,dp); v(1,1)=1; v(2,2)=1
+    lam=[2.1_dp,4.9_dp]
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(0,status)
+    @assertTrue(gap%lo<=2.0_dp .and. gap%hi>=2.0_dp)
+    v(1,1)=1.01_dp
+    lam=[2.0_dp,5.0_dp]
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(0,status)
+    @assertTrue(gap%lo<=2.0_dp .and. gap%hi>=2.0_dp)
+  end subroutine
+
+  @test
+  subroutine test_bad_shape_nonfinite_and_nonorthogonal_inputs_fail_closed()
+    complex(dp) :: h(2,2), v(2,2), short_h(1,2)
+    real(dp) :: lam(2)
+    type(real_interval_t) :: gap
+    integer :: status
+    h=cmplx(0.0_dp,0.0_dp,dp); h(1,1)=2; h(2,2)=4
+    v=cmplx(0.0_dp,0.0_dp,dp); v(1,1)=1; v(2,2)=1; lam=[2.0_dp,4.0_dp]
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(0,status)
+    short_h=0
+    call enclose_minimum_singular_value(short_h,lam,v,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+    h(1,1)=cmplx(ieee_value(0.0_dp,ieee_quiet_nan),0.0_dp,dp)
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+    h(1,1)=2; v(1,1)=2
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertNotEqual(0,status)
+    @assertFalse(interval_ok(gap))
+  end subroutine
+  @test
+  subroutine test_lorentzian_cover_bounds_peak_between_samples()
+    type(real_interval_t)::samples(2),domain,cover
+    real(dp)::energies(2),e,rho
+    integer::status,i
+    energies=[-1.0_dp,1.0_dp]; domain=real_interval_t(-1.0_dp,1.0_dp)
+    samples=real_interval_t(0.5_dp,0.5_dp)
+    call enclose_lorentzian_sample_cover(energies,samples,domain,1.0_dp,cover,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(interval_ok(cover) .and. cover%hi>=1.0_dp .and. cover%lo<=0.5_dp)
+    do i=0,100
+      e=-1.0_dp+real(i,dp)/50.0_dp;rho=1.0_dp/(1.0_dp+e*e)
+      @assertTrue(cover%lo<=rho .and. cover%hi>=rho)
+    enddo
+  end subroutine
+
+  @test
+  subroutine test_lorentzian_cover_rejects_missing_endpoints_and_bad_samples()
+    type(real_interval_t)::samples(3),domain,cover
+    real(dp)::energies(3)
+    integer::status,k
+    do k=1,5
+      energies=[-1.0_dp,0.0_dp,1.0_dp];domain=real_interval_t(-1.0_dp,1.0_dp)
+      samples=real_interval_t(0.25_dp,1.0_dp)
+      if(k==1)domain%lo=-2.0_dp
+      if(k==2)energies(2)=energies(1)
+      if(k==3)samples(2)%lo=-1.0_dp
+      if(k==4)samples(3)=real_interval_t()
+      if(k==5)domain=real_interval_t()
+      call enclose_lorentzian_sample_cover(energies,samples,domain,1.0_dp,cover,status)
+      @assertTrue(status/=gap_success .and. .not.interval_ok(cover))
+    enddo
+    call enclose_lorentzian_sample_cover(energies,samples,real_interval_t(-1.0_dp,1.0_dp),0.0_dp,cover,status)
+    @assertTrue(status/=gap_success .and. .not.interval_ok(cover))
+  end subroutine
+
+  @test
+  subroutine test_lorentzian_cover_zero_and_overflow_fail_closed()
+    type(real_interval_t)::samples(2),domain,cover
+    real(dp)::energies(2)
+    integer::status
+    energies=[-1.0_dp,1.0_dp];domain=real_interval_t(-1.0_dp,1.0_dp)
+    samples=real_interval_t(0.0_dp,0.0_dp)
+    call enclose_lorentzian_sample_cover(energies,samples,domain,1.0_dp,cover,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(cover%lo==0.0_dp .and. cover%hi==0.0_dp)
+    samples=real_interval_t(1.0_dp,huge(1.0_dp))
+    call enclose_lorentzian_sample_cover(energies,samples,domain,tiny(1.0_dp),cover,status)
+    @assertTrue(status/=gap_success .and. .not.interval_ok(cover))
+  end subroutine
+  @test
+  subroutine test_point_cover_contains_off_center_lorentzian_peak()
+    type(real_interval_t)::domain,sample,cover
+    integer::status
+    domain=real_interval_t(-2.0_dp,3.0_dp);sample=real_interval_t(0.5_dp,0.5_dp)
+    ! K(E)=1/((E-1)^2+1): sample at zero=.5, interior peak at one=1.
+    call enclose_lorentzian_point_cover(0.0_dp,sample,domain,1.0_dp,cover,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(interval_ok(cover) .and. cover%lo<=1.0_dp/17.0_dp .and. cover%hi>=1.0_dp)
+    call enclose_lorentzian_point_cover(4.0_dp,sample,domain,1.0_dp,cover,status)
+    @assertTrue(status/=gap_success .and. .not.interval_ok(cover))
+    call enclose_lorentzian_point_cover(0.0_dp,real_interval_t(),domain,1.0_dp,cover,status)
+    @assertTrue(status/=gap_success .and. .not.interval_ok(cover))
+  end subroutine
+
+  @test
+  subroutine test_minimum_gap_complex_partial_tile_and_last_column()
+    integer,parameter::n=65
+    complex(dp)::v(n,n),h(n,n)
+    complex(dp),parameter::phase(4)=[(1._dp,0._dp),(0._dp,1._dp),(-1._dp,0._dp),(0._dp,-1._dp)]
+    real(dp)::lam(n),sign
+    type(real_interval_t)::gap
+    integer::i,j,k,status
+    ! Exact dyadic unitary: phased 64-state Hadamard plus isolated last state.
+    v=cmplx(0._dp,0._dp,dp);h=v
+    do j=1,64
+      do i=1,64
+        sign=1._dp
+        if(btest(popcnt(iand(i-1,j-1)),0))sign=-1._dp
+        v(i,j)=phase(mod(i-1,4)+1)*sign/8._dp
+      enddo
+    enddo
+    v(n,n)=1._dp
+    do j=1,n
+      lam(j)=real(j+1,dp)/4._dp
+      if(mod(j,2)==0)lam(j)=-lam(j)
+    enddo
+    lam(n)=.25_dp
+    do j=1,n
+      do i=1,n
+        do k=1,n
+          h(i,j)=h(i,j)+v(i,k)*lam(k)*conjg(v(j,k))
+        enddo
+      enddo
+    enddo
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(interval_ok(gap))
+    @assertTrue(gap%lo>0._dp.and.gap%lo<=.25_dp.and.gap%hi>=.25_dp)
+    ! Only the last, partial-tile column has reconstruction error.
+    h(n,n)=.3125_dp
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(gap_success,status)
+    @assertTrue(interval_ok(gap))
+    @assertTrue(gap%lo<=.3125_dp.and.gap%hi>=.3125_dp)
+    ! Only that same column now violates orthogonality: reject the whole bound.
+    v(n,n)=2._dp
+    call enclose_minimum_singular_value(h,lam,v,gap,status)
+    @assertEqual(gap_arithmetic,status)
+    @assertFalse(interval_ok(gap))
+  end subroutine
+end module

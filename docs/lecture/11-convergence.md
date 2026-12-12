@@ -418,28 +418,29 @@ wire edge.
 
 ### 11.5.5 G-factor convergence requirements
 
-The Landau g-factor (Chapter 5) is computed via second-order Lowdin
-partitioning, which involves matrix elements of the spin operator between the
-state of interest and all other states. The g-factor is therefore a
-**second-order quantity** -- it depends on the product of two wavefunction
-matrix elements and is more sensitive to numerical error than the eigenvalues
-themselves.
+The g-factor (Chapter 5) is computed via second-order Löwdin partitioning in a
+certified two-state Kramers target. It uses raw $M_\alpha=dH/dk_\alpha$ or the
+explicit wire commutator/`g3` adapter, and the complete orthogonal complement.
+It is therefore a **second-order quantity** and is more sensitive to numerical
+error than eigenvalues themselves.
 
 Convergence requirements for g-factor calculations:
 
-- Use a finer grid than for band structure alone (typically $\Delta z \le 0.5$
-  A for QW, $\Delta x, \Delta y \le 1$ A for wire).
-- FD order 4 or higher is recommended.
-- The energy denominator in the Lowdin sum must be resolved: states that are
-  nearly degenerate with the target state contribute large terms that are
-  sensitive to small eigenvalue errors. In broken-gap systems, this can require
-  $\Delta z \le 0.25$ A for convergence of the g-factor to within 1%.
+- Every row must carry `status=certified`, `solver_complete=true`, and
+  `complete_complement=true`; a partial window is not convergence evidence.
+- The physical CB/VB target ordinal, pair spread, character weights, and
+  Kramers/covariance residuals must remain within their configured gates across
+  the ladder.
+- The raw operator adapter, units, matrix representation, and all three signed
+  components must be recorded for every row.
+- Near-zero Löwdin denominators are hard failures, not terms to skip. Refining
+  a grid cannot convert an unresolved target or incomplete spectrum into a
+  certified result.
 
-A practical test: compute the g-factor at two grid densities and verify that
-the change is within the desired tolerance. The g-factor typically converges
-more slowly than the eigenvalue because it involves differences of large
-numbers (the inter-band contributions to $\Delta g$ are typically 10--100$\times$
-larger than the final $g^*$ value).
+A practical test is the accepted cross-geometry matrix: compare all three
+components and target metadata across QW and equal-width wire resolution rows.
+The physical-width wire ladder and the homogeneous-QW bulk-limit sweep are
+benchmark evidence, not universal confinement laws.
 
 ### 11.5.6 Convergence checklist
 
@@ -457,13 +458,13 @@ Before reporting numerical results from this code, verify the following:
    calculations, start with order 2 and increase to 4 if grid refinement is
    prohibitively expensive.
 
-4. **Number of eigenvalues:** Request enough states (`num_cb`, `num_vb`) to
-   include all states in the energy range of interest, plus a safety margin.
-   Missing eigenvalues corrupt the g-factor calculation via the Lowdin sum.
+4. **Spectrum completeness:** Use a full-spectrum solve or an explicit
+   accepted completeness certificate. Missing eigenvalues corrupt the g-factor
+   calculation via the Löwdin sum and must hard-stop the claim.
 
-5. **State identification:** In broken-gap or strongly coupled systems, verify
-   that the state labeling is consistent across grid refinements by checking
-   the band character (`parts.dat`), not just the eigenvalue magnitude.
+5. **State identification:** In broken-gap or strongly coupled systems, compare
+   the certified physical ordinal, CB/VB character weights, pair spread, and
+   Kramers closure—not just eigenvalue magnitude or a positional index.
 
 6. **GCI uncertainty:** For publishable results, report the GCI alongside each
    benchmark number. A GCI below 1% indicates the discretization uncertainty
@@ -478,7 +479,7 @@ Before reporting numerical results from this code, verify the following:
 | $\Delta z$ | Primary accuracy control | 0.5--2 A for QW, 1--2 A per direction for wire |
 | FD order | Accuracy per grid point | 2 for exploration, 4 for production, 6--8 for reference |
 | Domain size | Boundary modeling error | Extend 3--5 decay lengths beyond confinement |
-| `num_cb`/`num_vb` | Completeness of eigenvalue spectrum | Include 2--4 extra states beyond the target |
+| `num_cb`/`num_vb` | Completeness of eigenvalue spectrum | Use a full-spectrum solve or an explicit completeness certificate |
 | Wire $N_x \times N_y$ | 2D memory and time | Minimize by using higher FD order instead of finer grid |
 
 The convergence behavior of the 8-band k.p method is more complex than the
@@ -506,11 +507,23 @@ python3 scripts/lecture_11_convergence.py
 
 ### Code-Output Anchors
 
-Running `convergence_qw_gaas.toml` produces:
+Running `lecture_11_convergence.py` generates the QW grid and FD-order fixtures and produces:
 - **QW grid convergence rate**: 1.66 (within 0.5 of theoretical order 2)
 - **Richardson extrapolation**: agrees with FD-8 result
 
 ![Overlay plot](figures/lecture_11_grid_convergence.png)
+
+### Evidence status
+
+`A11-FD-ORDER` and `A11-GRID` are numerically certified by the existing
+convergence gates; their rates are empirical for the named fixtures and
+interfaces. The g-factor requirements in this chapter are `A11-GFACTOR`
+benchmark-only cross-reference material owned by the Chapter 05 certification
+matrix; grid refinement cannot turn an incomplete or unresolved g-factor case
+into certified evidence.
+
+See the [applied evidence ledger](evidence/applied-bandstructure.md) for
+stable fixture, backend, and artifact provenance.
 
 ---
 

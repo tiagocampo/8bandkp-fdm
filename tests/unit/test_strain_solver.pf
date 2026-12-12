@@ -226,6 +226,56 @@ contains
 
 
   @test
+  subroutine test_strain_result_six_components_allocation_and_free()
+    ! Allocate all 6 strain_result components, verify values, and free.
+
+    type(strain_result) :: s
+    integer :: n, i
+
+    n = 10
+    allocate(s%eps_xx(n), s%eps_yy(n), s%eps_zz(n), &
+             s%eps_xy(n), s%eps_xz(n), s%eps_yz(n))
+
+    do i = 1, n
+      s%eps_xx(i) = 0.01_dp * real(i, kind=dp)
+      s%eps_yy(i) = 0.02_dp * real(i, kind=dp)
+      s%eps_zz(i) = 0.03_dp * real(i, kind=dp)
+      s%eps_xy(i) = 0.04_dp * real(i, kind=dp)
+      s%eps_xz(i) = 0.05_dp * real(i, kind=dp)
+      s%eps_yz(i) = 0.06_dp * real(i, kind=dp)
+    end do
+
+    ! Verify allocation and values
+    @assertTrue(allocated(s%eps_xx), message="eps_xx allocated")
+    @assertTrue(allocated(s%eps_yy), message="eps_yy allocated")
+    @assertTrue(allocated(s%eps_zz), message="eps_zz allocated")
+    @assertTrue(allocated(s%eps_xy), message="eps_xy allocated")
+    @assertTrue(allocated(s%eps_xz), message="eps_xz allocated")
+    @assertTrue(allocated(s%eps_yz), message="eps_yz allocated")
+
+    do i = 1, n
+      @assertEqual(0.01_dp * real(i, kind=dp), s%eps_xx(i), tolerance=1.0e-15_dp)
+      @assertEqual(0.02_dp * real(i, kind=dp), s%eps_yy(i), tolerance=1.0e-15_dp)
+      @assertEqual(0.03_dp * real(i, kind=dp), s%eps_zz(i), tolerance=1.0e-15_dp)
+      @assertEqual(0.04_dp * real(i, kind=dp), s%eps_xy(i), tolerance=1.0e-15_dp)
+      @assertEqual(0.05_dp * real(i, kind=dp), s%eps_xz(i), tolerance=1.0e-15_dp)
+      @assertEqual(0.06_dp * real(i, kind=dp), s%eps_yz(i), tolerance=1.0e-15_dp)
+    end do
+
+    call strain_result_free(s)
+
+    ! Verify deallocated after free
+    @assertFalse(allocated(s%eps_xx), message="eps_xx deallocated")
+    @assertFalse(allocated(s%eps_yy), message="eps_yy deallocated")
+    @assertFalse(allocated(s%eps_zz), message="eps_zz deallocated")
+    @assertFalse(allocated(s%eps_xy), message="eps_xy deallocated")
+    @assertFalse(allocated(s%eps_xz), message="eps_xz deallocated")
+    @assertFalse(allocated(s%eps_yz), message="eps_yz deallocated")
+
+  end subroutine test_strain_result_six_components_allocation_and_free
+
+
+  @test
   subroutine test_strain_wire_biaxial()
     ! Wire plane-strain PDE: InAs square core in GaAs substrate.
     ! Uses grid_init_rect for a fully-active rectangular grid.
@@ -289,7 +339,8 @@ contains
       strain_out)
 
     ! ================================================================
-    ! Assertion 1: eps_yy and eps_zz are non-zero at interior InAs points
+    ! Assertion 1: eps_xx and eps_yy are non-zero at interior InAs points;
+    ! eps_zz matches fixed axial strain; eps_xz and eps_yz are zero.
     ! ================================================================
     max_strain = 0.0_dp
     n_core_active = 0
@@ -303,8 +354,11 @@ contains
         if (abs(x_coord - cx) > 0.5_dp * core_half .or. &
             abs(y_coord - cy) > 0.5_dp * core_half) cycle
         n_core_active = n_core_active + 1
+        max_strain = max(max_strain, abs(strain_out%eps_xx(ij)))
         max_strain = max(max_strain, abs(strain_out%eps_yy(ij)))
-        max_strain = max(max_strain, abs(strain_out%eps_zz(ij)))
+        @assertEqual((a0_ref - params(1)%a0)/params(1)%a0, strain_out%eps_zz(ij), tolerance=1.0e-12_dp)
+        @assertEqual(0.0_dp, strain_out%eps_xz(ij), tolerance=1.0e-15_dp)
+        @assertEqual(0.0_dp, strain_out%eps_yz(ij), tolerance=1.0e-15_dp)
       end do
     end do
     @assertTrue(n_core_active > 0, message="Found active InAs core points")
@@ -334,7 +388,7 @@ contains
     @assertTrue(tr_eps < 0.0_dp, message="Hydrostatic compression (Tr<0) in InAs core")
 
     ! ================================================================
-    ! Assertion 3: eps_yy and eps_zz are continuous across interface
+    ! Assertion 3: eps_xx and eps_yy are continuous across interface
     ! With a square core aligned with the grid, the interface is a
     ! straight line. Displacement continuity makes the strain (gradient
     ! of displacement) approximately continuous, modulo finite-difference
@@ -350,9 +404,9 @@ contains
           mid = (iy - 1) * nx + (ix + 1)
           if (grid%material_id(ij) /= grid%material_id(mid)) then
             jump_max = max(jump_max, &
-              abs(strain_out%eps_yy(ij) - strain_out%eps_yy(mid)))
+              abs(strain_out%eps_xx(ij) - strain_out%eps_xx(mid)))
             jump_max = max(jump_max, &
-              abs(strain_out%eps_zz(ij) - strain_out%eps_zz(mid)))
+              abs(strain_out%eps_yy(ij) - strain_out%eps_yy(mid)))
           end if
         end if
 
@@ -361,9 +415,9 @@ contains
           mid = iy * nx + ix
           if (grid%material_id(ij) /= grid%material_id(mid)) then
             jump_max = max(jump_max, &
-              abs(strain_out%eps_yy(ij) - strain_out%eps_yy(mid)))
+              abs(strain_out%eps_xx(ij) - strain_out%eps_xx(mid)))
             jump_max = max(jump_max, &
-              abs(strain_out%eps_zz(ij) - strain_out%eps_zz(mid)))
+              abs(strain_out%eps_yy(ij) - strain_out%eps_yy(mid)))
           end if
         end if
       end do
@@ -373,7 +427,7 @@ contains
     ! the displacement field has a gradient discontinuity at the material
     ! interface (different elastic constants), so the computed strain
     ! will show a jump. Allow jump up to the core strain magnitude.
-    @assertTrue(jump_max < 1.0_dp * max_strain, message="eps_yy/eps_zz bounded across interface")
+    @assertTrue(jump_max < 1.0_dp * max_strain, message="eps_xx/eps_yy bounded across interface")
 
     ! ================================================================
     ! Assertion 4: Strain decays near the boundary of the domain.
@@ -391,8 +445,8 @@ contains
         if (abs(x_coord - cx) < 0.7_dp * 0.5_dp * Lx .and. &
             abs(y_coord - cy) < 0.7_dp * 0.5_dp * Ly) cycle
         n_boundary_active = n_boundary_active + 1
+        boundary_strain = max(boundary_strain, abs(strain_out%eps_xx(ij)))
         boundary_strain = max(boundary_strain, abs(strain_out%eps_yy(ij)))
-        boundary_strain = max(boundary_strain, abs(strain_out%eps_zz(ij)))
       end do
     end do
     @assertTrue(n_boundary_active > 0, message="Found GaAs boundary points")
@@ -403,6 +457,225 @@ contains
     call grid_free(grid)
 
   end subroutine test_strain_wire_biaxial
+
+
+  @test
+  subroutine test_compute_strain_wire_tensor_assignment()
+    ! Verify compute_strain_wire allocates and sets all 6 tensor components
+    ! with correct physical coordinates (x-y in-plane, z axial).
+    use strain_pde, only: compute_strain_wire
+
+    integer, parameter :: nx = 20, ny = 20
+    real(kind=dp), parameter :: Lx = 100.0_dp, Ly = 100.0_dp
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(2)
+    character(len=255) :: materials(2)
+    type(strain_result) :: strain_out
+    real(kind=dp) :: a0_ref, dx, dy, expected_val
+    integer :: ix, iy, ij, mid
+    integer :: mat_2d(nx, ny)
+
+    dx = Lx / real(nx, kind=dp)
+    dy = Ly / real(ny, kind=dp)
+
+    materials(1) = "InAs"
+    materials(2) = "GaAs"
+    call paramDatabase(materials, 2, params)
+    a0_ref = params(2)%a0  ! GaAs reference
+
+    do iy = 1, ny
+      do ix = 1, nx
+        if (ix >= 8 .and. ix <= 13 .and. iy >= 8 .and. iy <= 13) then
+          mat_2d(ix, iy) = 1  ! InAs core
+        else
+          mat_2d(ix, iy) = 2  ! GaAs cladding
+        end if
+      end do
+    end do
+
+    call grid_init_rect(grid, nx, ny, dx, dy, mat_2d)
+
+    call compute_strain_wire(grid, params, grid%material_id, a0_ref, strain_out)
+
+    ! Verify all 6 components are allocated and have size ngrid = nx * ny
+    @assertTrue(allocated(strain_out%eps_xx), message="eps_xx allocated")
+    @assertTrue(allocated(strain_out%eps_yy), message="eps_yy allocated")
+    @assertTrue(allocated(strain_out%eps_zz), message="eps_zz allocated")
+    @assertTrue(allocated(strain_out%eps_xy), message="eps_xy allocated")
+    @assertTrue(allocated(strain_out%eps_xz), message="eps_xz allocated")
+    @assertTrue(allocated(strain_out%eps_yz), message="eps_yz allocated")
+
+    @assertEqual(nx * ny, size(strain_out%eps_xx), message="eps_xx size")
+    @assertEqual(nx * ny, size(strain_out%eps_yy), message="eps_yy size")
+    @assertEqual(nx * ny, size(strain_out%eps_zz), message="eps_zz size")
+    @assertEqual(nx * ny, size(strain_out%eps_xy), message="eps_xy size")
+    @assertEqual(nx * ny, size(strain_out%eps_xz), message="eps_xz size")
+    @assertEqual(nx * ny, size(strain_out%eps_yz), message="eps_yz size")
+
+    ! Check tensor values
+    do ij = 1, nx * ny
+      mid = grid%material_id(ij)
+      expected_val = (a0_ref - params(mid)%a0) / params(mid)%a0
+      ! eps_zz must match prescribed axial mismatch (a0_ref - a0) / a0
+      @assertEqual(expected_val, strain_out%eps_zz(ij), tolerance=1.0e-12_dp)
+      ! eps_xz and eps_yz must be identically zero
+      @assertEqual(0.0_dp, strain_out%eps_xz(ij), tolerance=1.0e-15_dp)
+      @assertEqual(0.0_dp, strain_out%eps_yz(ij), tolerance=1.0e-15_dp)
+    end do
+
+    ! Core InAs point (10, 10): eps_xx and eps_yy must be non-zero
+    ij = (10 - 1) * nx + 10
+    @assertTrue(abs(strain_out%eps_xx(ij)) > 1.0e-6_dp, message="Core eps_xx non-zero")
+    @assertTrue(abs(strain_out%eps_yy(ij)) > 1.0e-6_dp, message="Core eps_yy non-zero")
+
+    call strain_result_free(strain_out)
+    call grid_free(grid)
+  end subroutine test_compute_strain_wire_tensor_assignment
+
+
+  @test
+  subroutine test_periodic_composition_sets_total_axial_strain()
+    use strain_pde, only: compute_strain_wire
+
+    integer, parameter :: nx = 12, ny = 7
+    real(kind=dp), parameter :: pi = acos(-1.0_dp)
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    character(len=255) :: materials(1)
+    type(strain_result) :: strain_out
+    real(kind=dp) :: composition(nx * ny)
+    integer :: ix, iy, ij
+    integer :: mat_2d(nx, ny)
+
+    materials(1) = "GaAs"
+    call paramDatabase(materials, 1, params)
+    mat_2d = 1
+    call grid_init_rect(grid, nx, ny, 1.0_dp, 1.0_dp, mat_2d)
+
+    do iy = 1, ny
+      do ix = 1, nx
+        ij = (iy - 1) * nx + ix
+        composition(ij) = 0.01_dp * sin(2.0_dp * pi * real(ix - 1, dp) / real(nx, dp))
+      end do
+    end do
+
+    call compute_strain_wire(grid, params, grid%material_id, params(1)%a0, &
+      strain_out, eps_composition=composition, periodic_x=.true.)
+
+    do ij = 1, nx * ny
+      @assertEqual(-composition(ij), strain_out%eps_zz(ij), tolerance=1.0e-12_dp)
+    end do
+    @assertTrue(maxval(abs(strain_out%eps_xx)) > 1.0e-6_dp, message="composition eigenstrain drives in-plane relaxation")
+
+    call strain_result_free(strain_out)
+    call grid_free(grid)
+  end subroutine test_periodic_composition_sets_total_axial_strain
+
+
+  @test
+  subroutine test_periodic_composition_has_free_y_traction()
+    use strain_pde, only: compute_strain_wire
+
+    integer, parameter :: nx = 24, ny = 13
+    real(kind=dp), parameter :: pi = acos(-1.0_dp)
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    character(len=255) :: materials(1)
+    type(strain_result) :: strain_out
+    real(kind=dp) :: composition(nx * ny), sigma_yy, sigma_xy
+    real(kind=dp) :: max_traction, stress_scale
+    integer :: ix, iy, ij
+    integer :: mat_2d(nx, ny)
+
+    materials(1) = "GaAs"
+    call paramDatabase(materials, 1, params)
+    mat_2d = 1
+    call grid_init_rect(grid, nx, ny, 1.0_dp, 1.0_dp, mat_2d)
+
+    do iy = 1, ny
+      do ix = 1, nx
+        ij = (iy - 1) * nx + ix
+        composition(ij) = 0.01_dp * sin(2.0_dp * pi * real(ix - 1, dp) / real(nx, dp))
+      end do
+    end do
+
+    call compute_strain_wire(grid, params, grid%material_id, params(1)%a0, &
+      strain_out, eps_composition=composition, periodic_x=.true.)
+
+    max_traction = 0.0_dp
+    do iy = 1, ny, ny - 1
+      do ix = 1, nx
+        ij = (iy - 1) * nx + ix
+        sigma_yy = params(1)%C12 * (strain_out%eps_xx(ij) + composition(ij)) + &
+          params(1)%C11 * (strain_out%eps_yy(ij) + composition(ij))
+        sigma_xy = 2.0_dp * params(1)%C44 * strain_out%eps_xy(ij)
+        max_traction = max(max_traction, abs(sigma_yy), abs(sigma_xy))
+      end do
+    end do
+    stress_scale = (params(1)%C11 + params(1)%C12) * maxval(abs(composition))
+    @assertTrue(max_traction < 0.12_dp * stress_scale, message="periodic strip has free y traction")
+
+    call strain_result_free(strain_out)
+    call grid_free(grid)
+  end subroutine test_periodic_composition_has_free_y_traction
+
+
+  @test
+  subroutine test_periodic_composition_is_cyclic_shift_invariant()
+    use strain_pde, only: compute_strain_wire
+
+    integer, parameter :: nx = 18, ny = 9, shift = 3
+    real(kind=dp), parameter :: pi = acos(-1.0_dp)
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    character(len=255) :: materials(1)
+    type(strain_result) :: base, shifted
+    real(kind=dp) :: composition(nx * ny), shifted_composition(nx * ny)
+    real(kind=dp) :: max_error
+    integer :: ix, iy, ij, source_ij
+    integer :: mat_2d(nx, ny)
+
+    materials(1) = "GaAs"
+    call paramDatabase(materials, 1, params)
+    mat_2d = 1
+    call grid_init_rect(grid, nx, ny, 1.0_dp, 1.0_dp, mat_2d)
+
+    do iy = 1, ny
+      do ix = 1, nx
+        ij = (iy - 1) * nx + ix
+        composition(ij) = 0.01_dp * sin(2.0_dp * pi * real(ix - 1, dp) / real(nx, dp))
+      end do
+    end do
+    do iy = 1, ny
+      do ix = 1, nx
+        ij = (iy - 1) * nx + ix
+        source_ij = (iy - 1) * nx + modulo(ix - 1 - shift, nx) + 1
+        shifted_composition(ij) = composition(source_ij)
+      end do
+    end do
+
+    call compute_strain_wire(grid, params, grid%material_id, params(1)%a0, &
+      base, eps_composition=composition, periodic_x=.true.)
+    call compute_strain_wire(grid, params, grid%material_id, params(1)%a0, &
+      shifted, eps_composition=shifted_composition, periodic_x=.true.)
+
+    max_error = 0.0_dp
+    do iy = 1, ny
+      do ix = 1, nx
+        ij = (iy - 1) * nx + ix
+        source_ij = (iy - 1) * nx + modulo(ix - 1 - shift, nx) + 1
+        max_error = max(max_error, abs(shifted%eps_xx(ij) - base%eps_xx(source_ij)))
+        max_error = max(max_error, abs(shifted%eps_yy(ij) - base%eps_yy(source_ij)))
+        max_error = max(max_error, abs(shifted%eps_xy(ij) - base%eps_xy(source_ij)))
+        max_error = max(max_error, abs(shifted%eps_zz(ij) - base%eps_zz(source_ij)))
+      end do
+    end do
+    @assertTrue(max_error < 1.0e-10_dp, message="strain is independent of the translation gauge pin")
+
+    call strain_result_free(base)
+    call strain_result_free(shifted)
+    call grid_free(grid)
+  end subroutine test_periodic_composition_is_cyclic_shift_invariant
 
 
   @test
@@ -436,8 +709,8 @@ contains
     grid%material_id = 1
 
     ! Allocate strain arrays with known biaxial values
-    allocate(strain_out%eps_xx(ny), strain_out%eps_yy(ny))
-    allocate(strain_out%eps_zz(ny), strain_out%eps_yz(ny))
+    allocate(strain_out%eps_xx(ny), strain_out%eps_yy(ny), strain_out%eps_zz(ny))
+    allocate(strain_out%eps_xy(ny), strain_out%eps_xz(ny), strain_out%eps_yz(ny))
 
     eps_xx_val = 0.01_dp
     eps_zz_val = -0.005_dp
@@ -445,6 +718,8 @@ contains
     strain_out%eps_xx = eps_xx_val
     strain_out%eps_yy = eps_xx_val  ! biaxial: eps_yy = eps_xx
     strain_out%eps_zz = eps_zz_val
+    strain_out%eps_xy = 0.0_dp
+    strain_out%eps_xz = 0.0_dp
     strain_out%eps_yz = 0.0_dp
 
     ! Expected values
@@ -755,5 +1030,195 @@ contains
       @assertEqual(expected_ratio, ratio, tolerance=1.0e-14_dp)
     end do
   end subroutine test_zeeman_table_matches_compute_zeeman_vz
+
+
+  @test
+  subroutine test_wire_heterostructure_bir_pikus_shifts()
+    ! Physical validation test: InAs core in GaAs cladding quantum wire.
+    ! Verifies that compute_bir_pikus_blocks correctly consumes all 6 strain components
+    ! from compute_strain_wire to produce physically sound energy shifts:
+    ! 1. InAs core under compressive axial mismatch (eps_zz < 0) has Tr(eps) < 0.
+    ! 2. Hydrostatic CB shift delta_Ec > 0 in InAs core (ac < 0, Tr(eps) < 0).
+    ! 3. Out-of-plane shear Bir-Pikus block S_eps is zero because eps_xz = eps_yz = 0.
+    ! 4. In-plane shear R_eps correctly couples eps_xx - eps_yy and eps_xy.
+    ! 5. bir_pikus_blocks_free deallocates all blocks cleanly.
+
+    integer, parameter :: nx = 20, ny = 20
+    real(kind=dp), parameter :: Lx = 100.0_dp, Ly = 100.0_dp
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(2)
+    character(len=255) :: materials(2)
+    type(strain_config) :: strain_cfg
+    type(strain_result) :: strain_out
+    type(bir_pikus_blocks) :: bp
+    real(kind=dp) :: a0_ref, dx, dy
+    integer :: ix, iy, ij
+    integer :: mat_2d(nx, ny)
+    integer :: n_core
+
+    dx = Lx / real(nx, kind=dp)
+    dy = Ly / real(ny, kind=dp)
+
+    materials(1) = "InAs"
+    materials(2) = "GaAs"
+    call paramDatabase(materials, 2, params)
+    a0_ref = params(2)%a0  ! GaAs substrate reference
+
+    ! Core InAs (indices 8..13), GaAs elsewhere
+    do iy = 1, ny
+      do ix = 1, nx
+        if (ix >= 8 .and. ix <= 13 .and. iy >= 8 .and. iy <= 13) then
+          mat_2d(ix, iy) = 1
+        else
+          mat_2d(ix, iy) = 2
+        end if
+      end do
+    end do
+
+    call grid_init_rect(grid, nx, ny, dx, dy, mat_2d)
+
+    strain_cfg%enabled = .true.
+    call compute_strain(grid, params, grid%material_id, strain_cfg, a0_ref, strain_out)
+    call compute_bir_pikus_blocks(strain_out, params, grid%material_id, grid, bp)
+
+    @assertTrue(allocated(bp%delta_Ec), message="delta_Ec allocated")
+    @assertTrue(allocated(bp%delta_EHH), message="delta_EHH allocated")
+    @assertTrue(allocated(bp%delta_ELH), message="delta_ELH allocated")
+    @assertTrue(allocated(bp%delta_ESO), message="delta_ESO allocated")
+    @assertTrue(allocated(bp%R_eps), message="R_eps allocated")
+    @assertTrue(allocated(bp%S_eps), message="S_eps allocated")
+    @assertTrue(allocated(bp%QT2_eps), message="QT2_eps allocated")
+
+    n_core = 0
+    do iy = 9, 12
+      do ix = 9, 12
+        ij = (iy - 1) * nx + ix
+        n_core = n_core + 1
+        ! Hydrostatic CB shift must be positive (ac < 0, Tr(eps) < 0)
+        @assertTrue(bp%delta_Ec(ij) > 0.0_dp, message="InAs core delta_Ec > 0")
+        ! Out-of-plane shear coupling S_eps must be zero
+        @assertEqual(0.0_dp, abs(bp%S_eps(ij)), tolerance=1.0e-14_dp)
+      end do
+    end do
+    @assertTrue(n_core > 0, message="Verified InAs core points")
+
+    call bir_pikus_blocks_free(bp)
+    call strain_result_free(strain_out)
+    call grid_free(grid)
+
+  end subroutine test_wire_heterostructure_bir_pikus_shifts
+
+  @test
+  subroutine test_traceless_diagonal_strain_is_not_discarded()
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    type(strain_result) :: strain_out
+    type(bir_pikus_blocks) :: bp
+    type(bp_scalar) :: expected
+    character(len=255) :: materials(1)
+    integer :: i
+
+    materials = 'GaAs'
+    call paramDatabase(materials, 1, params)
+    grid%ndim = 1
+    grid%nx = 1
+    grid%ny = 3
+    allocate(grid%material_id(3))
+    grid%material_id = 1
+    allocate(strain_out%eps_xx(3), strain_out%eps_yy(3), strain_out%eps_zz(3), &
+      strain_out%eps_xy(3), strain_out%eps_xz(3), strain_out%eps_yz(3))
+    strain_out%eps_xx = [0.0_dp, 0.001_dp, 0.001_dp]
+    strain_out%eps_yy = [0.0_dp, -0.001_dp, 0.0_dp]
+    strain_out%eps_zz = [0.0_dp, 0.0_dp, -0.001_dp]
+    strain_out%eps_xy = 0.0_dp
+    strain_out%eps_xz = 0.0_dp
+    strain_out%eps_yz = 0.0_dp
+    call compute_bir_pikus_blocks(strain_out, params, grid%material_id, grid, bp)
+    @assertEqual(0.0_dp, abs(bp%R_eps(1)), tolerance=1.0e-15_dp)
+    do i = 2, 3
+      expected = compute_bp_scalar(params(1), strain_out%eps_xx(i), strain_out%eps_yy(i), &
+        strain_out%eps_zz(i), 0.0_dp, 0.0_dp, 0.0_dp)
+      @assertGreaterThan(abs(bp%R_eps(i)), 1.0e-6_dp)
+      @assertEqual(expected%R_eps, bp%R_eps(i), tolerance=1.0e-15_dp)
+      @assertEqual(expected%QT2_eps, bp%QT2_eps(i), tolerance=1.0e-15_dp)
+      @assertEqual(expected%delta_EHH, bp%delta_EHH(i), tolerance=1.0e-15_dp)
+    end do
+    call bir_pikus_blocks_free(bp)
+    call strain_result_free(strain_out)
+    deallocate(grid%material_id)
+  end subroutine test_traceless_diagonal_strain_is_not_discarded
+
+  @test
+  subroutine test_six_component_strain_matrix_invariants()
+    ! COVERAGE: observable=strain_matrix geometry=bulk,QW,wire material=GaAs ref=spin_TR_invariants
+    use gfactorFunctions, only: get_spin_operators
+    use kramers_convention, only: kramers_partner
+    type(paramStruct) :: params(1)
+    character(len=255) :: materials(1)
+    type(spatial_grid) :: grid
+    type(strain_result) :: strain_out
+    type(bir_pikus_blocks) :: bp
+    complex(dp) :: h(8,8), sparse_h(8,8), theta(8,8), values(32), field
+    type(strain_entry) :: table(32)
+    complex(dp) :: spin(8,8,3)
+    ! Strain-table basis from the approved audit; separate from the wire kinetic gauge.
+    complex(dp), parameter :: strain_phase(8) = [ &
+      cmplx(1.0_dp,0.0_dp,dp), cmplx(-1.0_dp,0.0_dp,dp), &
+      cmplx(1.0_dp,0.0_dp,dp), cmplx(-1.0_dp,0.0_dp,dp), &
+      cmplx(1.0_dp,0.0_dp,dp), cmplx(-1.0_dp,0.0_dp,dp), &
+      cmplx(0.0_dp,-1.0_dp,dp), cmplx(0.0_dp,1.0_dp,dp)]
+    real(dp) :: eps(6)
+    integer :: rows(32), cols(32), nnz, component, i, axis
+
+    materials = 'GaAs'
+    call paramDatabase(materials, 1, params)
+    grid%ndim = 1
+    grid%nx = 1
+    grid%ny = 1
+    allocate(grid%material_id(1))
+    grid%material_id = 1
+    allocate(strain_out%eps_xx(1), strain_out%eps_yy(1), strain_out%eps_zz(1), &
+      strain_out%eps_xy(1), strain_out%eps_xz(1), strain_out%eps_yz(1))
+    call get_spin_operators(spin)
+    table = get_strain_table()
+    theta = 0.0_dp
+    do i = 1, 8
+      theta(kramers_partner(i), i) = strain_phase(i)
+    end do
+    do component = 1, 6
+      eps = 0.0_dp
+      eps(component) = 0.001_dp
+      strain_out%eps_xx = eps(1)
+      strain_out%eps_yy = eps(2)
+      strain_out%eps_zz = eps(3)
+      strain_out%eps_xy = eps(4)
+      strain_out%eps_xz = eps(5)
+      strain_out%eps_yz = eps(6)
+      call compute_bir_pikus_blocks(strain_out, params, grid%material_id, grid, bp)
+      h = 0.0_dp
+      do i = 1, 32
+        field = lookup_bp_field(bp, table(i)%field_id, 1)
+        if (table(i)%use_conjg) field = conjg(field)
+        h(table(i)%row_band+1, table(i)%col_band+1) = &
+          h(table(i)%row_band+1, table(i)%col_band+1) + table(i)%prefactor*field
+      end do
+      sparse_h = 0.0_dp
+      nnz = 0
+      call insert_strain_coo(rows, cols, values, 32, nnz, bp, 1)
+      @assertEqual(32, nnz)
+      do i = 1, nnz
+        sparse_h(rows(i), cols(i)) = sparse_h(rows(i), cols(i)) + values(i)
+      end do
+      @assertLessThan(maxval(abs(h-sparse_h)), 1.0e-14_dp)
+      @assertLessThan(maxval(abs(h-transpose(conjg(h)))), 1.0e-14_dp)
+      @assertLessThan(maxval(abs(h-matmul(theta,matmul(conjg(h),transpose(conjg(theta)))))), 1.0e-14_dp)
+      do axis = 1, 3
+        @assertLessThan(maxval(abs(matmul(h,spin(:,:,axis))-matmul(spin(:,:,axis),h))), 1.0e-14_dp)
+      end do
+      call bir_pikus_blocks_free(bp)
+    end do
+    call strain_result_free(strain_out)
+    deallocate(grid%material_id)
+  end subroutine test_six_component_strain_matrix_invariants
 
 end module test_strain_solver

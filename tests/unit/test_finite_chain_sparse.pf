@@ -1,0 +1,659 @@
+module test_finite_chain_sparse
+  use funit
+  use definitions, only: dp
+  use sparse_matrices, only: csr_matrix, csr_free, csr_to_dense_work
+  use finite_chain_sparse, only: build_block_chain_csr, lorentzian_omitted_tail_bound, block_chain_ldos, block_chain_ldos_sum, block_chain_ldos_regions, &
+    select_central_pair, block_chain_contact_solve, block_chain_contact_ldos_sample
+  use outward_intervals, only: real_interval_t, interval_ok
+  use linalg, only: zgetrf, zgetrs
+  use eigensolver, only: eigensolver_config, eigensolver_result, eigensolver_base, &
+    make_eigensolver, EIGEN_MODE_FULL, EIGEN_MODE_ENERGY, eigensolver_result_free, &
+    EIGEN_RESIDUAL_TOL, EIGEN_NUMERICAL_TOL
+  use eigensolver, only: EIGEN_PROVENANCE_ENERGY
+  use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
+  implicit none
+contains
+  @test
+  subroutine test_contact_ldos_sample_matches_one_site_analytic()
+    integer, parameter :: qp=selected_real_kind(33,4931)
+    complex(dp) :: onsite(1,1),hop(1,1)
+    integer :: rows(1),err
+    type(real_interval_t) :: bound
+    onsite=cmplx(0.0_dp,0.0_dp,dp); hop=onsite; rows=[1]
+    call block_chain_contact_ldos_sample(onsite,hop,1,0.0_dp,1.0_dp,rows,1,bound,err)
+    @assertEqual(0,err)
+    @assertTrue(interval_ok(bound))
+    @assertTrue(real(bound%lo,qp)<=1.0_qp/acos(-1.0_qp))
+    @assertTrue(real(bound%hi,qp)>=1.0_qp/acos(-1.0_qp))
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_sample_matches_complex_dense_reference()
+    complex(dp) :: onsite(2,2),hop(2,2),h(6,6),m(6,6),rhs(6,3),id(6,6)
+    complex(dp) :: ref(6,3)
+    integer :: rows(3),piv(6),err,info,s,i
+    real(dp) :: expected
+    type(real_interval_t) :: bound
+    onsite=reshape([cmplx(0.1_dp,0.0_dp,dp),cmplx(0.04_dp,-0.03_dp,dp), &
+      cmplx(0.04_dp,0.03_dp,dp),cmplx(-0.12_dp,0.0_dp,dp)],[2,2])
+    hop=reshape([cmplx(0.2_dp,0.07_dp,dp),cmplx(-0.06_dp,0.03_dp,dp), &
+      cmplx(0.08_dp,-0.05_dp,dp),cmplx(-0.15_dp,0.02_dp,dp)],[2,2])
+    h=cmplx(0.0_dp,0.0_dp,dp)
+    do s=0,2
+      h(2*s+1:2*s+2,2*s+1:2*s+2)=onsite
+      if(s<2)then
+        h(2*s+1:2*s+2,2*s+3:2*s+4)=hop
+        h(2*s+3:2*s+4,2*s+1:2*s+2)=conjg(transpose(hop))
+      end if
+    end do
+    rows=[1,4,6]; rhs=cmplx(0.0_dp,0.0_dp,dp)
+    do i=1,3
+      rhs(rows(i),i)=cmplx(1.0_dp,0.0_dp,dp)
+    end do
+    id=cmplx(0.0_dp,0.0_dp,dp)
+    do i=1,6
+      id(i,i)=cmplx(1.0_dp,0.0_dp,dp)
+    end do
+    m=cmplx(0.23_dp,0.04_dp,dp)*id-h
+    call zgetrf(6,6,m,6,piv,info)
+    @assertEqual(0,info)
+    ref=rhs
+    call zgetrs('N',6,3,m,6,piv,ref,6,info)
+    @assertEqual(0,info)
+    call block_chain_contact_ldos_sample(onsite,hop,3,0.23_dp,0.04_dp,rows,2,bound,err)
+    @assertEqual(0,err)
+    @assertTrue(interval_ok(bound))
+    expected=0.0_dp
+    do i=1,3
+      expected=expected-aimag(ref(rows(i),i))
+    end do
+    expected=expected/(2.0_dp*acos(-1.0_dp))
+    @assertTrue(bound%lo<=expected)
+    @assertTrue(bound%hi>=expected)
+  end subroutine
+
+  @test
+  subroutine test_contact_ldos_sample_failures_leave_invalid_interval()
+    complex(dp) :: onsite(1,1),hop(1,1)
+    integer :: err
+    type(real_interval_t) :: bound
+    onsite=cmplx(0.0_dp,0.0_dp,dp); hop=onsite
+    call block_chain_contact_ldos_sample(onsite,hop,1,0.0_dp,1.0_dp,[1],0,bound,err)
+    @assertTrue(err/=0)
+    @assertFalse(interval_ok(bound))
+    call block_chain_contact_ldos_sample(onsite,hop,1,0.0_dp,1.0_dp,[2],1,bound,err)
+    @assertTrue(err/=0)
+    @assertFalse(interval_ok(bound))
+    call block_chain_contact_ldos_sample(onsite,hop,1,0.0_dp,0.0_dp,[1],1,bound,err)
+    @assertTrue(err/=0)
+    @assertFalse(interval_ok(bound))
+    onsite(1,1)=cmplx(0.0_dp,1.0_dp,dp)
+    call block_chain_contact_ldos_sample(onsite,hop,1,0.0_dp,1.0_dp,[1],1,bound,err)
+    @assertTrue(err/=0)
+    @assertFalse(interval_ok(bound))
+  end subroutine
+
+  @test
+  subroutine test_block_chain_contact_solve_matches_dense_reference()
+    complex(dp) :: onsite(2,2), hop(2,2), h(6,6), m(6,6), rhs(6,3), ref(6,3), id(6,6)
+    complex(dp), allocatable :: actual(:,:,:), one_site(:,:,:)
+    integer :: rows(3), piv(6), err, info, i, s
+    onsite=reshape([cmplx(0.1_dp,0.0_dp,dp),cmplx(0.04_dp,-0.03_dp,dp), &
+      cmplx(0.04_dp,0.03_dp,dp),cmplx(-0.12_dp,0.0_dp,dp)],[2,2])
+    hop=reshape([cmplx(0.2_dp,0.07_dp,dp),cmplx(-0.06_dp,0.03_dp,dp), &
+      cmplx(0.08_dp,-0.05_dp,dp),cmplx(-0.15_dp,0.02_dp,dp)],[2,2])
+    h=cmplx(0.0_dp,0.0_dp,dp)
+    do s=0,2
+      h(2*s+1:2*s+2,2*s+1:2*s+2)=onsite
+      if(s<2) then
+        h(2*s+1:2*s+2,2*s+3:2*s+4)=hop
+        h(2*s+3:2*s+4,2*s+1:2*s+2)=conjg(transpose(hop))
+      end if
+    end do
+    rows=[1,4,6]; rhs=cmplx(0.0_dp,0.0_dp,dp)
+    do i=1,size(rows)
+      rhs(rows(i),i)=cmplx(1.0_dp,0.0_dp,dp)
+    end do
+    id=cmplx(0.0_dp,0.0_dp,dp)
+    do i=1,6
+      id(i,i)=cmplx(1.0_dp,0.0_dp,dp)
+    end do
+    ! Construct M explicitly so complex broadening and lower hopping signs are checked.
+    m=cmplx(0.23_dp,0.04_dp,dp)*id-h
+    call zgetrf(6,6,m,6,piv,info)
+    @assertEqual(0,info)
+    ref=rhs
+    call zgetrs('N',6,3,m,6,piv,ref,6,info)
+    @assertEqual(0,info)
+    call block_chain_contact_solve(onsite,hop,3,0.23_dp,0.04_dp,rows,actual,err)
+    @assertEqual(0,err)
+    @assertEqual(2,size(actual,1))
+    @assertEqual(3,size(actual,2))
+    @assertEqual(3,size(actual,3))
+    do i=1,size(rows)
+      @assertTrue(maxval(abs(actual(:,:,i)-reshape(ref(:,i),[2,3])))<1.0e-12_dp)
+    end do
+    call block_chain_contact_solve(onsite,hop,1,0.23_dp,0.04_dp,[2],one_site,err)
+    @assertEqual(0,err)
+    block
+      complex(dp) :: det, z
+      z=cmplx(0.23_dp,0.04_dp,dp)
+      det=(z-onsite(1,1))*(z-onsite(2,2))-onsite(1,2)*onsite(2,1)
+      @assertTrue(abs(one_site(1,1,1)-onsite(1,2)/det)<1.0e-13_dp)
+      @assertTrue(abs(one_site(2,1,1)-(z-onsite(1,1))/det)<1.0e-13_dp)
+    end block
+  end subroutine
+
+  @test
+  subroutine test_block_chain_contact_solve_rejects_invalid_arguments()
+    complex(dp) :: onsite(2,2), hop(2,2), nonsquare(2,3)
+    complex(dp), allocatable :: result(:,:,:)
+    integer :: rows(2), rows_empty(0), err
+    real(dp) :: nan_value
+    onsite=cmplx(0.0_dp,0.0_dp,dp); hop=onsite; nonsquare=cmplx(0.0_dp,0.0_dp,dp)
+    rows=[1,4]
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,0.02_dp,rows,result,err)
+    @assertEqual(0,err)
+    deallocate(result)
+    call block_chain_contact_solve(onsite,hop,0,0.1_dp,0.02_dp,rows,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,0.0_dp,rows,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,-0.02_dp,rows,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    nan_value=ieee_value(0.0_dp,ieee_quiet_nan)
+    call block_chain_contact_solve(onsite,hop,2,nan_value,0.02_dp,rows,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,nan_value,rows,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,0.02_dp,[1,1],result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,0.02_dp,[0],result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,0.02_dp,[5],result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,0.02_dp,rows_empty,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    call block_chain_contact_solve(nonsquare,hop,2,0.1_dp,0.02_dp,rows,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    onsite(1,2)=cmplx(0.01_dp,0.0_dp,dp)
+    call block_chain_contact_solve(onsite,hop,2,0.1_dp,0.02_dp,rows,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    onsite=cmplx(0.0_dp,0.0_dp,dp)
+    call block_chain_contact_solve(onsite,hop,huge(err),0.1_dp,0.02_dp,rows,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+  end subroutine
+
+  @test
+  subroutine test_certified_central_pair_selector_dense_and_feast_window()
+    complex(dp) :: onsite(1,1), hop(1,1), dense(8,8)
+    type(csr_matrix) :: H
+    type(eigensolver_config) :: cfg
+    type(eigensolver_result) :: res, full
+    class(eigensolver_base), allocatable :: solver
+    real(dp) :: evals(8), e0_full, isolation_full, e0_window, isolation_window
+    integer :: err, i, j, neg_full, pos_full, neg_window, pos_window
+    onsite(1,1)=cmplx(0.0_dp,0.0_dp,dp); hop(1,1)=cmplx(-1.0_dp,0.0_dp,dp)
+    call build_block_chain_csr(onsite,hop,8,H,err)
+    @assertEqual(0,err)
+    dense=cmplx(0.0_dp,0.0_dp,dp)
+    do i=1,8
+      if(i<8) then
+        dense(i,i+1)=hop(1,1); dense(i+1,i)=conjg(hop(1,1))
+      end if
+    end do
+    call diagonalize_dense_reference(dense,evals)
+    cfg%method='DENSE'; cfg%mode=EIGEN_MODE_FULL; cfg%nev=8
+    solver=make_eigensolver(cfg)
+    call solver%solve_dense(dense,cfg,full)
+    call select_central_pair(full,neg_full,pos_full,e0_full,isolation_full,err)
+    @assertEqual(0,err)
+    @assertEqual(4,neg_full)
+    @assertEqual(5,pos_full)
+    cfg%method='FEAST'; cfg%mode=EIGEN_MODE_ENERGY; cfg%emin=-1.1_dp; cfg%emax=1.1_dp
+    cfg%nev=4; cfg%m0=4; cfg%tol=1.0e-12_dp
+    solver=make_eigensolver(cfg)
+    call solver%solve_sparse(H,cfg,res)
+    @assertTrue(res%converged,message=trim(res%diagnostic))
+    @assertTrue(res%selection_complete,message=trim(res%diagnostic))
+    @assertTrue(res%numerically_certified,message=trim(res%diagnostic))
+    @assertTrue(res%nev_found < res%matrix_dimension)
+    call select_central_pair(res,neg_window,pos_window,e0_window,isolation_window,err)
+    @assertEqual(0,err)
+    @assertEqual(res%nev_found/2,neg_window)
+    @assertEqual(neg_window+1,pos_window)
+    @assertTrue(abs(e0_window-e0_full)<1.0e-8_dp)
+    @assertTrue(abs(isolation_window-isolation_full)<1.0e-8_dp)
+    @assertTrue(abs(res%eigenvalues(neg_window)-evals(4))<1.0e-8_dp)
+    @assertTrue(abs(res%eigenvalues(pos_window)-evals(5))<1.0e-8_dp)
+    call eigensolver_result_free(res)
+    call eigensolver_result_free(full)
+    call H%free()
+  end subroutine
+
+  @test
+  subroutine test_certified_central_pair_selector_rejects_invalid_results()
+    type(eigensolver_result) :: res
+    integer :: neg, pos, err
+    real(dp) :: e0, isolation, nan_value
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertEqual(0,err)
+    @assertEqual(3,neg)
+    @assertEqual(4,pos)
+    @assertEqual(0.1_dp,e0,tolerance=1.0e-14_dp)
+    @assertEqual(2.0_dp,isolation,tolerance=1.0e-14_dp)
+    res%selection_complete=.false.
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%numerically_certified=.false.
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%provenance=0
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%requested_emin=-0.9_dp; res%requested_emax=1.0_dp
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%eigenvalues(2)=0.3_dp
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%eigenvalues(1)=-0.35_dp
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%returned_count=3
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    nan_value=ieee_value(0.0_dp,ieee_quiet_nan)
+    res%eigenvalues(1)=nan_value
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%max_scaled_residual=nan_value
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%max_normalization_error=nan_value
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%max_orthogonality_error=nan_value
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%backend_name='non-native backend'
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    deallocate(res%eigenvectors)
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%max_orthogonality_error=2.0_dp*EIGEN_NUMERICAL_TOL
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%nev_found=12; res%returned_count=12; res%returned_iu=14
+    deallocate(res%eigenvalues,res%eigenvectors,res%global_indices)
+    allocate(res%eigenvalues(12),res%eigenvectors(10,12),res%global_indices(12))
+    res%eigenvalues=[-0.6_dp,-0.5_dp,-0.4_dp,-0.3_dp,-0.2_dp,-0.1_dp, &
+      0.1_dp,0.2_dp,0.3_dp,0.4_dp,0.5_dp,0.6_dp]
+    res%eigenvectors=cmplx(0.0_dp,0.0_dp,dp)
+    res%global_indices=[1,2,3,4,5,6,7,8,9,10,11,12]
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertTrue(err/=0)
+    call central_pair_fixture(res)
+    res%eigenvalues(3)=0.25_dp*EIGEN_NUMERICAL_TOL
+    res%eigenvalues(4)=0.25_dp*EIGEN_NUMERICAL_TOL
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertEqual(0,err)
+    @assertTrue(res%eigenvalues(neg)>0.0_dp)
+    call central_pair_fixture(res)
+    res%eigenvalues=[-0.4_dp,0.0_dp,0.0_dp,0.0_dp,0.0_dp,0.4_dp]
+    call select_central_pair(res,neg,pos,e0,isolation,err)
+    @assertEqual(0,err)
+    @assertEqual(0.0_dp,e0)
+    @assertEqual(0.0_dp,isolation)
+    call eigensolver_result_free(res)
+  end subroutine
+
+  subroutine central_pair_fixture(res)
+    type(eigensolver_result), intent(out) :: res
+    res%matrix_dimension=10; res%nev_found=6; res%returned_count=6
+    res%converged=.true.; res%selection_complete=.true.; res%numerically_certified=.true.
+    res%status_quality=1; res%backend_info=0
+    res%provenance=EIGEN_PROVENANCE_ENERGY; res%requested_mode=EIGEN_MODE_ENERGY
+    res%requested_count=4; res%requested_emin=-0.5_dp; res%requested_emax=0.5_dp
+    res%returned_il=3; res%returned_iu=8
+    res%max_scaled_residual=0.0_dp; res%max_normalization_error=0.0_dp
+    res%max_orthogonality_error=0.0_dp
+    res%global_indices=[3,4,5,6,7,8]
+    res%eigenvalues=[-0.4_dp,-0.2_dp,-0.1_dp,0.1_dp,0.2_dp,0.4_dp]
+    allocate(res%eigenvectors(10,6))
+    res%eigenvectors=cmplx(0.0_dp,0.0_dp,dp)
+    res%backend_name='FEAST'
+  end subroutine
+
+  @test
+  subroutine test_block_chain_ldos_matches_dense_spectral_sum()
+    complex(dp) :: onsite(2,2), hop(2,2), h(6,6), vec(6,6), work(128)
+    real(dp) :: eval(6), rw(128), energies(3), eta, expected
+    real(dp), allocatable :: actual(:,:,:), site_sum(:,:), region_ldos(:,:)
+    integer :: s, q, a, e, j, info, err
+    onsite=reshape([cmplx(0.1_dp,0.0_dp,dp),cmplx(0.04_dp,-0.03_dp,dp), &
+      cmplx(0.04_dp,0.03_dp,dp),cmplx(-0.12_dp,0.0_dp,dp)],[2,2])
+    hop=reshape([cmplx(0.2_dp,0.07_dp,dp),cmplx(-0.06_dp,0.03_dp,dp), &
+      cmplx(0.08_dp,-0.05_dp,dp),cmplx(-0.15_dp,0.02_dp,dp)],[2,2])
+    h=cmplx(0.0_dp,0.0_dp,dp)
+    do s=0,2
+      h(2*s+1:2*s+2,2*s+1:2*s+2)=onsite
+      if(s<2) then
+        h(2*s+1:2*s+2,2*s+3:2*s+4)=hop
+        h(2*s+3:2*s+4,2*s+1:2*s+2)=conjg(transpose(hop))
+      end if
+    end do
+    vec=h
+    call zheev('V','U',6,vec,6,eval,work,size(work),rw,info)
+    @assertEqual(0,info)
+    energies=[-0.17_dp,0.0_dp,0.23_dp]; eta=1.0e-5_dp
+    call block_chain_ldos(onsite,hop,3,energies,eta,actual,err)
+    @assertEqual(0,err)
+    @assertEqual(2,size(actual,1))
+    @assertEqual(3,size(actual,2))
+    @assertEqual(3,size(actual,3))
+    do e=1,3
+      do s=1,3
+        do a=1,2
+          q=2*(s-1)+a
+          expected=0.0_dp
+          do j=1,6
+            expected=expected+eta*abs(vec(q,j))**2/(acos(-1.0_dp)*((energies(e)-eval(j))**2+eta**2))
+          end do
+          @assertTrue(abs(actual(a,s,e)-expected) < 2.0e-8_dp)
+        end do
+      end do
+    end do
+    call block_chain_ldos_sum(onsite,hop,3,energies,eta,site_sum,err)
+    @assertEqual(0,err)
+    @assertTrue(maxval(abs(site_sum-sum(actual,dim=1)))<1.0e-12_dp)
+    call block_chain_ldos_regions(onsite,hop,3,energies,eta,reshape([1,2,2,3],[2,2]),region_ldos,err)
+    @assertEqual(0,err)
+    do e=1,3
+      @assertTrue(abs(region_ldos(1,e)-sum(site_sum(1:2,e))/2.0_dp)<1.0e-12_dp)
+      @assertTrue(abs(region_ldos(2,e)-sum(site_sum(2:3,e))/2.0_dp)<1.0e-12_dp)
+    end do
+    call block_chain_ldos_regions(onsite,hop,3,energies,eta,reshape([0,2],[2,1]),region_ldos,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(region_ldos))
+    call block_chain_ldos_regions(onsite,hop,3,energies,eta,reshape([2,4],[2,1]),region_ldos,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(region_ldos))
+    deallocate(site_sum)
+    energies(1)=eval(1)
+    call block_chain_ldos(onsite,hop,3,energies(1:1),1.0e-6_dp,actual,err)
+    @assertEqual(0,err)
+    expected=0.0_dp
+    do j=1,6
+      expected=expected+1.0e-6_dp*abs(vec(1,j))**2/(acos(-1.0_dp)*((eval(1)-eval(j))**2+1.0e-12_dp))
+    end do
+    @assertTrue(abs(actual(1,1,1)-expected)<1.0e-8_dp*expected)
+    deallocate(actual)
+    onsite=cmplx(0.0_dp,0.0_dp,dp)
+    onsite(1,1)=cmplx(0.25_dp,0.0_dp,dp); onsite(2,2)=cmplx(-0.4_dp,0.0_dp,dp)
+    call block_chain_ldos(onsite,hop,1,[0.1_dp],0.03_dp,actual,err)
+    @assertEqual(0,err)
+    do a=1,2
+      expected=0.03_dp/(acos(-1.0_dp)*((0.1_dp-real(onsite(a,a),dp))**2+0.03_dp**2))
+      @assertTrue(abs(actual(a,1,1)-expected)<1.0e-13_dp)
+    end do
+    deallocate(actual)
+    onsite=cmplx(0.0_dp,0.0_dp,dp); onsite(1,1)=cmplx(1.0_dp,0.0_dp,dp)
+    call block_chain_ldos(onsite,hop,1,[0.0_dp],1.0e-308_dp,actual,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(actual))
+    call block_chain_ldos_sum(onsite,hop,1,[0.0_dp],1.0e-308_dp,site_sum,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(site_sum))
+    call block_chain_ldos_regions(onsite,hop,1,[0.0_dp],1.0e-308_dp,reshape([1,1],[2,1]),region_ldos,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(region_ldos))
+  end subroutine
+
+  @test
+  subroutine test_block_chain_ldos_rejects_overflowing_contact()
+    complex(dp) :: onsite(8,8), hop(8,8)
+    real(dp), allocatable :: regions_ldos(:,:)
+    integer :: err
+    onsite=cmplx(0.0_dp,0.0_dp,dp)
+    hop=cmplx(0.0_dp,0.0_dp,dp)
+    call block_chain_ldos_regions(onsite,hop,1,[0.0_dp],1.0e-308_dp,reshape([1,1],[2,1]),regions_ldos,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(regions_ldos))
+    call block_chain_ldos_regions(onsite(1:1,1:1),hop(1:1,1:1),8,[0.0_dp],1.0e-308_dp, &
+      reshape([1,8],[2,1]),regions_ldos,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(regions_ldos))
+  end subroutine test_block_chain_ldos_rejects_overflowing_contact
+
+  @test
+  subroutine test_block_chain_ldos_long_scalar_chain()
+    complex(dp) :: onsite(1,1), hop(1,1)
+    real(dp), allocatable :: actual(:,:,:), site_sum(:,:), regions_ldos(:,:)
+    real(dp) :: energy, eta, expected, eigenvalue, weight, angle, pi
+    integer :: n, i, j, err
+    n=80; energy=0.13_dp; eta=0.07_dp; pi=acos(-1.0_dp)
+    onsite(1,1)=cmplx(0.2_dp,0.0_dp,dp)
+    hop(1,1)=cmplx(-0.3_dp,0.0_dp,dp)
+    call block_chain_ldos(onsite,hop,n,[energy],eta,actual,err)
+    @assertEqual(0,err)
+    call block_chain_ldos_sum(onsite,hop,n,[energy],eta,site_sum,err)
+    @assertEqual(0,err)
+    @assertTrue(maxval(abs(site_sum-sum(actual,dim=1)))<1.0e-12_dp)
+    call block_chain_ldos_regions(onsite,hop,n,[energy],eta,reshape([1,4,39,40,77,80,39,41],[2,4]),regions_ldos,err)
+    @assertEqual(0,err)
+    @assertTrue(abs(regions_ldos(1,1)-sum(site_sum(1:4,1))/4.0_dp)<1.0e-12_dp)
+    @assertTrue(abs(regions_ldos(2,1)-sum(site_sum(39:40,1))/2.0_dp)<1.0e-12_dp)
+    @assertTrue(abs(regions_ldos(3,1)-sum(site_sum(77:80,1))/4.0_dp)<1.0e-12_dp)
+    @assertTrue(abs(regions_ldos(4,1)-sum(site_sum(39:41,1))/3.0_dp)<1.0e-12_dp)
+    @assertTrue(abs(sum(site_sum(1:4,1))-sum(actual(:,1:4,1)))<1.0e-12_dp)
+    @assertTrue(abs(sum(site_sum(39:40,1))-sum(actual(:,39:40,1)))<1.0e-12_dp)
+    @assertTrue(abs(sum(site_sum(77:80,1))-sum(actual(:,77:80,1)))<1.0e-12_dp)
+    do i=1,n
+      expected=0.0_dp
+      do j=1,n
+        angle=pi*real(j,dp)/real(n+1,dp)
+        eigenvalue=0.2_dp-0.6_dp*cos(angle)
+        weight=2.0_dp/real(n+1,dp)*sin(real(i,dp)*angle)**2
+        expected=expected+weight*eta/(pi*((energy-eigenvalue)**2+eta**2))
+      end do
+      @assertTrue(abs(actual(1,i,1)-expected)<1.0e-11_dp)
+    end do
+  end subroutine test_block_chain_ldos_long_scalar_chain
+
+  @test
+  subroutine test_block_chain_ldos_rejects_invalid_arguments()
+    complex(dp) :: onsite(2,2), hop(2,2)
+    real(dp) :: energies(1), nan_value
+    real(dp), allocatable :: result(:,:,:)
+    integer :: err
+    onsite=cmplx(0.0_dp,0.0_dp,dp); hop=onsite; energies=0.0_dp
+    call block_chain_ldos(onsite,hop,2,energies,0.0_dp,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    nan_value=ieee_value(0.0_dp,ieee_quiet_nan)
+    energies=nan_value
+    call block_chain_ldos(onsite,hop,2,energies,0.1_dp,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+    onsite(1,2)=cmplx(1.0_dp,0.0_dp,dp)
+    call block_chain_ldos(onsite,hop,2,energies,0.1_dp,result,err)
+    @assertTrue(err/=0)
+    @assertFalse(allocated(result))
+  end subroutine
+
+  @test
+  subroutine test_complex_two_orbital_chain_csr_matches_independent_dense()
+    complex(dp) :: onsite(2,2), hop(2,2), dense(6,6), actual(6,6)
+    type(csr_matrix) :: H
+    integer :: err, i, s
+    onsite = reshape([cmplx(0.2_dp,0.0_dp,dp), cmplx(0.1_dp,-0.3_dp,dp), &
+      cmplx(0.1_dp,0.3_dp,dp), cmplx(-0.2_dp,0.0_dp,dp)], [2,2])
+    hop = reshape([cmplx(0.3_dp,0.1_dp,dp), cmplx(-0.2_dp,0.15_dp,dp), &
+      cmplx(0.05_dp,-0.25_dp,dp), cmplx(0.1_dp,-0.05_dp,dp)], [2,2])
+    call build_block_chain_csr(onsite, hop, 3, H, err)
+    @assertEqual(0, err)
+    dense = cmplx(0.0_dp,0.0_dp,dp)
+    do s=0,2
+      dense(2*s+1:2*s+2,2*s+1:2*s+2)=onsite
+      if (s<2) then
+        dense(2*s+1:2*s+2,2*s+3:2*s+4)=hop
+        dense(2*s+3:2*s+4,2*s+1:2*s+2)=conjg(transpose(hop))
+      end if
+    end do
+    call csr_to_dense_work(H, actual, 6)
+    @assertTrue(maxval(abs(actual-dense)) < 1.0e-14_dp)
+    @assertTrue(maxval(abs(actual - conjg(transpose(actual)))) < 1.0e-14_dp)
+    @assertEqual(3*4+2*2*4, H%nnz)
+    call H%free()
+  end subroutine
+
+  @test
+  subroutine test_single_site_has_onsite_only_and_bad_blocks_reject()
+    complex(dp) :: onsite(2,2), hop(2,2), dense(2,2)
+    type(csr_matrix) :: H
+    integer :: err
+    onsite=cmplx(0.0_dp,0.0_dp,dp)
+    onsite(1,1)=cmplx(1.0_dp,0.0_dp,dp); onsite(2,2)=cmplx(-1.0_dp,0.0_dp,dp)
+    hop=cmplx(0.0_dp,0.0_dp,dp)
+    call build_block_chain_csr(onsite,hop,1,H,err)
+    @assertEqual(0,err)
+    @assertEqual(4,H%nnz)
+    call csr_to_dense_work(H,dense,2)
+    @assertEqual(onsite(1,1),dense(1,1))
+    @assertEqual(cmplx(0.0_dp,0.0_dp,dp),dense(1,2))
+    call H%free()
+    onsite(1,2)=cmplx(2.0_dp,0.0_dp,dp)
+    call build_block_chain_csr(onsite,hop,2,H,err)
+    @assertTrue(err/=0)
+  end subroutine
+
+  @test
+  subroutine test_invalid_sizes_nonfinite_and_tail_bound()
+    complex(dp) :: onsite(2,2), hop(2,2)
+    type(csr_matrix) :: H
+    integer :: err
+    real(dp) :: bound, nan_value
+    onsite=cmplx(0.0_dp,0.0_dp,dp); hop=onsite
+    call build_block_chain_csr(onsite,hop,0,H,err)
+    @assertTrue(err/=0)
+    nan_value=ieee_value(0.0_dp,ieee_quiet_nan)
+    call lorentzian_omitted_tail_bound(1.0_dp,2.0_dp,3.0_dp,bound,err)
+    @assertEqual(0,err)
+    @assertEqual(3.0_dp/(5.0_dp*acos(-1.0_dp)),bound,tolerance=1.0e-14_dp)
+    call lorentzian_omitted_tail_bound(1.0_dp,2.0_dp,0.0_dp,bound,err)
+    @assertEqual(0.0_dp,bound)
+    call lorentzian_omitted_tail_bound(1.0e200_dp,1.0e200_dp,1.0_dp,bound,err)
+    @assertEqual(0,err)
+    @assertTrue(abs(bound-1.0_dp/(2.0_dp*acos(-1.0_dp)*1.0e200_dp)) < 1.0e-14_dp*bound)
+    call lorentzian_omitted_tail_bound(1.0e-200_dp,1.0e200_dp,1.0e300_dp,bound,err)
+    @assertEqual(0,err)
+    @assertTrue(bound>=1.0e-300_dp/acos(-1.0_dp))
+    @assertTrue(bound<=(1.0e-300_dp/acos(-1.0_dp))*(1.0_dp+1.0e-10_dp))
+    call lorentzian_omitted_tail_bound(1.0e-200_dp,1.0e-100_dp,1.0e308_dp,bound,err)
+    @assertEqual(0,err)
+    @assertTrue(bound>=1.0e308_dp/acos(-1.0_dp))
+    @assertTrue(bound<=(1.0e308_dp/acos(-1.0_dp))*(1.0_dp+1.0e-10_dp))
+    call lorentzian_omitted_tail_bound(nan_value,2.0_dp,1.0_dp,bound,err)
+    @assertTrue(err/=0)
+    call lorentzian_omitted_tail_bound(1.0_dp,0.0_dp,1.0_dp,bound,err)
+    @assertTrue(err/=0)
+    onsite(1,1)=cmplx(nan_value,0.0_dp,dp)
+    call build_block_chain_csr(onsite,hop,2,H,err)
+    @assertTrue(err/=0)
+    onsite=cmplx(0.0_dp,0.0_dp,dp)
+    onsite(1,1)=cmplx(1.7e308_dp,1.7e308_dp,dp)
+    call build_block_chain_csr(onsite,hop,1,H,err)
+    @assertTrue(err/=0)
+  end subroutine
+
+  @test
+  subroutine test_feast_window_matches_dense_and_omitted_ldos_bound()
+    complex(dp) :: onsite(1,1), hop(1,1), dense(8,8)
+    type(csr_matrix) :: H
+    type(eigensolver_config) :: cfg
+    type(eigensolver_result) :: res
+    class(eigensolver_base), allocatable :: solver
+    real(dp) :: evals(8), eta, tail, direct_tail, distance
+    integer :: err, i, j
+    onsite(1,1)=cmplx(0.0_dp,0.0_dp,dp); hop(1,1)=cmplx(-1.0_dp,0.0_dp,dp)
+    call build_block_chain_csr(onsite,hop,8,H,err)
+    @assertEqual(0,err)
+    dense=cmplx(0.0_dp,0.0_dp,dp)
+    do i=1,8
+      if(i<8) then
+        dense(i,i+1)=hop(1,1); dense(i+1,i)=conjg(hop(1,1))
+      end if
+    end do
+    cfg%method='DENSE'; cfg%mode=EIGEN_MODE_FULL; cfg%nev=8
+    call diagonalize_dense_reference(dense,evals)
+    cfg%method='FEAST'; cfg%mode=EIGEN_MODE_ENERGY; cfg%emin=-0.9_dp; cfg%emax=0.9_dp
+    cfg%nev=2; cfg%m0=4; cfg%tol=1.0e-12_dp
+    solver=make_eigensolver(cfg)
+    call solver%solve_sparse(H,cfg,res)
+    @assertTrue(res%converged,message=trim(res%diagnostic))
+    @assertTrue(res%selection_complete,message=trim(res%diagnostic))
+    @assertTrue(res%numerically_certified,message=trim(res%diagnostic))
+    @assertTrue(res%max_scaled_residual<=EIGEN_RESIDUAL_TOL)
+    @assertTrue(res%max_normalization_error<=EIGEN_NUMERICAL_TOL)
+    @assertTrue(res%max_orthogonality_error<=EIGEN_NUMERICAL_TOL)
+    do i=1,res%nev_found
+      @assertTrue(minval(abs(evals-res%eigenvalues(i)))<1.0e-8_dp)
+    end do
+    eta=0.2_dp
+    direct_tail=0.0_dp; j=0; distance=huge(1.0_dp)
+    do i=1,8
+      if(abs(evals(i))>cfg%emax) then
+        direct_tail=direct_tail+eta/(acos(-1.0_dp)*(evals(i)**2+eta**2)); j=j+1; distance=min(distance,abs(evals(i)))
+      end if
+    end do
+    call lorentzian_omitted_tail_bound(eta,distance,real(j,dp),tail,err)
+    @assertEqual(0,err)
+    @assertTrue(direct_tail<=tail+1.0e-14_dp)
+    call eigensolver_result_free(res)
+    call H%free()
+  end subroutine
+
+  subroutine diagonalize_dense_reference(H, evals)
+    use linalg, only: zheev
+    complex(dp), intent(in) :: H(:,:)
+    real(dp), intent(out) :: evals(:)
+    complex(dp) :: work(128)
+    real(dp) :: rwork(128)
+    integer :: info
+    complex(dp) :: A(size(H,1),size(H,2))
+    A=H
+    call zheev('N','U',size(H,1),A,size(H,1),evals,work,size(work),rwork,info)
+    @assertEqual(0,info)
+  end subroutine
+end module

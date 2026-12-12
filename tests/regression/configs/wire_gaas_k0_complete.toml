@@ -1,0 +1,37 @@
+confinement = "wire"
+FDorder = 2
+fd_step = 1
+which_band = 0
+band_idx = 1
+
+[wave_vector]
+mode = "k0"
+max = 0.01
+nsteps = 1
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 7
+ny = 7
+dx = 5.0
+dy = 5.0
+
+[wire.geometry]
+shape = "rectangle"
+width = 30.0
+height = 30.0
+
+[[region]]
+material = "GaAs"
+inner = 0.0
+outer = 100.0
+
+# Certified wire g-factor route requires the full 8*nx*ny spectrum so
+# the shared Lowdin core can identify the CB/VB complement. DENSE+FULL
+# forces dense eigensolve via the wire CSR->dense dispatch (small grid).
+[solver]
+method = "DENSE"
+mode = "FULL"

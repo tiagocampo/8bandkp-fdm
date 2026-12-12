@@ -8,7 +8,7 @@ module test_confinement_assembly
   ! (block-formula descriptor centralisation) can prove it is preserved.
   !
   ! Coverage:
-  !   1. Known FD stencil coefficients (FDstencil, FDcentralCoeffs2nd).
+  !   1. Known FD stencil coefficients (FDcentralCoeffs2nd).
   !   2. buildFD2ndDerivMatrix interior stencil structure (order 2/4/6).
   !   3. confinementInitialization_raw material placement:
   !        - single-material GaAs: uniform profile + kpterms diagonals.
@@ -31,7 +31,7 @@ module test_confinement_assembly
   use parameters, only: paramDatabase
   use finitedifferences, only: buildFD2ndDerivMatrix
   use sparse_matrices
-  use confinement_init, only: confinementInitialization_raw
+  use confinement_init, only: confinementInitialization_raw, confinementInitialization
   use hamiltonianConstructor, only: ZB8bandBulk, ZB8bandQW
   use hamiltonian_blocks, only: kp_entry, get_kp_block_table, &
     KP_Q, KP_T, KP_DIFF, KP_HALF_SUM
@@ -47,11 +47,38 @@ module test_confinement_assembly
 
 contains
 
+  @test
+  subroutine test_qw_legacy_coordinates_allocate_full_terms()
+    type(simulation_config) :: cfg
+    real(kind=dp), allocatable :: profile(:,:), terms(:,:,:)
+    integer, parameter :: n = 5
+    real(kind=dp) :: expected(n,n,10)
+    integer :: i
+
+    cfg%confinement = 'qw'
+    cfg%num_layers = 1
+    cfg%FDorder = 2
+    cfg%z = [ (real(i, dp), i=1,n) ]
+    cfg%int_start_pos = [1]
+    cfg%int_end_pos = [n]
+    allocate(cfg%material_names(1), cfg%params(1))
+    cfg%material_names(1) = 'GaAs'
+    call paramDatabase(cfg%material_names, 1, cfg%params)
+    call confinementInitialization(cfg, profile, terms)
+    @assertEqual(n, size(terms,1))
+    @assertEqual(n, size(terms,2))
+    @assertEqual(cfg%params(1)%EC, profile(n,3), tolerance=STRUCT_TOL)
+    expected = terms
+    terms = 1.0_dp
+    call confinementInitialization(cfg, profile, terms)
+    @assertTrue(all(abs(expected - terms) < STRUCT_TOL))
+  end subroutine test_qw_legacy_coordinates_allocate_full_terms
+
   ! ======================================================================
   ! GROUP 1+2 — Known FD stencil coefficients via the public matrix API.
   !
-  ! The internal FDstencil / FDcentralCoeffs2nd routines are private to the
-  ! finitedifferences module, so we exercise the central-stencil tables
+  ! The internal FDcentralCoeffs2nd routine is private to the
+  ! finitedifferences module, so we exercise its central-stencil tables
   ! through the PUBLIC buildFD2ndDerivMatrix: its interior rows reproduce
   ! the hardcoded 2nd-derivative central stencil for orders 2/4/6 (the
   ! orders the confinement-assembly gate exercises). These tests pin the
@@ -741,5 +768,88 @@ contains
       end do
     end block
   end subroutine test_kp_table_diff_half_sum_entries
+
+  @test
+  subroutine test_qw_common_kinetic_endpoints_all_rows()
+    integer, parameter :: n = 21
+    real(dp), parameter :: dz = 2.5_dp
+    real(dp) :: z(n), coeff(3), expected(n,n)
+    character(255) :: material(1)
+    type(paramStruct) :: params(1)
+    real(dp), allocatable :: profile(:,:), terms(:,:,:)
+    integer :: i, j, order, t, ids(3)
+    material = 'GaAs'; ids = [5,7,8]
+    call paramDatabase(material, 1, params)
+    coeff = const*[params(1)%A, params(1)%gamma1-2*params(1)%gamma2, &
+                  params(1)%gamma1+2*params(1)%gamma2]
+    z = [(real(i-1,dp)*dz, i=1,n)]
+    allocate(terms(n,n,10))
+    do order = 2, 10, 2
+      terms = 0
+      call confinementInitialization_raw(z, [1], [n], material, 1, params, 'z', profile, terms, order)
+      do t = 1, 3
+        expected = 0
+        do i = 1, n
+          expected(i,i) = 2
+        end do
+        expected(1,1) = 1.5_dp; expected(n,n) = 1.5_dp
+        do i = 1, n-1
+          expected(i,i+1) = -1; expected(i+1,i) = -1
+        end do
+        ! VDM interpolation of constant coefficients has measured roundoff < 2.3e-11.
+        @assertTrue(maxval(abs(terms(:,:,ids(t))*dz**2/coeff(t)-expected)) < 5e-11_dp)
+      end do
+    end do
+  end subroutine test_qw_common_kinetic_endpoints_all_rows
+
+  @test
+  subroutine test_qw_heterogeneous_endpoint_quadratic_form()
+    integer, parameter :: n = 21
+    real(dp), parameter :: dz = 2.5_dp
+    real(dp) :: z(n), coeff(n,3), ghalf(n-1), v(n), expected, actual, scale
+    character(255) :: material(2)
+    type(paramStruct) :: params(2)
+    type(wavevector) :: wv
+    real(dp), allocatable :: profile(:,:), terms(:,:,:)
+    complex(dp) :: h(8*n,8*n)
+    integer :: i, order, t, ids(3), layer
+    material = ['Al30Ga70As', 'GaAs      ']; ids = [5,7,8]
+    call paramDatabase(material, 2, params)
+    z = [(real(i-1,dp)*dz, i=1,n)]
+    v = [(sin(real(i,dp))+0.2_dp*real(i,dp), i=1,n)]
+    do i = 1, n
+      layer = 1
+      if (i >= 8 .and. i <= 14) layer = 2
+      coeff(i,:) = const*[params(layer)%A, params(layer)%gamma1-2*params(layer)%gamma2, &
+                         params(layer)%gamma1+2*params(layer)%gamma2]
+    end do
+    allocate(terms(n,n,10))
+    wv%kx = .003_dp; wv%ky = .002_dp; wv%kz = 0
+    do order = 2, 10, 2
+      terms = 0
+      call confinementInitialization_raw(z, [1,8], [n,14], material, 2, params, 'z', profile, terms, order)
+      do t = 1, 3
+        ! Constant vector: all bond gradients vanish, leaving only endpoint penalties.
+        expected = (coeff(1,t)+coeff(n,t))/(2*dz**2)
+        scale = maxval(abs(terms(:,:,ids(t))))
+        @assertTrue(abs(sum(terms(:,:,ids(t)))-expected) < 1e-10_dp*scale)
+        @assertTrue(maxval(abs(terms(:,:,ids(t))-transpose(terms(:,:,ids(t))))) < 1e-12_dp)
+        if (order == 4) then
+          ! Independent four-node half-bond polynomial weights, with average fallback at edges.
+          ghalf = (coeff(:n-1,t)+coeff(2:,t))/2
+          do i = 2, n-2
+            ghalf(i) = (-coeff(i-1,t)+9*coeff(i,t)+9*coeff(i+1,t)-coeff(i+2,t))/16
+          end do
+          expected = sum(ghalf*(v(2:)-v(:n-1))**2)/dz**2 &
+                   + (coeff(1,t)*v(1)**2+coeff(n,t)*v(n)**2)/(2*dz**2)
+          actual = dot_product(v,matmul(terms(:,:,ids(t)),v))
+          @assertTrue(abs(actual-expected) < 1e-12_dp*max(1.0_dp,abs(expected)))
+        end if
+      end do
+      h = 0
+      call ZB8bandQW(h, wv, profile, terms)
+      @assertTrue(maxval(abs(h-conjg(transpose(h)))) < 1e-12_dp)
+    end do
+  end subroutine test_qw_heterogeneous_endpoint_quadratic_form
 
 end module test_confinement_assembly

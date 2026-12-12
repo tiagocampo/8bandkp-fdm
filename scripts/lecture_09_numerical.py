@@ -20,6 +20,7 @@ Note: For bulk (confinement=0), the Hamiltonian is always the analytical 8x8
 matrix regardless of FD order -- no spatial derivatives are discretized. FD order
 only affects confined structures (QW, wire) where the z-direction is finite-differenced.
 """
+EVIDENCE_IDS = ("A09-FD-ORDER", "A09-TIMING")
 import os
 import sys
 import tempfile

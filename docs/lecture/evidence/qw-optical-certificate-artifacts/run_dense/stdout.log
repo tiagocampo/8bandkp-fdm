@@ -1,0 +1,26 @@
+ Material: Al30Ga70As
+ Parameters
+ EP :   26.320000000000000     
+ P  :   10.013926628227940     
+ A  :   10.752688172043010     
+ gamma1 :   6.1070000000000002     
+ gamma2 :   1.7729999999999999     
+ gamma3 :   2.5430000000000001     
+  
+ Material: GaAs
+ Parameters
+ EP :   28.800000000000001     
+ P  :   10.475088634541221     
+ A  :   14.925373134328357     
+ gamma1 :   6.9800000000000004     
+ gamma2 :   2.0600000000000001     
+ gamma3 :   2.9300000000000002     
+  
+ Computing states from index 1205 to 1208
+ QW velocity matrices will be built at each k-point
+ QW optics k-sweep: 101 k-points
+ QW optics eigensolver: DENSE backend
+QW optics certification: exact eigenpairs accepted at every k-point
+ Accumulating optical spectra...
+Optical spectra written to output/absorption_TE.dat, output/absorption_TM.dat, and output/absorption_ISBT.dat
+ Optical spectra written to output/
