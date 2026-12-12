@@ -1,0 +1,76 @@
+# Release handoff · 12 December 2026
+
+**Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
+The default branch predates recovery. Keep the original inputs and rejection
+criteria for unresolved research cases. The local recovery archive is not a
+build dependency. The supported build and first calculation are in the
+[README](README.md#quick-start).
+
+## Verification order
+
+1. Initialize the pinned toml-f submodule. Configure and build the four applications
+   with CMake, Intel MKL LP64 sequential, FFTW3 and OpenMP. Run
+   `python3 tests/regression/check_baseline.py build` in the repository root.
+2. Enable pFUnit using the [testing instructions](README.md#testing).
+   Run the groups below separately. Preserve failures and compare the same
+   solver, state window, grid and field before updating a reference.
+3. Check the actual application files and physical flags. A spectrum alone
+   cannot certify localization, topology or self-consistency.
+
+```bash
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+ctest --test-dir build -j3 -L '^unit$' --output-on-failure
+ctest --test-dir build -j3 -L '^regression$' --output-on-failure
+ctest --test-dir build -j2 -L '^verification$' --output-on-failure
+```
+
+## What the evidence supports
+
+- The application baseline checks bulk GaAs, QW subband spacing, wire
+  doublets, g-factor, optical output and BHZ Z₂. The runner retains a
+  separate input, log, binary fingerprint and output for every invocation.
+- Clean builds used GNU Fortran 16.2.1 and MKL 2026.0.0. The four ELF
+  applications had read/write, non-executable stacks after replacing
+  compiler-generated callback trampolines.
+- [Landau controls](tests/regression/data/landau.md) isolate the change to
+  the signed Zeeman term. [Wire controls](tests/regression/data/wire_gamma.md)
+  compare DENSE and FEAST. The [undoped SC fixture](tests/regression/data/sc_wire_gaas/README.md)
+  checks the zero-potential limit only.
+- The 101-row, 51-node broken-gap QW test took 4.675 s before and 0.114 s
+  after reusing the single certified Γ solve, with identical DENSE files.
+  This is a local single-thread measurement. Only explicit k0 repeats share
+  the solve, after any self-consistent loop. In a degenerate FEAST subspace
+  the repeated rows now preserve the same basis as the first sample.
+- Direct comparison with kdotpy 1.4.1 passed the 14 material sets in
+  [bulk Γ](validation/bulk/test_bulk_k0.py) at 0.01 meV tolerance and the
+  five [near-Γ effective-mass fits](validation/bulk/test_bulk_dispersion.py)
+  within 0.06% as printed. Reproduce with these scripts from a checkout
+  built in `build/` using Python with kdotpy installed. Agreement with
+  mapped parameters is separate from calibration to measurements.
+- The [kdotpy calculation tutorial](https://git.physik.uni-wuerzburg.de/kdotpy/kdotpy/-/wikis/tutorials/Setting-up-a-calculation)
+  demonstrates per-run output directories, CSV and replottable output.
+  [nextnano++ input diagnostics](https://www.nextnano.com/docu/nextnanoplus/latest/getting_started/input_file_basics.html)
+  provide a second usability reference. This project offers isolated runs,
+  native diagnostics and optional CSV for dispersion. No comparative
+  throughput or full feature-parity claim has been established.
+
+## Release blockers and scientific limits
+
+- The original 2 µm wire at 0.631 T remains **rejected**. Isolation is
+  39.14 (required >100), both half-wire weights are 0.9402 (required
+  >0.95), and overlap is 0.2857 (required <0.05). The verifier must
+  reject that point. The 4 µm isolation control is a separate test.
+- The historical dense QW sweep ends at its minimum at 4 T. The 1D
+  wire gaps at 0, 2.8 and 5 T are 4.762, 2.332 and 0.423 meV.
+  Neither demonstrates reopening. Lecture 13 cannot report a reconciled
+  critical field. The Rashba phase fixture also misses its 2 meV limit.
+  Preserve these as unresolved tests until a physical explanation is verified.
+- Keep spectral file validation separate from a Majorana claim.
+  The default single-run spectral verifier reports inconclusive with code 2.
+  Its artifact-only mode checks the configured grids and data.
+- The [historical optical archive](docs/lecture/evidence/qw-optical-certificate-artifacts/README.md)
+  lacks eight outputs. A new QW optical certificate run passed, but cannot
+  replace missing historical hashes. Absolute normalization, finite-grid
+  convergence and the validity range of material fits remain separate work.
+- Run the complete inventory on the proposed merge commit before release.
+  The previous partial runs and independently rerun groups are not a full pass.

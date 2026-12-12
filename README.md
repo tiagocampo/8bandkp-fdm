@@ -14,6 +14,8 @@ Tiago de Campos.
 If you use this code, please cite
 [10.1021/acsaelm.0c00269](https://doi.org/10.1021/acsaelm.0c00269).
 
+[Build](#build) · [Run a first calculation](#quick-start) · [Release status](HANDOFF.md)
+
 ## Build
 
 ### Requirements
@@ -25,7 +27,7 @@ The supported build system is CMake. It requires:
   `CMakeLists.txt`);
 - FFTW3, OpenMP, CMake 3.15 or newer, and Ninja for the commands below;
 - the vendored `toml-f` submodule;
-- Python 3, plus NumPy/PyYAML for some integration and coverage scripts;
+- Python 3.11 or newer for the runner and tests, plus NumPy/PyYAML for some integration and coverage scripts;
   SciPy is optional generally and is required only to generate canonical
   wire-oracle preflight/runtime evidence on the 11², 21², and 31² grids;
 - pFUnit when enabling CMake's test suite (`BUILD_TESTING=ON`); the test
@@ -142,37 +144,29 @@ require separate evidence.
 Once the pinned toml-f submodule is initialized, configuring the applications
 uses its local source list without downloading test-drive.
 
-### Stabilization results (2026-12-12)
-
-The six application cases above passed on clean builds with sequential MKL.
-With pFUnit enabled, the following two commands reproduce the wider checks.
-Run them separately to retain the failure status of each group.
-
-```bash
-export OMP_NUM_THREADS=2 MKL_NUM_THREADS=1
-ctest --test-dir build -j3 --output-on-failure -R '^(regression_(sc_qw_inas_alsb|sc_bulk_gaas_doped|wire_dense_sparse_consistency)|verification_(wire_gfactor_dense_feast|gfactor_thread_determinism|qw_dense_modes|qw_gfactor_dense_feast|qw_optics_dense_feast|qw_bandstructure_dense_feast|landau_dense_feast))$'
-ctest --test-dir build -j3 --output-on-failure -L '^unit$'
-```
-
-All ten selected checks passed. Of 93 unit targets, 92 passed. The remaining
-target failed one of 48 tests in the controlled Majorana suite.
-At 200 sites, 100 Å spacing and Bx = 0.631 T, the isolation ratio was 39.14
-against a required value above 100. Treat this point as uncertified.
-See the [operating point test](tests/unit/test_controlled_majorana_stage1.pf#L1397).
-The rest of the CTest inventory was outside this run.
-
 ## Quick start
 
-The programs read `input.toml` from the current working directory. They create
-`output/` automatically. Start with the canonical bulk dispersion config:
+After building, run the GaAs dispersion example from the repository root.
 
 ```bash
-install -m 0644 tests/regression/configs/bulk_gaas_kx.toml input.toml
-./build/src/bandStructure
+python3 scripts/run_case.py bandStructure tests/regression/configs/bulk_gaas_kx.toml --bands-csv
 ```
 
-Results are written under `output/`; common files include
-`eigenvalues.dat`, `eigenfunctions_k_*_ev_*.dat`, and `parts.dat`.
+Open `bands.csv` **inside the printed run directory**. At zero momentum the
+highest valence level is 0 eV and the conduction minimum is 1.519 eV.
+The optional CSV preserves the original row order and momentum magnitude.
+Use the input sweep to recover direction. Each invocation gets a
+fresh directory under `output/runs/`, including a copy of `input.toml`,
+`run.log` and the program's `output/`. The `run.json` record includes input
+and executable SHA-256 hashes, requested thread settings, elapsed time and
+both exit statuses. The runner returns 3 for an unconverged band-structure
+SC summary and keeps the partial results for diagnosis. Use `--runs PATH` to select another
+parent directory and `--build PATH` for a different build. A successful
+process exit alone does not establish self-consistency or certification.
+
+The standalone binaries read `input.toml` in their working directory and
+can replace earlier results there. Use a separate directory per calculation.
+Common files include `eigenvalues.dat`, `eigenfunctions_k_*_ev_*.dat` and `parts.dat`.
 Confined runs also write `potential_profile.dat`. Energies are in eV, lengths in Angstrom, and
 wave-vectors in Å⁻¹. See the [output reference](docs/reference/output-reference.md)
 for core file formats and units.
