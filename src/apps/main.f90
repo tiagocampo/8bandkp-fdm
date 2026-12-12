@@ -44,7 +44,7 @@ program kpfdm
   integer :: i, k, ii, jj
 
   ! hamiltonian and LAPACK/BLAS
-  integer :: info, N, il, iuu
+  integer :: info, N, il, iuu, qw_solve_count
   real(kind=dp) :: vl, vu
   real(kind=dp), allocatable :: eig(:,:)
   complex(kind=dp), allocatable, dimension(:,:,:) :: eigv
@@ -773,7 +773,11 @@ program kpfdm
   if (conf_direction(cfg%confinement) == 'n') then
     allocate(eigv(8,8,cfg%wave_vector%nsteps))
   else
-    allocate(eigv(N,iuu-il+1,cfg%wave_vector%nsteps))
+    ! Explicit k0 repeats the same Gamma point for every requested row.
+    ! Only the final fixed-profile sweep is shared, never SC iterations.
+    qw_solve_count = cfg%wave_vector%nsteps
+    if (cfg%wave_vector%mode == 'k0') qw_solve_count = min(1, qw_solve_count)
+    allocate(eigv(N,iuu-il+1,qw_solve_count))
   end if
 
   eig(:,:) = 0_dp
@@ -889,13 +893,17 @@ program kpfdm
           ! Endpoint k-points: smallk(1) = k=0, smallk(nsteps) = k_max.
           call ZB8bandQW_csr(HT_csr_a, smallk(1), profile, kpterms, cfg, &
             ws=qw_ws_env)
-          call ZB8bandQW_csr(HT_csr_b, smallk(cfg%wave_vector%nsteps), &
-            profile, kpterms, cfg, ws=qw_ws_env)
-          call apply_solver_window(HT_csr_a, HT_csr_b, &
-            user_emin=cfg%solver%emin, user_emax=cfg%solver%emax, &
-            emin_out=ecfg_bs%emin, emax_out=ecfg_bs%emax)
+          if (qw_solve_count == 1) then
+            call apply_solver_window(HT_csr_a, cfg%solver%emin, cfg%solver%emax, &
+              ecfg_bs%emin, ecfg_bs%emax)
+          else
+            call ZB8bandQW_csr(HT_csr_b, smallk(qw_solve_count), profile, kpterms, cfg, ws=qw_ws_env)
+            call apply_solver_window(HT_csr_a, HT_csr_b, &
+              user_emin=cfg%solver%emin, user_emax=cfg%solver%emax, &
+              emin_out=ecfg_bs%emin, emax_out=ecfg_bs%emax)
+            call csr_free(HT_csr_b)
+          end if
           call csr_free(HT_csr_a)
-          call csr_free(HT_csr_b)
           call qw_workspace_free(qw_ws_env)
           print '(A,ES12.4,A,ES12.4,A)', ' QW k-sweep auto FEAST window (envelope): [', &
             ecfg_bs%emin, ',', ecfg_bs%emax, ']'
@@ -970,9 +978,9 @@ program kpfdm
           call init_zeeman_cache()
 
           print '(A,A,A,I0,A)', ' QW k-sweep (', solver_bs%backend_name(), &
-            '/CSR): ', cfg%wave_vector%nsteps, ' k-points'
+            '/CSR): ', qw_solve_count, ' k-points'
 
-          do k = 1, cfg%wave_vector%nsteps
+          do k = 1, qw_solve_count
             call ZB8bandQW_csr(HT_csr_loc, smallk(k), profile, kpterms, &
               cfg, ws=qw_ws)
             call solver_bs%solve_sparse(HT_csr_loc, ecfg_bs, result_bs)
@@ -1005,7 +1013,7 @@ program kpfdm
         ! LAPACK in serial — avoids oversubscription.
         info = mkl_set_num_threads_local(1)
 
-        print '(A,I0,A)', ' QW k-sweep: ', cfg%wave_vector%nsteps, ' k-points (OpenMP parallel)'
+        print '(A,I0,A)', ' QW k-sweep: ', qw_solve_count, ' k-points (DENSE)'
 
         block
           ! Thread-private temporaries for the parallel region
@@ -1023,7 +1031,8 @@ program kpfdm
           call init_strain_cache()
           call init_zeeman_cache()
 
-          !$omp parallel private(k, HT_loc, certified_values, certified_vectors, &
+          !$omp parallel if(qw_solve_count > 1) num_threads(max(1,min(qw_solve_count,omp_get_max_threads()))) &
+          !$omp& private(k, HT_loc, certified_values, certified_vectors, &
           !$omp& cfg_loc, solver_loc, result_bs, certification_diagnostic, point_context, &
           !$omp& certification_ok)
           allocate(HT_loc(N, N))
@@ -1032,7 +1041,7 @@ program kpfdm
           solver_loc = make_eigensolver(cfg_loc)
 
           !$omp do schedule(static)
-          do k = 1, cfg%wave_vector%nsteps
+          do k = 1, qw_solve_count
             ! Build Hamiltonian for this k-point
             call ZB8bandQW(HT_loc, smallk(k), profile, kpterms, cfg=cfg)
 
@@ -1062,10 +1071,17 @@ program kpfdm
         end block
       end if
 
+      if (qw_solve_count == 1 .and. cfg%wave_vector%nsteps > 1) then
+        do k = 2, cfg%wave_vector%nsteps
+          eig(:,k) = eig(:,1)
+        end do
+        print '(A,I0,A)', ' QW k0: one certified solve for ', cfg%wave_vector%nsteps, ' output rows'
+      end if
+
       ! Write QW eigenfunctions at start, middle, end k-points (serial)
       do k = 1, cfg%wave_vector%nsteps
         if (k == 1 .or. k == int(cfg%wave_vector%nsteps/2) .or. k == cfg%wave_vector%nsteps) then
-          call writeEigenfunctions(N, iuu-il+1, eigv(:,1:iuu-il+1,k), &
+          call writeEigenfunctions(N, iuu-il+1, eigv(:,1:iuu-il+1,min(k,qw_solve_count)), &
             & k, cfg%grid%npoints(), cfg%z, .false.)
         end if
       end do

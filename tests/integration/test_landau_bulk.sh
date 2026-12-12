@@ -17,11 +17,12 @@ trap 'rm -rf -- "$WORKDIR"' EXIT
 /bin/cp "$CONFIG" "$WORKDIR/input.toml"
 mkdir -p "$WORKDIR/output"
 
-if ! (cd "$WORKDIR" && "$EXE" > test_output.log 2>&1); then
-    echo "FAIL: bandStructure failed for $CONFIG"
+(cd "$WORKDIR" && "$EXE" > test_output.log 2>&1) || {
+    rc=$?
+    echo "FAIL: bandStructure returned exit code $rc for $CONFIG"
     cat "$WORKDIR/test_output.log"
     exit 1
-fi
+}
 
 python3 "$COMPARE" "$REF_DIR/eigenvalues.dat" "$WORKDIR/output/eigenvalues.dat" --tolerance 1e-8
 
