@@ -377,11 +377,15 @@ pos = 0.0
 
 ## 12. Topological Analysis (`[topology]`)
 
+Use distinct, nonempty filenames of at most 64 bytes without directory separators, control characters, or the special names `.` and `..`.
+
 Optional. Enables topological invariant computation. If the section is absent, no topological analysis is performed.
 
 | Key | Type | Default | Valid range | Modes | Description |
 |---|---|---|---|---|---|
 | `mode` | string | `"qhe"` | `"qhe"`, `"qshe"`, `"bdg"`, `"spectral"`, `"conductance"`, `"sweep"` | all | Topological mode: `"qhe"` = Chern number, `"qshe"` = Z2 invariant, `"bdg"` = Majorana modes, `"spectral"` = spectral function, `"conductance"` = conductance, `"sweep"` = phase diagram. |
+| `phase_diagram_file` | string | `z2_phase_diagram.dat` | filename | BdG | Phase diagram under `output/`. |
+| `slim_pfaffian_witness_file` | string | `wire_slim_pfaffian_witness.dat` | filename | BdG | Pfaffian witness under `output/`. |
 | `compute_chern` | boolean | `false` | `true`/`false` | all | Compute Chern number via Berry curvature integration. |
 | `compute_hall` | boolean | `false` | `true`/`false` | all | Compute Hall conductance. |
 | `qwz_u` | float | `0.0` | any (eV) | QHE | QWZ model mass parameter for Chern number computation. |

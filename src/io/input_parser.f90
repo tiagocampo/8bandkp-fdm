@@ -622,20 +622,10 @@ contains
     call check_optional_stat(stat, 'gap_sweep_mu_max', 'topology')
     call get_value(topo_tbl, 'gap_sweep_nMu', cfg%topo%gap_sweep_nMu, 20, stat=stat)
     call check_optional_stat(stat, 'gap_sweep_nMu', 'topology')
-    block
-      character(len=:), allocatable :: phase_diag_file_val
-      call get_value(topo_tbl, 'phase_diagram_file', phase_diag_file_val, &
-        & 'z2_phase_diagram.dat', stat=stat)
-      call check_optional_stat(stat, 'phase_diagram_file', 'topology')
-      if (allocated(phase_diag_file_val)) cfg%topo%phase_diagram_file = trim(phase_diag_file_val)
-    end block
-    block
-      character(len=:), allocatable :: slim_pf_file_val
-      call get_value(topo_tbl, 'slim_pfaffian_witness_file', slim_pf_file_val, &
-        & 'wire_slim_pfaffian_witness.dat', stat=stat)
-      call check_optional_stat(stat, 'slim_pfaffian_witness_file', 'topology')
-      if (allocated(slim_pf_file_val)) cfg%topo%slim_pfaffian_witness_file = trim(slim_pf_file_val)
-    end block
+    call read_output_name(topo_tbl, 'phase_diagram_file', cfg%topo%phase_diagram_file)
+    call read_output_name(topo_tbl, 'slim_pfaffian_witness_file', cfg%topo%slim_pfaffian_witness_file)
+    if (cfg%topo%phase_diagram_file == cfg%topo%slim_pfaffian_witness_file) &
+      error stop 'Invalid [topology] output filenames must differ'
     block
       character(len=:), allocatable :: sweep_model_val
       call get_value(topo_tbl, 'sweep_model', sweep_model_val, 'bhz_analytic', stat=stat)
@@ -975,6 +965,26 @@ contains
       error stop 'Error: [' // trim(section) // '] requires key ''' // trim(key) // ''''
     end if
   end subroutine require_real
+
+  ! Validate before assigning to fixed-width fields, so truncation cannot change a path.
+  subroutine read_output_name(table, key, name)
+    type(toml_table), intent(inout) :: table
+    character(*), intent(in) :: key
+    character(*), intent(inout) :: name
+    character(:), allocatable :: value
+    integer :: stat, i
+
+    call get_value(table, key, value, trim(name), stat=stat)
+    call check_optional_stat(stat, key, 'topology')
+    if (.not. allocated(value)) return
+    value = trim(adjustl(value))
+    if (len(value) == 0 .or. len(value) > len(name) .or. value == '.' .or. value == '..' .or. &
+        scan(value, '/' // achar(92)) /= 0) error stop 'Invalid [topology] ' // key // ': expected a single filename'
+    do i = 1, len(value)
+      if (iachar(value(i:i)) < 32) error stop 'Invalid [topology] ' // key // ': control character'
+    end do
+    name = value
+  end subroutine read_output_name
 
   ! ==================================================================
   ! Helper: error stop on type-mismatch for optional field lookups

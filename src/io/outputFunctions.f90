@@ -250,7 +250,7 @@ module outputFunctions
       type(simulation_config), intent(in), optional :: cfg
 
       integer (kind=4) :: iounit, ios
-      character (len = 255) :: filename
+      character (len = 255) :: filename, io_message
       integer :: i
 
       ! Ensure output directory exists
@@ -259,8 +259,8 @@ module outputFunctions
       filename = OUTPUT_DIR//'/eigenvalues.dat'
       call get_unit(iounit)
 
-      open(unit=iounit, file=filename, iostat=ios, status="replace", action="write")
-      if ( ios /= 0 ) stop "Error opening file "
+      open(unit=iounit, file=filename, iostat=ios, iomsg=io_message, status="replace", action="write")
+      if (ios /= 0) error stop 'Cannot open '//trim(filename)//': '//trim(io_message)
 
       ! Write metadata header for wire mode
       if (present(cfg)) then
@@ -282,20 +282,21 @@ module outputFunctions
               cfg%sc%num_kpar == 41 .and. abs(cfg%sc%kpar_max - 0.2_dp) <= 1.0e-14_dp .and. &
               cfg%sc%max_iterations == 100 .and. abs(cfg%sc%tolerance - 1.0e-8_dp) <= 1.0e-20_dp .and. &
               abs(cfg%wave_vector%max - 0.1_dp) <= 1.0e-14_dp .and. cfg%wave_vector%nsteps == 21) then
-            write(unit=iounit, fmt="(*(1x,ES24.16))", iostat=ios) &
+            write(unit=iounit, fmt="(*(1x,ES24.16))", iostat=ios, iomsg=io_message) &
               & sqrt(smallk(i)%kx**2 + smallk(i)%ky**2 + smallk(i)%kz**2), eig(:,i)
           else
-            write(unit=iounit, fmt="(*(1x,g14.6))", iostat=ios) &
+            write(unit=iounit, fmt="(*(1x,g14.6))", iostat=ios, iomsg=io_message) &
               & sqrt(smallk(i)%kx**2 + smallk(i)%ky**2 + smallk(i)%kz**2), eig(:,i)
           end if
         else
-          write(unit=iounit, fmt="(*(1x,g14.6))", iostat=ios) &
+          write(unit=iounit, fmt="(*(1x,g14.6))", iostat=ios, iomsg=io_message) &
             & sqrt(smallk(i)%kx**2 + smallk(i)%ky**2 + smallk(i)%kz**2), eig(:,i)
         end if
-        if ( ios /= 0 ) stop "Write error in file unit "
+        if (ios /= 0) error stop 'Cannot write '//trim(filename)//': '//trim(io_message)
       end do
 
-      close ( unit = iounit )
+      close(unit=iounit, iostat=ios, iomsg=io_message)
+      if (ios /= 0) error stop 'Cannot close '//trim(filename)//': '//trim(io_message)
 
     end subroutine
 
