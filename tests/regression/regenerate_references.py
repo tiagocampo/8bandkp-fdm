@@ -38,18 +38,12 @@ REGENERATION_MAP = [
     ("bandStructure", "sc_mod_doped_gaas_algaas.toml", "sc_mod_doped_gaas_algaas", ["eigenvalues.dat"]),
     ("bandStructure", "sc_qcse_gaas_algaas.toml", "sc_qcse_gaas_algaas", ["eigenvalues.dat"]),
     ("bandStructure", "sc_qcse_gaas_algaas_ef.toml", "sc_qcse_gaas_algaas_ef", ["eigenvalues.dat"]),
-    # Wire k=0 physics regressions.  The original broad-sweep configs/data
-    # remain as historical diagnostics and are intentionally not regenerated
-    # by the normal reference workflow.
-    ("bandStructure", "wire_gaas_rectangle_k0.toml", "wire_gaas_rectangle_k0", ["eigenvalues.dat"]),
-    ("bandStructure", "wire_inas_gaas_strain_k0.toml", "wire_inas_gaas_core_shell_k0", ["eigenvalues.dat"]),
-    # The interior-box FEAST test uses an independently calculated DENSE
-    # reference. Preserve it and the older hexagon data during regeneration.
+    # Preserve the wire Γ references. FEAST must not overwrite its
+    # independent DENSE checks (see data/wire_gamma.md). The InSb wire
+    # g-factor case tests two rejections and has no positive golden file.
     # SC wire
     ("bandStructure", "sc_wire_gaas.toml", "sc_wire_gaas",
      ["eigenvalues.dat", "output.txt"]),
-    # Wire gfactor
-    ("gfactorCalculation", "wire_insb_gfactor.toml", "wire_insb_gfactor", ["output.txt"]),
     # Optics
     ("opticalProperties", "qw_optics_commutator.toml", "qw_optics_commutator",
      ["absorption_TE.dat", "absorption_TM.dat"]),

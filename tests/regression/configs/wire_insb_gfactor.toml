@@ -33,7 +33,8 @@ outer = 100.0
 [solver]
 method = "FEAST"
 mode = "ENERGY"
-# Exact 12-state near-gap window: 8 VB + 4 CB for the 11x11 InSbW wire.
+# DENSE/ENERGY resolves CB doublets at 4.69015 and 4.69147 eV.
+# Their midpoint selects exactly 8 VB + 4 CB but omits the full complement.
 emin = -0.5
-emax = 4.7
+emax = 4.69081
 m0 = 768

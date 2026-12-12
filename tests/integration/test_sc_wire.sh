@@ -29,23 +29,25 @@ if [ $RC -ne 0 ]; then
     exit 1
 fi
 
-# Check SC convergence marker
-if ! grep -q "Wire SC loop complete" test_output.log; then
-    echo "FAIL: SC loop did not complete (missing 'Wire SC loop complete')"
-    cat test_output.log
-    exit 1
-fi
-echo "PASS: SC loop completed"
+# The undoped GaAs control has a zero potential fixed point. A printed
+# "loop complete" also occurs after exhausting the iteration budget.
+python3 - <<'CHECK'
+from pathlib import Path
+import math
 
-# Compare eigenvalues
-if [ ! -f "$WORKDIR/output/eigenvalues.dat" ]; then
-    echo "FAIL: eigenvalues.dat not produced"
-    exit 1
-fi
+def rows(name):
+    lines = Path("output", name).read_text().splitlines()
+    return [line.split() for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
-awk '$1 ~ /^[-+0-9]/ && $1 == 0 {print; exit}' "$WORKDIR/output/eigenvalues.dat" > "$WORKDIR/output/eig_k0.dat"
-awk '$1 ~ /^[-+0-9]/ && $1 == 0 {print; exit}' "$REF_DIR/eigenvalues.dat" > "$WORKDIR/ref_k0.dat"
+(flag, steps, delta, fermi), = rows("sc_summary.dat")
+if not (flag == "T" and 1 <= int(steps) <= 20 and 0 <= float(delta) < 0.001
+        and math.isfinite(float(fermi))):
+    raise SystemExit(f"FAIL: SC convergence flag={flag}, steps={steps}, |dPhi|={delta}, mu={fermi}")
+phi = rows("sc_phi.dat")
+if len(phi) != 121 or not all(abs(float(v)) < 1e-12 for x, y, v in phi):
+    raise SystemExit("FAIL: expected zero potential on the 11x11 undoped grid")
+print(f"PASS: SC converged after {steps} steps, |dPhi|={delta}")
+CHECK
 
-python3 "$COMPARE" "$WORKDIR/ref_k0.dat" "$WORKDIR/output/eig_k0.dat" --tolerance 1e-8
-
-echo "PASS: SC wire eigenvalues match golden data"
+# The signed kz sweep is stored as |k|. Check both endpoints as well as Gamma.
+python3 "$COMPARE" "$REF_DIR/eigenvalues.dat" "$WORKDIR/output/eigenvalues.dat" --tolerance 1e-8

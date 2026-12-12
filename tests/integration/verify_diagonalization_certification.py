@@ -351,12 +351,16 @@ def main() -> int:
 
     print("\n[wire: DENSE FULL/INDEX/ENERGY and FEAST FULL/ENERGY]")
     wire_rows = {}
+    # DENSE FULL at kz = 0 and ±0.1 places the highest 24th state
+    # at -29.0111 eV and the lowest 25th at -28.5493 eV. The window
+    # must select the same 24 global indices at all three points.
+    wire_window = (-34.0, -28.8)
     wire_cases = (
         ("DENSE", "FULL", None),
         ("DENSE", "INDEX", None),
-        ("DENSE", "ENERGY", (-34.0, -28.5)),
+        ("DENSE", "ENERGY", wire_window),
         ("FEAST", "FULL", None),
-        ("FEAST", "ENERGY", (-34.0, -28.5)),
+        ("FEAST", "ENERGY", wire_window),
     )
     for method, mode, energy in wire_cases:
         label = f"wire_{method.lower()}_{mode.lower()}"
