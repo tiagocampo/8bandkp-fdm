@@ -142,6 +142,25 @@ require separate evidence.
 Once the pinned toml-f submodule is initialized, configuring the applications
 uses its local source list without downloading test-drive.
 
+### Stabilization results (2026-12-12)
+
+The six application cases above passed on clean builds with sequential MKL.
+With pFUnit enabled, the following two commands reproduce the wider checks.
+Run them separately to retain the failure status of each group.
+
+```bash
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=1
+ctest --test-dir build -j3 --output-on-failure -R '^(regression_(sc_qw_inas_alsb|sc_bulk_gaas_doped|wire_dense_sparse_consistency)|verification_(wire_gfactor_dense_feast|gfactor_thread_determinism|qw_dense_modes|qw_gfactor_dense_feast|qw_optics_dense_feast|qw_bandstructure_dense_feast|landau_dense_feast))$'
+ctest --test-dir build -j3 --output-on-failure -L '^unit$'
+```
+
+All ten selected checks passed. Of 93 unit targets, 92 passed. The remaining
+target failed one of 48 tests in the controlled Majorana suite.
+At 200 sites, 100 Å spacing and Bx = 0.631 T, the isolation ratio was 39.14
+against a required value above 100. Treat this point as uncertified.
+See the [operating point test](tests/unit/test_controlled_majorana_stage1.pf#L1397).
+The rest of the CTest inventory was outside this run.
+
 ## Quick start
 
 The programs read `input.toml` from the current working directory. They create
