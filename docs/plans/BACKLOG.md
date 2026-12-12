@@ -1,18 +1,57 @@
 # Implementation Backlog — Ordered by Priority
 
-Consolidated from REVIEW.md on 2026-05-06. Updated 2026-08-08.
+## 2026-09-05 consolidation status
+
+This backlog, `REVIEW.md`, and the focused successor trackers under `.scratch/`
+are the current planning authority. The project audit is retained as historical
+detail; it is not a substitute for these current status records.
+
+- **Archived scoped work:** core diagonalization certification and the shared
+  Gamma-point g-factor/velocity certification body, plus the completed
+  post-foundation scientific roadmap and milestone.
+- **Implemented and focused-checked:** wire strain axis/six-component tensor/
+  Bir–Pikus wiring and operational tests; persistent QW CSR reuse (A1); and
+  CSR-native QW FEAST optics (A2). These items are not pending backlog work,
+  but their physical certification boundaries remain explicit below.
+- **Active scientific work:** U13 physical BZ endpoint/twist contract,
+  S1/S2 agreement and BZ-minimum gap; U9 three-column LDOS verifier and
+  non-vacuous symmetry evidence; narrowed U1 window/completeness/BdG matrix
+  falsification; U11 Lecture 13 completion; machine-checkable Löwdin
+  provenance; finite-k wire g-factor definition/benchmark and physical
+  promotion; and physical certification of the finite InAs/GaAs core-shell
+  wire against a matching oracle.
+- **Resolved measured outcome:** the combined strain+SP certificate is
+  published as an expected rejection under the fixed 60-second controls and
+  is not promotion-ready.
+- **Completed performance batch:** copy-free wire block selection (A3), one
+  dense-to-CSR conversion policy (A4), and shared optical scratch/matrix
+  elements (A5) are archived with their accepted bounded evidence limitations.
+- **Active remediation closeout:** F01–F16 Tasks 1–12 are implemented and
+  focused-checked; Task 13 (final integration, broad bounded verification,
+  finding-by-finding audit, and handoff synchronization) remains open.
+- Durable historical detail: `docs/project-physics-performance-audit-2026-08-23.md`.
+- BdG parent leftovers: `docs/plans/2026-08-23-bdg-majorana-leftovers.md`.
+
+
+Consolidated from REVIEW.md on 2026-05-06. Updated 2026-08-24.
 Piezoelectric explicitly excluded (ZB [001] = zero by symmetry, wires = negligible).
-Phases 1-25 + Phase 26 + Phase 27 complete (Phase 26 = U2 close-out: seam siblings
-+ slim Pfaffian plug-in + heuristic retirement, PR #42 merged 2026-07-26 to
-`main@257b3c4`; Phase 27 = U10 close-out: per-B min-|Pf| proxy + Pfaffian-native
-z2 + non-flat z2 colormap deferred to U13, PR #43 ready-to-push on
-`feat/bdg-u10-pfaffian-phase-diagram` HEAD `da87b70`). ctest 51/51 unit +
-3/3 wire_bdg regression + 2/2 slim_pfaffian regression + 1/1 degeneracy
-regression + 1/1 lecture 13 acceptance gate green.
-Phase 21 in progress (PR #35). Phases 18-19 + 22 are active backlog
-(architectural cleanup, extended cross-code, FEAST parity). Parent BdG
-validation plan (`docs/plans/2026-06-14-001-feat-bdg-majorana-validation-plan.md`)
-still in progress — **U1, U9 open; U2 merged, U10 closed, U13 deferred**.
+Historical Phases 1-28 record completed milestone scopes; this does not mean
+that every follow-up associated with those phases is closed (Phase 26 = U2
+close-out: seam siblings + slim Pfaffian
+plug-in + heuristic retirement, PR #42 merged 2026-07-26 to `main@257b3c4`;
+Phase 27 = U10 close-out: per-B min-|Pf| proxy + Pfaffian-native z2 + non-flat
+z2 colormap deferred to U13, PR #43 ready-to-push on
+`feat/bdg-u10-pfaffian-phase-diagram` HEAD `da87b70`; **Phase 28 = wire
+g-factor certification route** on `feat/bdg-u13-bloch-pfaffian`, mirroring
+bulk (Phase 09/ticket 09) and QW (Phase 10/ticket 10) with wire-specific
+selector invariants). ctest 56/56 unit + 1/1 wire cert integration test
+green; full U13 wire Bloch-Pfaffian sweep remains a separate scoped PR
+per CLAUDE.md Known Issues.
+Phases 18-19 + 22 are active backlog (architectural cleanup, extended
+cross-code, FEAST parity). The historical BdG parent plan is archived at
+`docs/plans/archive/2026-06-14-001-feat-bdg-majorana-validation-plan.md`;
+**U1, U9, partial U11, and the U13 strict gate** continue in
+`docs/plans/2026-08-23-bdg-majorana-leftovers.md`.
 
 ---
 
@@ -193,7 +232,10 @@ Validation coverage matrix — YAML universe file + COVERAGE annotation conventi
 
 ## Phase 13: COMPLETED (2026-05-12)
 
-Strain validation across geometries — bulk, QW, and wire strain verification against published/analytical results.
+Strain validation across geometries — bulk, QW, and wire operational/benchmark
+verification against analytical or published controls, plus the physically
+validated De Caro–Tapfer periodic strip. The finite InAs/GaAs core-shell wire
+remains `expected-rejection`; the periodic strip does not certify that route.
 
 **Brainstorm:** `docs/brainstorms/2026-05-11-strain-validation-requirements.md`
 **Plan:** `docs/plans/2026-05-11-strain-validation-plan.md`
@@ -208,7 +250,10 @@ Strain validation across geometries — bulk, QW, and wire strain verification a
 - Shared `bir_pikus_biaxial_001()` extracted to `star_helpers.py`
 - Code-review fix pass (commit `aff4ca7`)
 
-**Remaining gaps:** All items have documented justification (see Known Limitations below).
+**Remaining scope:** The operational/benchmark checks for the finite core-shell
+route have documented justification (see Known Limitations below), and that
+route remains without a boundary-matched physical certificate. The separate
+De Caro–Tapfer periodic-strip certificate is complete.
 
 ---
 
@@ -280,7 +325,7 @@ Post-completion bug fixes and polish from code review.
 
 ---
 
-## Remaining Backlog — Phases 1-20 CLOSED, Phases 18-19 Active
+## Remaining Backlog — historical milestone work delivered; Phases 18-19 active
 
 | Source | What | Status | Resolution |
 |--------|------|--------|------------|
@@ -288,13 +333,13 @@ Post-completion bug fixes and polish from code review.
 | #37 | `validate_simulation_config` | COMPLETE | Implemented as `simulation_config_validate` in `defs.f90` (lines 518-586) |
 | #37 | `contiguous` gaps | COMPLETE | All 3 known sites fixed: ZB8bandQW, utils.f90 dns(:,:), spin_projection.f90 psi(:), hamiltonianConstructor.f90 velocity arrays |
 | #8 | Integration tests: wire hexagon | COMPLETE | `regression_wire_hexagon` registered in CTest |
-| #8 | Integration tests: wire strain | COMPLETE | `verify_strain_wire_profile.py` registered as `strain_validation_wire` |
+| #8 | Integration tests: wire strain | COMPLETE — OPERATIONAL | `verify_strain_wire_profile.py` registered as `strain_validation_wire`; this is not full De Caro–Tapfer physical certification |
 | #8 | Integration tests: SC wire | COMPLETE | `regression_sc_wire` registered in CTest |
 | #26 | Docs physics revamp tasks 3-12 | COMPLETE | All 12 tasks complete or superseded by lecture-test pairs, verification ladder, and standard-star benchmarks |
 | #55 | CSR Krylov snapshots (7/7 paths) | COMPLETE | SC loop, optics wire, gfactor wire snapshots added (Phase 15) |
 | #56 | Standard-star tightening | COMPLETE | S4 onset reference, S7 g-factor reference, wrapper centralization, Roth formula fix (Phase 15) |
 | #38 | Rashba BdG calibration | COMPLETE | mu at CB subband (0.638 eV), FEAST window fixed, B sweep demonstrates phase transition in lecture_13 (Phase 16) |
-| #59 | Strain validation | COMPLETE | Bulk/QW/wire scripts, CTest registered, code-review pass applied (Phase 13) |
+| #59 | Strain validation | COMPLETE — PERIODIC CERTIFICATE PUBLISHED | Bulk/QW/wire scripts and CTest registration, plus the De Caro–Tapfer periodic-strip certificate; the finite InAs/GaAs core-shell route remains expected-rejection |
 | #60 | Code review findings (29 fixes) | COMPLETE | BdG/topological/numerical/dead-code/contiguous/Python/test fixes (Phase 17a) |
 | #61 | Right-edge Majorana xi regression | COMPLETE | `forward_tail` direction fix + fallback + test (Phase 17b) |
 | #62 | NaN guard + test polish | COMPLETE | BdG delta_0 NaN rejection, is_z2_transition test cleanup (Phase 17c) |
@@ -378,7 +423,8 @@ Blocked on: kdotpy API capabilities (LL symbolic mode, hzy() integration)
 
 ## Phase 20: COMPLETED (2026-06-01)
 
-Deep physics validation — TRK sum rule, Hermiticity, verification ladder rungs 7-8, wire strain quantitative.
+Deep physics validation — TRK sum rule, Hermiticity, verification ladder rungs
+7-8, and operational/benchmark-scoped wire strain quantitative checks.
 
 **Commits:** `b8f16a2` (delivery), `0582ee6` (review fixes), `a36ef34` (test count, dynamic edge, refactor), `3596737` (wire strain test fix).
 
@@ -389,18 +435,18 @@ Deep physics validation — TRK sum rule, Hermiticity, verification ladder rungs
 | Idea 7 | TRK sum rule / f-sum rule invariant checks | **DONE** — `tests/support/trk_helpers.f90` (6 routines) + `tests/unit/test_trk_sum_rule.pf` (7 tests: bulk GaAs/InAs CB+HH, isotropy, QW CSR, wire CSR) |
 | Idea 8 | Hermiticity smoke test for all geometries | **DONE** — 20 hermiticity tests across 6 test files (bulk, QW, wire, BdG, Landau, BHZ, blocks) |
 | Idea 5 (partial) | Verification ladder rungs 7-8 | **DONE** — `verify_8band_rung7_gfactor.py` (R7.1 bulk Roth 4 materials, R7.2 QW consistency) + `verify_8band_rung8_optical.py` (R8.1 Kane self-consistency, R8.2 absorption edge 10meV, R8.3 TE/TM ordering) |
-| Idea 6 (partial) | Wire strain quantitative | **DONE** — `verify_strain_wire_quantitative.py` (R10a gap direction, R10b HH>LH, R10c measurable VB shift, R11 quantitative gap shift 15% tolerance) |
+| Idea 6 (partial) | Wire strain quantitative | **DONE — OPERATIONAL/BENCHMARK SCOPE** — `verify_strain_wire_quantitative.py` (R10a gap direction, R10b HH>LH, R10c measurable VB shift, R11 quantitative gap shift 15% tolerance); not full De Caro–Tapfer physical certification |
 
 ### Code review fixes applied:
 - Dynamic absorption edge search window (replaces hard-coded 1.5–2.0 eV with `e_transition ± 0.3 eV`)
 - Extracted `diagonalize_bulk_at_k` helper in `trk_helpers.f90` (eliminates 3× boilerplate)
-- Wire strain test: 25×25 grid, narrowed FEAST window [-0.5, 1.0] eV, R10 qualitative + R11 quantitative
+- Wire strain operational/benchmark test: 25×25 grid, narrowed FEAST window [-0.5, 1.0] eV, R10 qualitative + R11 quantitative; the full De Caro–Tapfer physical gate remains open
 
 ---
 
-## Phase 21: IN_PROGRESS (PR #35)
+## Phase 21: COMPLETED (PR #35 merged 2026-06-05)
 
-Publishable validation benchmarks — ISBT oscillator strength, SC Schrödinger-Poisson, exciton Bastard reference.
+Publishable validation benchmarks — ISBT oscillator strength, SC Schrödinger-Poisson, exciton Baston reference. Branch `feat/publishable-benchmarks-phase21` merged at `e52a2702`; 6 follow-up issues (#29–#34) separated as own scope per BACKLOG "Minor Carry-Over Items".
 
 **PRD:** `.scratch/publishable-benchmarks/PRD.md`
 **Issues:** `.scratch/publishable-benchmarks/issues/` (6 issues)
@@ -549,7 +595,7 @@ PR #41 BdG/Majorana P1 stabilization + blocker fixes — the addendum that unblo
 **P1 stabilization spec:** `docs/superpowers/specs/archive/2026-07-01-bdg-p1-fix-design.md` (IMPLEMENTED)
 **Companion blocker-fixes plan:** `docs/superpowers/plans/archive/2026-07-05-pr41-blocker-fixes.md` (17 commits, Phases A+B+C+C.8)
 **Companion completion spec:** `docs/superpowers/specs/archive/2026-07-05-pr41-completion-design.md` (IMPLEMENTED, addendum)
-**Parent plan (NOT archived, still in progress):** `docs/plans/2026-06-14-001-feat-bdg-majorana-validation-plan.md`. Units shipped in Phase 24: U3, U4, U5, U6, U7, U12. Partial: U11. Still open: U1, U9, U10. Deferred: U13 (separate scoped PR per CLAUDE.md Known Issues).
+**Historical parent plan:** `docs/plans/archive/2026-06-14-001-feat-bdg-majorana-validation-plan.md`. Current leftovers are tracked in `docs/plans/2026-08-23-bdg-majorana-leftovers.md`.
 
 ### Delivered (PR #41)
 
@@ -668,7 +714,7 @@ Per user decision (option **b**, 2026-07-12): document the gap and skip from the
 
 ## Phase 26: COMPLETED (2026-07-13)
 
-BdG evaluator Pfaffian plug-in (U2 close-out, slim witness for wire rung). Branch: `feat/bdg-u2-actual-ship`, plan at `docs/plans/2026-07-13-002-feat-bdg-u2-actual-ship.md`, 8 commits (4801dd5..120c1d2).
+BdG evaluator Pfaffian plug-in (U2 close-out, slim witness for wire rung). Branch: `feat/bdg-u2-actual-ship`, plan at `docs/plans/archive/2026-07-13-002-feat-bdg-u2-actual-ship.md`, 8 commits (4801dd5..120c1d2).
 
 - Seam siblings on `bdg_observables.f90`: `eval_bdg_pfaffian_witness_csr` (CSR BdG → s2_sign, wire-rung invariant via slim projected Pfaffian; thin wrapper over `wire_pfaffian_witness_sweep`, ticket 04; retyped to take `bdg_pfaffian_params_t` per ticket 01) and `eval_bdg_kitaev_majorana` (H_k_array + k_par_values → majorana_number, QW+Kitaev rung; wraps `kitaev_majorana_number`).
 - SSOT `bdg_pfaffian_params_t` + factory `bdg_pfaffian_params_with_floor` (default `bdg_default_pfaffian_floor = 1.0e-12_dp`) wired from default to call site per ticket 01; orphan dense `wire_pfaffian_witness` + `s1_project`/`s2_construct` helpers retired per ticket 02 (the 2 dense-subroutine literal sites at `:1680`/`:1698` deleted with the subroutine; only the CSR sweep `:1781` site consumes the floor).
@@ -690,7 +736,7 @@ ctest 51/51 unit tests pass (the 52→51 drop is the ctest-target-vs-`@test`-sub
 
 ## Phase 27: COMPLETED (2026-08-08)
 
-U10 close-out (Pfaffian phase diagram from the wire path). Branch: `feat/bdg-u10-pfaffian-phase-diagram`, plan at `docs/plans/2026-06-14-001-feat-bdg-majorana-validation-plan.md` §U10, 10 commits ahead of `main` (PR #43 ready-to-push at HEAD `28ce1b0`).
+U10 close-out (Pfaffian phase diagram from the wire path). Branch: `feat/bdg-u10-pfaffian-phase-diagram`, historical plan at `docs/plans/archive/2026-06-14-001-feat-bdg-majorana-validation-plan.md` §U10, 10 commits ahead of `main` (PR #43 ready-to-push at HEAD `28ce1b0`).
 
 - **T1a (seam extension, commit `1ee9ba2`)**: `wire_pfaffian_witness_sweep` + `eval_bdg_pfaffian_witness_csr` gained optional `best_pf_abs` out-arg threading the per-B min-|Pf| magnitude through the seam.
 - **T1b (per-B min-|Pf| producer, commit `0a62143`)**: `write_wire_slim_pfaffian_witness` added to `outputFunctions.f90`; emits `B=<val> |Pf|=<val>` rows consumable by the lecture 13 regex.
@@ -766,21 +812,32 @@ Items that were explicitly deferred or relaxed with documented justification:
 | 10. Standard-star benchmarks | — | 7 material systems S1-S7, assertions tightened | DONE |
 | 11. Lecture-test pairs | — | 14 executable lectures | DONE |
 | 12. Coverage matrix | — | YAML universe + annotations + generator | DONE |
-| 13. Strain validation | — | Bulk/QW/wire strain verification | DONE |
+| 13. Strain validation | — | Bulk/QW operational/benchmark verification plus the physically validated De Caro–Tapfer periodic strip; finite InAs/GaAs core-shell remains expected-rejection | DONE — SCOPED |
 | 14. Quick wins | — | Contiguous, coverage orphans, gfactor golden data | DONE |
 | 15. Validation tightening | — | Krylov 7/7, standard-star tightening, docs revamp re-scope | DONE |
 | 16. Integration + Rashba | — | Wire hexagon, SC wire, Rashba BdG calibrated | DONE |
 | 17. Post-completion fixes | — | 29 code review findings, fit-tail regression fix, NaN guard | DONE |
 | 18. Architectural cleanup | — | Architecture review (U-C/U-A/U-C5/U-B/C7/C8/U-C2), defs decomposition, grid accessor migration, stop 1 replacement | PENDING |
 | 19. Extended cross-code | — | Wire/Landau/g-factor/strain/Berry/Chern cross-code validation | PENDING (blocked on kdotpy API) |
-| 20. Deep physics validation | — | TRK sum rule (7 tests), Hermiticity (20 tests), rungs 7-8 (g-factor + optical), wire strain quantitative | DONE |
-| 21. Publishable benchmarks | — | ISBT 6-config sweep (42 checks), SC benchmark (5 checks), exciton tightening + Bastard 1982 | IN_PROGRESS (PR #35) |
+| 20. Deep physics validation | — | TRK sum rule (7 tests), Hermiticity (20 tests), rungs 7-8 (g-factor + optical), periodic De Caro–Tapfer wire certificate, and expected-rejection finite core-shell checks | DONE — SCOPED |
+| 21. Publishable benchmarks | — | ISBT 6-config sweep (42 checks), SC benchmark (5 checks), exciton tightening + Bastard 1982 | **DONE (PR #35 merged 2026-06-05 at `e52a2702`; 6 follow-up issues #29–#34 separate-scope)** |
 | 22. FEAST parity | — | Sparse FEAST first-class for all geometries except bulk (ADR 0005); window gate (#10) → QW g-factor → QW optics → Landau | PENDING |
 | 23. U8 wire BdG window routing (PR40) | — | All-zero minigap fix: window routing via `apply_solver_window`, auto-fallback removal, Gershgorin window guard, 10 follow-up C1–C10 (parser, validate, sentinel, named constant, sweep rewrite, PHS test, doc cleanup), C-fix1 rashba config, doc-drift fix. 23 commits `dcdea33..84e238a`. 126/126 ctest green; pushed, OPEN awaiting merge. | DONE |
-| 24. PR #41 BdG/Majorana P1 stabilization + blocker fixes | — | P1 stabilization (Phase 1–4, 28 commits on `feat/bdg-p1-stabilization`): physics correctness TDD-doubled, test teeth, architecture cleanup, hygiene + docs. Blocker fixes (Phase A P0 + B P1 + C docs + C.8 μ-window tighten, 17 commits): slim-Pfaffian row fix, wire-polarization emitter + real-eigensolve verifier, S1/S2 synthetic disclosure, acceptance-gate tighten 2.0→1.0 T, 3-witness reconcile, cross-builder identity test, zero-escape hatch drop, doc fixes (Status footers, lecture disclosures, ADR amendments, spec line-23 fix). 9/9 BdG regression GREEN + acceptance gate PASS. PR #41 pushed 2026-07-06 (`b949e00`). 4 docs archived to `docs/superpowers/{plans,specs}/archive/`. Parent BdG validation plan (`docs/plans/2026-06-14-001`) NOT archived (U1/U2/U9/U10 still open; U13 deferred). | DONE |
+| 24. PR #41 BdG/Majorana P1 stabilization + blocker fixes | — | P1 stabilization (Phase 1–4, 28 commits on `feat/bdg-p1-stabilization`): physics correctness TDD-doubled, test teeth, architecture cleanup, hygiene + docs. Blocker fixes (Phase A P0 + B P1 + C docs + C.8 μ-window tighten, 17 commits): slim-Pfaffian row fix, wire-polarization emitter + real-eigensolve verifier, S1/S2 synthetic disclosure, acceptance-gate tighten 2.0→1.0 T, 3-witness reconcile, cross-builder identity test, zero-escape hatch drop, doc fixes (Status footers, lecture disclosures, ADR amendments, spec line-23 fix). 9/9 BdG regression GREEN + acceptance gate PASS. PR #41 pushed 2026-07-06 (`b949e00`). 4 docs archived to `docs/superpowers/{plans,specs}/archive/`. Parent BdG validation plan archived at `docs/plans/archive/2026-06-14-001-feat-bdg-majorana-validation-plan.md`; remaining U1, U9, U11, and U13 work is focused in `docs/plans/2026-08-23-bdg-majorana-leftovers.md`. | DONE |
 | 25. Phase 24 follow-ups (adversarial review cleanup pass) | — | 4 parallel subagents (A: PR #41 doc/test, B: BdG P1 architecture, C: BdG P1 hygiene, D: PR #39 shell wrapper) resolved DONE-WITH-GAPS findings from adversarial review. `extract_block_csr` moved to `sparse_matrices.f90`; 4 inline `open()` blocks consolidated to named writers; 26 bare `stop 1` → `error stop '<descriptive message>'`; B.2 escape hatch removed (strict `@assertTrue` + `@todo U13`); 8 P1-spec doc-drift lines + 3 ADR 0008 lines reconciled; 10 "4-witness" labels swept to "3-witness"; PRD reconciliation (14→47 commits, 124/124→145/145); `TOLERANCE_BCRIT_RANGE` 2.0→1.0; PR #39 shell wrapper created. BLOCKING-EMPIRICAL gap (A.3a/A.3b integration) resolved per option (b): `verify_majorana_polarization.py` documented `@todo U13`, exits 0 with `SKIP` message; acceptance gate covers 3-witness regression net. Build green, 49/50 unit + 8/8 BdG regression + 4/4 spectral + 3/3 wire BdG regression + 1/1 lecture 13 GREEN. 1 expected unit fail (`test_wire_pfaffian_witness` — strict assertion unreachable on synthetic fixtures, `@todo` U13). | DONE |
 | 26. U2 close-out — BdG evaluator Pfaffian plug-in | — | Branch `feat/bdg-u2-actual-ship` follow-up to PR #42 (MERGED 2026-07-26, squash `257b3c4`). Seam siblings `eval_bdg_pfaffian_witness_csr` (wire rung, slim projected Pfaffian via `wire_pfaffian_witness_sweep`, ticket 04; retyped to `bdg_pfaffian_params_t` ticket 01) + `eval_bdg_kitaev_majorana` (QW+Kitaev rung, wraps `kitaev_majorana_number`) on `bdg_observables.f90`. SSOT `bdg_pfaffian_params_t` + factory `bdg_pfaffian_params_with_floor` (default `bdg_default_pfaffian_floor`, ticket 01); orphan dense `wire_pfaffian_witness` + helpers retired (ticket 02). Rename `compute_z2_gap*` → `*_bhz_heuristic` (ticket 03). Migrate `main_topology.f90:1371` to seam. Fix latent `wire_pfaffian_witness` omega(1:4,1:4) all-zeros bug (retained in CSR sweep). Test contracts tightened to `s2 ∈ {-1, 0, +1}` + User Story 5 meta-test (ticket 03); dense `test_wire_pfaffian_witness.pf` retired (ticket 02) ⇒ 51/51 unit green (ctest-target count). 3-witness acceptance gate (4-witness slim-Pfaffian row reverted in 8e9128d, reserved for U13, ticket 05). Polarization verifier colormap SKIP precondition. AGENTS.md inventory + DAG updated (`bdg_pfaffian_params_t`). Lesson doc + memory entry. **PR #42 MERGED 2026-07-26 (squash `257b3c4`) → U2 closed.** Scratch archived 2026-08-08: `.scratch/bdg-u2-actual-ship/` → `.scratch/archive/bdg-u2-finish/`. | DONE |
 | 27. U10 close-out — Pfaffian phase diagram from wire path | — | Branch `feat/bdg-u10-pfaffian-phase-diagram` PR #43 ready-to-push (HEAD `da87b70`, 11 commits ahead of `main@257b3c4`). T1a seam-magnitude out-arg `1ee9ba2` + T1b per-B min-\|Pf\| producer `0a62143` + T2 config-driven writer paths + sibling phase fixture `9de1cef` + T3 Pfaffian-native z2 column `{-1,+1,0}` `29e85c5` + T4 BLOCKED (non-flat z2 colormap physically unsatisfiable inside FEST envelope → U13 deferred) + T5 gate precondition + doc-drift cleanup `1a7767e` + `d17f75b` + T6 proxy at-floor detection `b6f6b05` + doc-drift cleanup `cd1d427` + PR #43 review close-outs P1 (`28ce1b0`, parser format mismatch) + P2 (`63611d3`, all-zero short-circuit). 51/51 unit + 3/3 wire_bdg regression + 2/2 slim_pfaffian regression + 1/1 degeneracy regression (test_pfaffian_degeneracy_detection.py 5/5 PASS) + 1/1 lecture 13 acceptance gate green. Full Bloch-Pfaffian remains U13 (BLOCKING-EMPIRICAL per CLAUDE.md Known Issues). Pushed to `origin` 2026-08-08; PR #43 body refreshed. Scratch archived 2026-08-08: `.scratch/bdg-u10-pfaffian-phase-diagram/` → `.scratch/archive/bdg-u10-pfaffian-phase-diagram/`. | DONE |
+| 28. Wire g-factor certification route | — | Scoped implementation is complete on branch `feat/bdg-u13-bloch-pfaffian`: shared typed Löwdin provenance, certified Kramers target, and Gamma-point (`k_z=0`) wire response remain accepted. Finite-`k_z` work is closed as symmetric identity diagnostics plus explicit expected rejection for nonzero-`k_z` g-factor requests. Retained fixed-width wire rows are `benchmark-only`; no finite-`k_z` physical promotion or universal golden number is certified. | DONE — SCOPED |
+| 29. Cross-geometry g-factor certification matrix | — | Historical core aggregator/schema implementation and first-pass output on branch `feat/bdg-u13-bloch-pfaffian`. The 10-row first pass (8 certified, 2 expected-rejection, 0 benchmark-only) remains implementation evidence, not full convergence or physical-promotion closure. The follow-up assessment is archived as resolved: the wire fixture list remains empty, retained rows are benchmark-only, and future physical promotion is not certified without an independent reference. | DONE — CORE FIRST PASS |
 
-**Phases 1-25 + Phase 26 (U2 close-out) + Phase 27 (U10 close-out) complete.** 145+ tests pass (BdG regression suite + acceptance-gate label + 51/51 unit including 6 seam-sibling tests in `test_bdg_pfaffian_witness_csr.pf` + 1/1 degeneracy regression). Phase 21 in progress (PR #35). Phases 18-19 + 22 are active backlog (architecture deepening + FEAST parity). Parent BdG validation plan still in progress — **U1, U9 open; U2 MERGED, U10 closed, U13 deferred per CLAUDE.md Known Issues**; U6 verifier @todo U13 BLOCKING-EMPIRICAL documented per option (b).
+**Historical Phases 1-28 milestone scopes are complete.** 145+ tests are
+recorded across the historical BdG, acceptance-gate, unit, wire-certification,
+and Phase 21 benchmark work. Follow-up scope associated with Phases 18-19 + 22
+remains active (architecture deepening + FEAST parity), as do the focused U1,
+U9, partial U11, and U13 leftovers in
+`docs/plans/2026-08-23-bdg-majorana-leftovers.md`. The g-factor certification
+follow-up tracker is archived as scoped complete: finite-kz requests are
+expected rejections, retained wire convergence rows are `benchmark-only`, and
+future reference-grade physical promotion is not certified. Its closeout is at
+`.scratch/archive/gfactor-certification-leftovers/`.
 Source of truth: `docs/plans/BACKLOG.md` (this file) and `docs/plans/REVIEW.md`.

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Architecture review — 8bandkp-fdm</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({startOnLoad:true,theme:"neutral",securityLevel:"loose"});
+  </script>
+  <style>
+    .deep{background:linear-gradient(135deg,#0f172a,#1e293b)}
+    .seam{border-style:dashed}
+  </style>
+</head>
+<body class="bg-stone-50 text-slate-900">
+<main class="max-w-6xl mx-auto px-6 py-12 space-y-12">
+  <header class="border-b border-slate-300 pb-8">
+    <p class="text-xs uppercase tracking-[.25em] text-emerald-700">23 August 2026</p>
+    <h1 class="mt-2 text-4xl font-serif">Architecture review — 8bandkp-fdm</h1>
+    <div class="mt-5 flex flex-wrap gap-4 text-xs text-slate-600">
+      <span class="border border-slate-400 bg-white px-3 py-1">solid box = module</span>
+      <span class="border border-dashed border-slate-500 bg-white px-3 py-1">dashed = seam</span>
+      <span class="border border-red-500 bg-red-50 px-3 py-1">red = repeated work</span>
+      <span class="deep text-white px-3 py-1">dark = deep module</span>
+    </div>
+  </header>
+
+  <section class="space-y-10">
+    <article class="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+      <div class="flex items-center gap-3"><h2 class="text-2xl font-serif">1. Persist the QW CSR structure</h2><span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">Strong</span><span class="rounded-full bg-slate-100 px-3 py-1 text-xs">in-process</span></div>
+      <p class="mt-3 font-mono text-xs text-slate-600">src/apps/main.f90 · src/physics/hamiltonian_qw.f90 · src/physics/hamiltonian_wire.f90 · src/math/sparse_matrices.f90</p>
+      <div class="mt-6 grid gap-5 md:grid-cols-2">
+        <div><p class="text-xs uppercase tracking-wider text-red-700">Before</p><pre class="mermaid mt-2">flowchart LR
+K[k point] --> A[csr_add twice]
+A --> B[COO scatter]
+B --> C[sort + CSR rebuild]
+C --> D[FEAST]
+D --> E[free structure]
+classDef leak fill:#fee2e2,stroke:#dc2626
+class A,C,E leak</pre></div>
+        <div><p class="text-xs uppercase tracking-wider text-emerald-700">After</p><pre class="mermaid mt-2">flowchart LR
+I[one sentinel build] --> P[persistent CSR + map]
+K[k point] --> V[value updates]
+V --> P
+P --> F[FEAST]
+classDef deep fill:#1e293b,color:#fff,stroke:#0f172a
+class P deep</pre></div>
+      </div>
+      <div class="mt-5 grid gap-4 md:grid-cols-2 text-sm"><p><b>Problem.</b> The fast path updates values, then loses locality by rebuilding metadata because the caller frees the Hamiltonian.</p><p><b>Solution.</b> Keep the sentinel structure alive, update derived values, and reuse the existing COO-to-CSR value map.</p></div>
+      <ul class="mt-4 grid grid-cols-2 gap-2 text-sm text-slate-700 md:grid-cols-4"><li>One structure build</li><li>NNZ-scaled value writes</li><li>Tests hit existing seam</li><li>No new interface</li></ul>
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+      <div class="flex items-center gap-3"><h2 class="text-2xl font-serif">2. Keep QW FEAST optics in CSR</h2><span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">Strong</span><span class="rounded-full bg-slate-100 px-3 py-1 text-xs">in-process</span></div>
+      <p class="mt-3 font-mono text-xs text-slate-600">src/apps/main_optics.f90 · src/math/eigensolver.f90 · src/physics/hamiltonian_qw.f90</p>
+      <div class="mt-6 grid gap-5 md:grid-cols-2">
+        <div class="relative h-64 rounded-xl border border-red-200 bg-red-50 p-5"><p class="text-xs uppercase tracking-wider text-red-700">Before</p><div class="mt-5 space-y-3 text-center text-sm"><div class="rounded border bg-white p-3">dense QW builder</div><div>↓ full N² scan twice</div><div class="rounded border border-red-400 bg-white p-3">COO allocate + sort + CSR</div><div>↓</div><div class="rounded border bg-white p-3">FEAST</div></div></div>
+        <div class="relative h-64 rounded-xl border border-emerald-200 bg-emerald-50 p-5"><p class="text-xs uppercase tracking-wider text-emerald-700">After</p><div class="mt-5 grid grid-cols-2 gap-4 text-center text-sm"><div class="rounded border bg-white p-4">DENSE<br/>dense builder<br/>↓<br/>LAPACK</div><div class="deep rounded p-4 text-white">FEAST<br/>CSR workspace<br/>↓<br/>solve_sparse</div></div><p class="mt-5 text-center text-xs">representation chosen once at the application seam</p></div>
+      </div>
+      <div class="mt-5 grid gap-4 md:grid-cols-2 text-sm"><p><b>Problem.</b> Every optics k-point crosses dense→CSR, allocating and sorting before FEAST.</p><p><b>Solution.</b> Route FEAST through the existing QW CSR builder; preserve dense LAPACK unchanged.</p></div>
+      <ul class="mt-4 grid grid-cols-2 gap-2 text-sm text-slate-700 md:grid-cols-4"><li>Delete hot conversion</li><li>Preserve solver contract</li><li>Higher locality</li><li>Spectra remain oracle</li></ul>
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+      <div class="flex items-center gap-3"><h2 class="text-2xl font-serif">3. Remove wire CSR deep copies</h2><span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">Strong</span><span class="rounded-full bg-slate-100 px-3 py-1 text-xs">in-process</span></div>
+      <p class="mt-3 font-mono text-xs text-slate-600">src/physics/hamiltonian_wire.f90 · src/math/sparse_matrices.f90</p>
+      <div class="mt-6 grid gap-5 md:grid-cols-2">
+        <div class="rounded-xl border border-red-200 p-5"><p class="text-xs uppercase tracking-wider text-red-700">Before</p><div class="mt-5 flex items-center justify-between gap-3 text-center text-xs"><div class="rounded border p-3">workspace<br/>12 blocks</div><div class="text-red-600">→ deep-copy allocatables →</div><div class="rounded border p-3">local array<br/>12 blocks</div><div>→ table</div></div></div>
+        <div class="rounded-xl border border-emerald-200 p-5"><p class="text-xs uppercase tracking-wider text-emerald-700">After</p><div class="mt-5 flex items-center justify-center gap-5 text-center text-xs"><div class="deep rounded p-4 text-white">workspace blocks</div><div>→ copy-free tag selection →</div><div class="rounded border p-4">same 52-entry table</div></div></div>
+      </div>
+      <div class="mt-5 grid gap-4 md:grid-cols-2 text-sm"><p><b>Problem.</b> A private adapter copies allocatable CSR storage before table-driven insertion.</p><p><b>Solution.</b> Select workspace-owned blocks without copying; keep the SSOT table and generic insertion untouched.</p></div>
+      <ul class="mt-4 grid grid-cols-2 gap-2 text-sm text-slate-700 md:grid-cols-4"><li>Delete shallow adapter</li><li>Preserve SSOT</li><li>Fewer allocations</li><li>Wire-wide leverage</li></ul>
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+      <div class="flex items-center gap-3"><h2 class="text-2xl font-serif">4. One dense-to-CSR policy</h2><span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800">Worth exploring</span><span class="rounded-full bg-slate-100 px-3 py-1 text-xs">in-process</span></div>
+      <p class="mt-3 font-mono text-xs text-slate-600">src/core/utils.f90 · src/math/eigensolver.f90 · src/math/sparse_matrices.f90</p>
+      <div class="mt-6 grid gap-5 md:grid-cols-2">
+        <pre class="mermaid">flowchart TB
+L[Landau endpoint] --> U[utils converter]
+F[FEAST dense adapter] --> E[eigensolver converter]
+U --> I[insertion sort]
+E --> M[merge sort]
+classDef leak fill:#fee2e2,stroke:#dc2626
+class U,E,I,M leak</pre>
+        <pre class="mermaid">flowchart TB
+L[Landau endpoint] --> S[one sparse conversion policy]
+F[FEAST dense adapter] --> S
+S --> C[CSR consumers]
+classDef deep fill:#1e293b,color:#fff
+class S deep</pre>
+      </div>
+      <div class="mt-5 grid gap-4 md:grid-cols-2 text-sm"><p><b>Problem.</b> Two converters own separate zero/allocation/sort policies; one misleadingly carries an MKL name.</p><p><b>Solution.</b> Prove structural/value identity, migrate callers, then delete duplicate code and naming.</p></div>
+      <ul class="mt-4 grid grid-cols-2 gap-2 text-sm text-slate-700 md:grid-cols-4"><li>One policy</li><li>Delete duplicate sort</li><li>Clear ownership</li><li>Moderate runtime gain</li></ul>
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+      <div class="flex items-center gap-3"><h2 class="text-2xl font-serif">5. Share optical transition work</h2><span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800">Worth exploring</span><span class="rounded-full bg-slate-100 px-3 py-1 text-xs">in-process</span></div>
+      <p class="mt-3 font-mono text-xs text-slate-600">src/physics/optical_spectra.f90 · src/apps/main_optics.f90</p>
+      <div class="mt-6 grid gap-5 md:grid-cols-2 text-center text-sm">
+        <div class="rounded-xl border border-red-200 p-5"><p class="text-xs uppercase tracking-wider text-red-700">Before</p><div class="mt-4 grid grid-cols-2 gap-3"><div class="rounded bg-red-50 p-3">absorption<br/>alloc + 3 SpMV</div><div class="rounded bg-red-50 p-3">gain<br/>alloc + 3 SpMV</div><div class="rounded bg-red-50 p-3">emission<br/>alloc + 3 SpMV</div><div class="rounded bg-red-50 p-3">ISBT<br/>alloc + SpMV</div></div></div>
+        <div class="rounded-xl border border-emerald-200 p-5"><p class="text-xs uppercase tracking-wider text-emerald-700">After</p><div class="deep mt-4 rounded p-4 text-white">one scratch + one direction-resolved transition calculation</div><div class="mt-3">↓ existing observable-specific occupation and prefactor formulas</div></div>
+      </div>
+      <div class="mt-5 grid gap-4 md:grid-cols-2 text-sm"><p><b>Problem.</b> Enabled observables repeat scratch allocation and identical velocity SpMV/dot-product work.</p><p><b>Solution.</b> Compute transition matrix elements once and feed the existing distinct physics accumulators.</p></div>
+      <ul class="mt-4 grid grid-cols-2 gap-2 text-sm text-slate-700 md:grid-cols-4"><li>Reuse scratch</li><li>Fewer SpMVs</li><li>Preserve occupations</li><li>Do after CSR work</li></ul>
+    </article>
+  </section>
+
+  <section class="deep rounded-2xl p-8 text-white">
+    <p class="text-xs uppercase tracking-[.2em] text-emerald-300">Top recommendation</p>
+    <h2 class="mt-2 text-3xl font-serif">Make the QW CSR workspace genuinely persistent</h2>
+    <p class="mt-4 max-w-3xl text-slate-200">It has the strongest combination of measured hot-path location, existing primitives, no interface growth, broad leverage across k-point sweeps, and a working wire reference implementation. Then route QW FEAST optics through that same deep module so the second-largest conversion cost disappears rather than moving elsewhere.</p>
+    <p class="mt-4 text-sm text-emerald-200">Scientific blockers still outrank performance work: U13 and wire strain must retain their uncertified labels until their physical contracts close.</p>
+  </section>
+</main>
+</body>
+</html>
