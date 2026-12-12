@@ -657,6 +657,10 @@ module definitions
     case ('wire')
       if (cfg%wire%nx <= 0) error stop 'validate_preconstruction: wire nx must be > 0'
       if (cfg%wire%ny <= 0) error stop 'validate_preconstruction: wire ny must be > 0'
+      ! grid_ngrid and grid%npoints() return a default integer.
+      if (cfg%wire%nx > huge(0) / cfg%wire%ny) then
+        error stop 'validate_preconstruction: wire grid point count exceeds integer range'
+      end if
       if (.not. ieee_is_finite(cfg%wire%dx)) then
         error stop 'validate_preconstruction: wire dx must be finite'
       end if

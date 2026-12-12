@@ -439,6 +439,10 @@ outer = 3.0
 EOF
 run_test "P5_wire_nx_nonpositive" "wire nx"
 
+# Both dimensions fit individually, but their product overflows a 32-bit index.
+sed -i 's/^nx = 0$/nx = 65536/; s/^ny = 5$/ny = 65536/' input.toml
+run_test "P5b_wire_grid_overflow" "wire grid point count exceeds integer range"
+
 cat > input.toml << 'EOF'
 confinement = "wire"
 FDorder = 2
