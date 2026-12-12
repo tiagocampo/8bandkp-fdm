@@ -47,6 +47,13 @@ module hermitian_gap_bounds
     type(real_interval_t)::rnorm
     logical::ready=.false.
   end type
+  abstract interface
+    subroutine relative_progress_callback(stage,left,right)
+      import dp
+      integer,intent(in)::stage
+      real(dp),intent(in)::left,right
+    end subroutine
+  end interface
 contains
   ! One certified sample also covers a domain containing its energy. This can
   ! give a coarse continuous enclosure without many costly contact solves.
@@ -1092,13 +1099,7 @@ contains
         integer,intent(in)::evaluation
       end subroutine
     end interface
-    interface
-      subroutine relative_progress(stage,left,right)
-        import dp
-        integer,intent(in)::stage
-        real(dp),intent(in)::left,right
-      end subroutine
-    end interface
+    procedure(relative_progress_callback),optional::relative_progress
     ! Completed cell records only. They may cover just a prefix; consumers
     ! must bind persisted records to trusted producer and exact A/T before reuse.
     interface
@@ -1108,7 +1109,6 @@ contains
       end subroutine
     end interface
     optional::cell_progress
-    optional::relative_progress
     optional::sample_progress
     type(bloch_gap_cache_t),optional,intent(inout)::cache
     integer,optional,intent(out)::cache_hits,new_evaluations,cell_cache_hits
@@ -1328,7 +1328,7 @@ contains
       if(present(inverse_candidate).and.leaf_lower<=0._dp)then
         if(.not.relative_attempted)then
           if(present(relative_progress))call relative_progress(1,lcur,rcur)
-          call prepare_relative_bloch(a,t,inverse_candidate,relative,prepare_progress)
+          call prepare_relative_bloch(a,t,inverse_candidate,relative,lcur,rcur,relative_progress)
           if(present(relative_progress))call relative_progress(2,lcur,rcur)
           relative_attempted=.true.
         endif
@@ -1426,27 +1426,19 @@ contains
         endif
       endif
     end subroutine
-    ! Caller owns timing/IO: 5/6/7 mark product-call returns (not success),
-    ! 8 marks completed fast assembly. Reference fallback returns via stage 2.
-    subroutine prepare_progress(stage)
-      integer,intent(in)::stage
-      if(present(relative_progress))call relative_progress(stage,lcur,rcur)
-    end subroutine
   end subroutine
 
-  ! Enclose the least singular value at one exact binary64 phase point.
   ! Prepare full residual coefficients once per cover invocation, independent
   ! of theta. Reference interval products retain all construction uncertainty.
   ! Preparation remains O(n^3); leaf evaluation is O(n^2), with no solves.
-  subroutine prepare_relative_bloch(a,t,r,prepared,progress)
+  ! Forward cell bounds explicitly to avoid a stack trampoline for a closure.
+  ! Stages 5/6/7 mark product returns, 8 marks completed fast assembly.
+  ! Reference fallback returns via stage 2 in the caller.
+  subroutine prepare_relative_bloch(a,t,r,prepared,left,right,progress)
     complex(dp),intent(in)::a(:,:),t(:,:),r(:,:)
     type(relative_bloch_t),intent(out)::prepared
-    interface
-      subroutine progress(stage)
-        integer,intent(in)::stage
-      end subroutine
-    end interface
-    optional::progress
+    real(dp),intent(in)::left,right
+    procedure(relative_progress_callback),optional::progress
     type(cinterval),allocatable::ra(:,:),rt(:,:),rd(:,:)
     type(real_interval_t)::zero
     integer::n,i,j,st
@@ -1457,14 +1449,14 @@ contains
     call point_induced_norm(r,prepared%rnorm,st);if(st/=interval_success)return
     if(prepared%rnorm%hi<=0._dp)return
     call complex_product_box(r,a,ra,st)
-    if(present(progress))call progress(5)
+    if(present(progress))call progress(5,left,right)
     if(st==interval_success)then
       call complex_product_box(r,t,rt,st)
-      if(present(progress))call progress(6)
+      if(present(progress))call progress(6,left,right)
     endif
     if(st==interval_success)then
       call complex_product_box(r,conjg(transpose(t)),rd,st)
-      if(present(progress))call progress(7)
+      if(present(progress))call progress(7,left,right)
     endif
     if(st/=interval_success)then
       ! Scalar fallback is bounded in size; never silently start a large loop.
@@ -1488,7 +1480,7 @@ contains
     !$omp end parallel do
     if(assembly_failed)return
     prepared%ready=.true.
-    if(present(progress))call progress(8)
+    if(present(progress))call progress(8,left,right)
   end subroutine
 
   ! IEEE contract checked once before the assembly loop. All product boxes

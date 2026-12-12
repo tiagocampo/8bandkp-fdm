@@ -1,5 +1,29 @@
+module gap_ldos_callbacks
+use definitions,only:dp
+use outward_intervals,only:real_interval_t,interval_ok
+use hermitian_gap_bounds,only:bloch_gap_cell_t
+implicit none
+private
+public :: count_sample,count_cell,sample_count,cell_count
+integer :: sample_count,cell_count
+contains
+subroutine count_sample(theta,point_gap,evaluation)
+real(dp),intent(in)::theta
+type(real_interval_t),intent(in)::point_gap
+integer,intent(in)::evaluation
+if(.not.interval_ok(point_gap).or.abs(theta)>4._dp.or.evaluation<1)error stop 'invalid sample callback'
+sample_count=sample_count+1
+end subroutine
+subroutine count_cell(cell)
+type(bloch_gap_cell_t),intent(in)::cell
+if(.not.cell%valid)error stop 'invalid cell callback'
+cell_count=cell_count+1
+end subroutine
+end module gap_ldos_callbacks
+
 ! Synthetic same-block integration; not a physical or Majorana certificate.
 program full_wire_gap_ldos
+use gap_ldos_callbacks,only:count_sample,count_cell,sample_count,cell_count
 use definitions,only:dp,pi_dp
 use outward_intervals,only:real_interval_t,interval_ok
 use hermitian_gap_bounds,only:gap_success,gap_invalid,gap_unresolved,bloch_gap_cache_t,bloch_gap_cell_t
@@ -12,7 +36,7 @@ type(real_interval_t)::gap
 type(bloch_gap_cache_t)::cache
 type(bloch_gap_cache_t)::plan_cache
 type(bloch_gap_cell_t)::last_cell
-integer::st,gap_status,evals,bounds(2,3),new_evals,cell_hits,hits,sample_count,cell_count
+integer::st,gap_status,evals,bounds(2,3),new_evals,cell_hits,hits
 a=cmplx(1._dp,0._dp,dp);t=0
 bounds=reshape([1,1,2,2,1,2],[2,3])
 call full_wire_blocks_gap_ldos(a,t,2,bounds,[0._dp],.1_dp,3,rho,res,gap,evals,gap_status,st)
@@ -62,17 +86,4 @@ call full_wire_blocks_gap_ldos(a,t,2,bounds,[0._dp],.1_dp,3,rho,res,gap,evals,ga
 if(st==0.or.allocated(rho).or.gap_status/=gap_unresolved)error stop 'zero gap published'
 if(interval_ok(gap))error stop 'zero-gap result published'
 print *, 'PASS same-block numerical gap and LDOS; no physical certification'
-contains
-subroutine count_sample(theta,point_gap,evaluation)
-real(dp),intent(in)::theta
-type(real_interval_t),intent(in)::point_gap
-integer,intent(in)::evaluation
-if(.not.interval_ok(point_gap).or.abs(theta)>4._dp.or.evaluation<1)error stop 'invalid sample callback'
-sample_count=sample_count+1
-end subroutine
-subroutine count_cell(cell)
-type(bloch_gap_cell_t),intent(in)::cell
-if(.not.cell%valid)error stop 'invalid cell callback'
-cell_count=cell_count+1
-end subroutine
 end program

@@ -12,7 +12,9 @@ module test_hermitian_gap_bounds
   use omp_lib, only: omp_get_max_threads, omp_set_num_threads
   implicit none
   integer::progress_count=0,progress_stages(3)=0
-  integer::relative_cell_events=0
+  integer::relative_cell_events=0,prepare_events(5:8)=0
+  real(dp)::prepare_bounds(2)
+  logical::prepare_bounds_match
   integer::cell_count=0
   type(bloch_gap_cell_t)::reported_cells(4)
   integer::sample_count=0
@@ -112,6 +114,11 @@ contains
     integer,intent(in)::stage
     real(dp),intent(in)::left,right
     if(stage==3)relative_cell_events=relative_cell_events+1
+    if(stage==1)prepare_bounds=[left,right]
+    if(stage>=5.and.stage<=8)then
+      prepare_events(stage)=prepare_events(stage)+1
+      prepare_bounds_match=prepare_bounds_match.and.all(prepare_bounds==[left,right])
+    endif
   end subroutine
   @test
   subroutine test_completed_cell_cache_skips_kernel_and_invalidates_inputs()
@@ -124,11 +131,16 @@ contains
     t(1,1)=.0005_dp;t(2,2)=20._dp
     r(1,1)=100._dp;r(2,2)=.01_dp
     relative_cell_events=0
+    prepare_events=0
+    prepare_bounds=0._dp
+    prepare_bounds_match=.true.
     call enclose_bloch_global_gap(a,t,3,first,evaluations,status,cache=cache,inverse_candidate=r, &
       relative_progress=count_relative_cell,cell_cache_hits=hits)
     @assertEqual(gap_success,status)
     @assertEqual(0,hits)
     @assertEqual(2,relative_cell_events)
+    @assertTrue(all(prepare_events==1))
+    @assertTrue(prepare_bounds_match)
     relative_cell_events=0
     call enclose_bloch_global_gap(a,t,3,gap,evaluations,status,cache=cache,inverse_candidate=r, &
       max_new_evaluations=0,relative_progress=count_relative_cell,cell_cache_hits=hits)
