@@ -101,7 +101,7 @@ request from a sequential-MKL executable.  The verifier records that policy
 in each run binding; keep the requested count at or below the available CPU
 count (and 24).
 
-The `make` targets (`all`, `run`, `gfactor`, `test`, `clean`) are convenience
+The `make` targets (`all`, `run`, `gfactor`, `baseline`, `test`, `clean`) are convenience
 wrappers around CMake. They expect `MKLROOT` and the local oneAPI compiler
 environment to be configured; use the direct CMake commands above when in
 doubt.
@@ -109,6 +109,9 @@ doubt.
 `fpm.toml` is experimental and incomplete: it does not declare the MKL,
 FFTW3, or `toml-f` build requirements and does not define the
 `topologicalAnalysis` executable. Use CMake for supported builds.
+
+`make clean` and its compatibility alias `make clean_all` use CMake’s clean
+target. Both preserve the build configuration, source files and simulation data.
 
 ## Application baseline
 

@@ -8,13 +8,16 @@ all: $(BUILD_DIR)/build.ninja
 	cmake --build $(BUILD_DIR)
 
 $(BUILD_DIR)/build.ninja:
-	CMPLR_ROOT=/opt/intel/oneapi/compiler/2025.0 cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl
+	cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl
+
+baseline: all
+	python3 tests/regression/check_baseline.py "$(BUILD_DIR)"
 
 run: all
 	./$(BUILD_DIR)/src/bandStructure
 
 test:
-	CMPLR_ROOT=/opt/intel/oneapi/compiler/2025.0 cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl -DBUILD_TESTING=ON -DPFUNIT_DIR=$(PFUNIT_DIR)
+	cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl -DBUILD_TESTING=ON -DPFUNIT_DIR=$(PFUNIT_DIR)
 	cmake --build $(BUILD_DIR)
 	cd $(BUILD_DIR) && ctest --output-on-failure
 
@@ -29,15 +32,15 @@ gfactor: all
 	./$(BUILD_DIR)/src/gfactorCalculation
 
 test-fd-sign:
-	CMPLR_ROOT=/opt/intel/oneapi/compiler/2025.0 cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl -DBUILD_TESTING=ON -DPFUNIT_DIR=$(PFUNIT_DIR)
+	cmake -G Ninja -B $(BUILD_DIR) -DMKL_DIR=$(MKLROOT)/lib/cmake/mkl -DBUILD_TESTING=ON -DPFUNIT_DIR=$(PFUNIT_DIR)
 	cmake --build $(BUILD_DIR) --target fd_sign_compare
 	./$(BUILD_DIR)/tests/fd_sign_compare
 
 clean:
-	rm -rf $(BUILD_DIR)
+	@if test -f "$(BUILD_DIR)/CMakeCache.txt"; then cmake --build "$(BUILD_DIR)" --target clean; fi
 
 clean_all: clean
-	rm -f *.txt fort.* *dat
+	@echo "Preserved configuration, input files and simulation results."
 
 lecture-00: all
 	python3 scripts/lecture_00_quickstart.py
@@ -83,4 +86,4 @@ lecture-13: all
 
 lectures: lecture-00 lecture-01 lecture-02 lecture-03 lecture-04 lecture-05 lecture-06 lecture-07 lecture-08 lecture-09 lecture-10 lecture-11 lecture-12 lecture-13
 
-.PHONY: all run test coverage gfactor test-fd-sign clean clean_all lecture-00 lecture-01 lecture-02 lecture-03 lecture-04 lecture-05 lecture-06 lecture-07 lecture-08 lecture-09 lecture-10 lecture-11 lecture-12 lecture-13 lectures
+.PHONY: all baseline run test coverage gfactor test-fd-sign clean clean_all lecture-00 lecture-01 lecture-02 lecture-03 lecture-04 lecture-05 lecture-06 lecture-07 lecture-08 lecture-09 lecture-10 lecture-11 lecture-12 lecture-13 lectures
