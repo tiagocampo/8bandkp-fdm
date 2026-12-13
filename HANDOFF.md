@@ -74,9 +74,18 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
   explicitly set kz = 0. Its 0.05–2.0 meV interval used Bz = 6 T and
   diagonal conduction shifts ±g μB |B|. Commit `782ac03` switched to Bx.
   The current vector operator uses −g μB **B**·**σ** / 2. Neither field
-  convention explains a zero-field offset. Verify the current normal
-  conduction edge at kz = 0 before treating μ as aligned with it.
-  Both versions report twice the minimum absolute eigenvalue. A direct
+  convention explains a zero-field offset.
+- The normal Γ control places μ **1.833 meV above** a conduction-like
+  doublet at 0.636095 eV. Each state has 97.9263% CB weight in
+  `parts.dat`. To reproduce, copy the Rashba fixture up to (excluding)
+  `[topology]`, set the wave vector to k0 (max 0, one step), set both
+  band counts to 1 and run `bandStructure` with FEAST ENERGY over
+  [0.627928, 0.647928] eV. Both states were certified. The run logged
+  IEEE_DENORMAL. This window alone cannot establish the global band edge.
+  The isolated-pair estimate √((E − μ)² + Δ²) gives 1.843879 meV,
+  within 0.15 μeV of the zero-field BdG half-gap using the printed E.
+  This supports detuning as the source of the large initial gap.
+- The BdG gap is twice the minimum absolute eigenvalue. A direct
   FEAST run (±10 meV) reproduced pairs at ±1.496566 and ±2.190909 meV
   with absolute pair sums below 10⁻¹² eV. The resulting 2.993131 meV
   gap exceeds the limit before summary rounding. With only B_vec set to
