@@ -85,6 +85,22 @@ without logged warnings or fallback. The projected sign stayed at −1 across
 all five points. The reported |Pf| stayed at 4 × 10⁻⁸ throughout.
 The application reported no phase transition.
 
+### Why the fixed-kz projected sign stays constant
+
+At kz = 0 the local conduction pair and its holes have the block form
+`H = [[h, D], [-D, -h*]]`, where h is Hermitian, * denotes complex
+conjugation and D is real antisymmetric with off-diagonal magnitude Δ.
+`wire_pfaffian_witness_sweep` multiplies H on the right by τy ⊗ I.
+The result has diagonal blocks iD and off-diagonal blocks −ih and −ih*.
+Since (h*)ᵀ = h, the off-diagonal blocks cancel in the operation
+`(A - transpose(A))/2` performed by `complex_pfaffian`.
+
+The remaining 4 × 4 Pfaffian is (iΔ)² = −Δ² at every site. For uniform
+Δ = 0.0002 eV this gives the observed −4 × 10⁻⁸ eV². The projected
+witness therefore discards the normal block, including the Zeeman term.
+Its constant sign cannot rule out a transition. This calculation concerns
+the local projection only and leaves the independently computed gaps intact.
+
 ### Four momentum samples
 
 For the four momentum samples at B = 0, μ = 0.6492 eV, the half-gaps are
