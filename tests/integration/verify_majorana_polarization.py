@@ -16,33 +16,6 @@ CONFIG = REPO / "tests" / "regression" / "configs" / "wire_inas_gaas_bdg_topolog
 EXECUTABLE = REPO / "build" / "src" / "topologicalAnalysis"
 
 
-def gate_row_colormap_present(repo_root, mu_target=0.6601, mu_tol=0.0001):
-    """Return True iff `output/z2_phase_diagram.dat` has a row with
-    mu ≈ mu_target (± mu_tol) and z2 == -1.
-
-    This is a separate projected witness and cannot replace polarization data.
-    """
-    colormap = Path(repo_root) / "output" / "z2_phase_diagram.dat"
-    if not colormap.exists():
-        return False
-    with open(colormap) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split()
-            if len(parts) < 4:
-                continue
-            try:
-                mu = float(parts[1])
-                z2 = int(float(parts[2]))
-            except ValueError:
-                continue
-            if abs(mu - mu_target) <= mu_tol and z2 == -1:
-                return True
-    return False
-
-
 def run_topological_analysis(workdir):
     """Legacy isolated runner, retained for callers; main does not invoke it."""
     if not CONFIG.exists():
@@ -69,19 +42,10 @@ def run_topological_analysis(workdir):
 
 
 def parse_polarization(path):
-    """Parse output/majorana_polarization.dat. Returns (P_M_array, half_wire_integral).
-
-    A missing artifact is inconclusive when a Pfaffian row exists and is
-    otherwise an input failure; neither case supplies polarization data.
-    """
-    if not path.exists():
-        if gate_row_colormap_present(path.parent.parent):
-            print(f"INCONCLUSIVE: {path} not produced; a Pfaffian row does not supply polarization evidence")
-            sys.exit(2)
-        else:
-            print(f"FAIL: {path} not produced by topologicalAnalysis AND slim Pfaffian "
-                  f"gate row absent from output/z2_phase_diagram.dat (ticket 05).")
-            sys.exit(1)
+    """Read the requested polarization rows independently of any nearby phase map."""
+    if not path.is_file():
+        print(f"FAIL: polarization file missing or not a file: {path}")
+        sys.exit(1)
     rows = []
     with open(path) as f:
         for line in f:

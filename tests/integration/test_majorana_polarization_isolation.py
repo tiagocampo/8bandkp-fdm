@@ -64,10 +64,12 @@ class IsolationTest(TestCase):
         with TemporaryDirectory() as tmp:
             output = Path(tmp) / 'output'
             output.mkdir()
-            (output / 'z2_phase_diagram.dat').write_text('0.0 0.6601 -1 1.0\n')
-            with redirect_stdout(StringIO()), self.assertRaises(SystemExit) as exc:
-                verifier.parse_polarization(output / 'majorana_polarization.dat')
-            self.assertEqual(exc.exception.code, 2)
+            for header in ("", "# B(T) mu(eV) projected_sign gap(eV)\n"):
+                with self.subTest(header=header):
+                    (output / 'z2_phase_diagram.dat').write_text(header + '0.0 0.6601 -1 1.0\n')
+                    with redirect_stdout(StringIO()), self.assertRaises(SystemExit) as exc:
+                        verifier.parse_polarization(output / 'majorana_polarization.dat')
+                    self.assertEqual(exc.exception.code, 1)
 
 
 if __name__ == '__main__':

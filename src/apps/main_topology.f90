@@ -1656,17 +1656,8 @@ contains
     end block
     deallocate(eigvals_bdg)
 
-    ! Issue 07 (U10): route the wire_bdg z2 through the projected Pfaffian
-    ! (S2 strategy: analytical bands 7-8 per k.p block table SSOT) instead
-    ! of the 1D count heuristic. Pfaffian sign convention: -1 = topological,
-    ! +1 = trivial, 0 = gap closure / inconclusive. T3 (U10): the z2 column
-    ! is now written in Pfaffian-native convention directly — no remap, no
-    ! BHZ-heuristic fallback (the heuristic is retained ONLY in
-    ! compute_z2_gap_sweep for bhz_analytic dispatches per KTD8; the wire
-    ! path makes its own decision at every (B, mu) point, including closure
-    ! cells which read 0). This matches the convention every other consumer
-    ! reads (gate precondition gate_row_colormap_present checks z2 == -1
-    ! at mu ≈ 0.6601; docs/plans/lecture-13 also read native).
+    ! Preserve the native projected sign for diagnostics. It cannot establish
+    ! a phase or substitute for a polarization measurement.
     block
       integer :: s2_sign
       ! Slim Pfaffian witness via seam sibling (per ticket 04 of
