@@ -2,7 +2,8 @@
 # mu=0.6492 eV sits just inside the strained conduction subband edge (edge = +0.6468 eV,
 # located via a DENSE-FULL normal solve). transverse B_vec=[Bx,0,0] activates
 # Peierls orbital coupling + Zeeman (B along the wire gives Zeeman only).
-# Confirmed: minigap 4.76 meV (B=0) -> 0.059 meV (Bx=2.8T) -> 3.85 meV (Bx=5T).
+# Historical probe fields only. The current vector Zeeman calculation gives
+# 4.762, 2.332 and 0.423 meV at 0, 2.8 and 5 T. Reopening remains unresolved.
 confinement = "wire"
 FDorder = 2
 fd_step = 1

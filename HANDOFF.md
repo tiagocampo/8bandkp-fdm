@@ -65,6 +65,15 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
   Neither demonstrates reopening. Lecture 13 cannot report a reconciled
   critical field. The Rashba phase fixture also misses its 2 meV limit.
   Preserve these as unresolved tests until a physical explanation is verified.
+- The 2.8 T probe in `regression_wire_bdg_topological` dates to
+  `782ac03` (μ = 0.6601 eV, diagonal Zeeman shifts ±g μB |B| in the
+  conduction block). By `7c374a9` the fixture used μ = 0.6492 eV and
+  the vector operator −g μB **B**·**σ** / 2. The verifier reads μ from
+  the fixture despite its old plot labels. Its reopening check fails
+  because the gap at 5 T is smaller than at 2.8 T. Isolate the field
+  response at fixed μ before interpreting a shifted minimum. The
+  illustrative S1/S2 plot derives both signs from the same gap curve
+  and cannot independently confirm a transition.
 - Keep spectral file validation separate from a Majorana claim.
   The default single-run spectral verifier reports inconclusive with code 2.
   Its artifact-only mode checks the configured grids and data.
