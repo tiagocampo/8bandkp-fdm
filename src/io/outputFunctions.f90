@@ -684,23 +684,29 @@ module outputFunctions
       end if
       write(iounit, '(A)') '# Topological Analysis Results'
       write(iounit, '(A,A)') '# mode: ', trim(cfg%topo%mode)
-      write(iounit, '(A,I0)') '# Chern number: ', topo_result%chern_number
-      write(iounit, '(A,I0)') '# Z2 invariant: ', topo_result%z2_invariant
-      write(iounit, '(A,F12.6)') '# Hall conductance (e^2/h): ', topo_result%hall_conductance
-      write(iounit, '(A,F12.6)') '# Conductance xy (e^2/h): ', topo_result%conductance_xy
-      write(iounit, '(A,F12.6)') '# Conductance zz: ', topo_result%conductance_zz
-      write(iounit, '(A,I0)') '# Majorana count: ', topo_result%n_majorana
-      if (trim(cfg%topo%mode) == 'bdg') &
-        write(iounit, '(A)') '# Majorana count scope: near-zero eigenstates; not a Majorana certificate'
-      write(iounit, '(A,I0)') '# Majorana fit failures: ', topo_result%n_majorana_fit_failed
-      write(iounit, '(A,F12.6)') '# Min gap (eV): ', topo_result%min_gap
-      write(iounit, '(A,F12.6)') '# Edge localization length min (AA): ', topo_result%edge_xi_min
-      write(iounit, '(A,F12.6)') '# Edge localization length avg (AA): ', topo_result%edge_xi
-      if (allocated(topo_result%edge_energies)) then
-        write(iounit, '(A)') '# Edge state energies (eV):'
-        do i = 1, size(topo_result%edge_energies)
-          write(iounit, '(F12.6)') topo_result%edge_energies(i)
-        end do
+      if (cfg%topo%sweep_model == 'wire_bdg' .and. cfg%bdg%nk_par <= 1 .and. allocated(topo_result%gap_map)) then
+        ! Only the sampled gap is a measured sweep observable here.
+        write(iounit, '(A)') '# Z2 invariant: undetermined (fixed-kz projection)'
+        write(iounit, '(A,ES24.16)') '# Sampled min gap (eV): ', minval(topo_result%gap_map)
+      else
+        write(iounit, '(A,I0)') '# Chern number: ', topo_result%chern_number
+        write(iounit, '(A,I0)') '# Z2 invariant: ', topo_result%z2_invariant
+        write(iounit, '(A,F12.6)') '# Hall conductance (e^2/h): ', topo_result%hall_conductance
+        write(iounit, '(A,F12.6)') '# Conductance xy (e^2/h): ', topo_result%conductance_xy
+        write(iounit, '(A,F12.6)') '# Conductance zz: ', topo_result%conductance_zz
+        write(iounit, '(A,I0)') '# Majorana count: ', topo_result%n_majorana
+        if (trim(cfg%topo%mode) == 'bdg') &
+          write(iounit, '(A)') '# Majorana count scope: near-zero eigenstates; not a Majorana certificate'
+        write(iounit, '(A,I0)') '# Majorana fit failures: ', topo_result%n_majorana_fit_failed
+        write(iounit, '(A,F12.6)') '# Min gap (eV): ', topo_result%min_gap
+        write(iounit, '(A,F12.6)') '# Edge localization length min (AA): ', topo_result%edge_xi_min
+        write(iounit, '(A,F12.6)') '# Edge localization length avg (AA): ', topo_result%edge_xi
+        if (allocated(topo_result%edge_energies)) then
+          write(iounit, '(A)') '# Edge state energies (eV):'
+          do i = 1, size(topo_result%edge_energies)
+            write(iounit, '(F12.6)') topo_result%edge_energies(i)
+          end do
+        end if
       end if
       close(iounit)
       print *, '  Results written to output/topology_result.dat'

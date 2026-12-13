@@ -70,6 +70,14 @@ if len(golden) != 10 or len(actual) != 10:
     print(f"FAIL: row count mismatch (golden={len(golden)}, actual={len(actual)})")
     sys.exit(1)
 
+with open("output/topology_result.dat") as fh:
+    summary = fh.read().splitlines()
+if "# Z2 invariant: undetermined (fixed-kz projection)" not in summary:
+    raise SystemExit("FAIL: fixed-kz summary must leave Z2 undetermined")
+reported = [float(line.split(":")[1]) for line in summary if line.startswith("# Sampled min gap (eV):")]
+if len(reported) != 1 or not math.isclose(reported[0], min(row[3] for row in actual), rel_tol=1e-8):
+    raise SystemExit("FAIL: summary minimum differs from sampled gap map")
+
 # ADR 0008 §4 uses the minigap as the numerical observable.
 max_gap_err = 0.0
 for g, a in zip(golden, actual):
