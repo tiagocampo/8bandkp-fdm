@@ -54,6 +54,36 @@ _FAKE_1D_STDOUT = (
 )
 
 
+class WireReferenceTest(unittest.TestCase):
+    def test_only_complete_bracketed_reference_is_usable(self):
+        fields = (0, 1.25, 2.5, 3.75, 5)
+        rows = [f"{b} {mu} -1 {gap}" for b, gap in zip(fields, (4, 2, 1, 2, 3))
+                for mu in (0.6491, 0.6493)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reference.dat"
+            path.write_text("\n".join(rows))
+            self.assertEqual(L13._wire_reference_minimum(path), 2.5)
+            for bad in (rows[:-1], rows + rows[:1], rows[:-1] + ["5 0.6493 -1 nan"],
+                        rows[:-1] + ["5 0.6493 -1 0"], rows[:-1] + ["5 0.6493 -1 1"]):
+                path.write_text("\n".join(bad))
+                with self.assertRaises(ValueError):
+                    L13._wire_reference_minimum(path)
+
+    def test_stale_map_cannot_override_unbracketed_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "output").mkdir()
+            (root / "output/z2_phase_diagram.dat").write_text("2.8 0.6601 -1 0.0\n")
+            ref = root / "tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat"
+            ref.parent.mkdir(parents=True)
+            ref.write_text((REPO / ref.relative_to(root)).read_text())
+            with mock.patch.object(L13, "REPO", root), redirect_stdout(io.StringIO()), \
+                    mock.patch.object(L13, "_run_verifier", _make_fake_verifier(_FAKE_1D_STDOUT)):
+                passed, (_, estimate, _) = L13.section_wire_rung("unused")
+            self.assertFalse(passed)
+            self.assertIsNone(estimate)
+
+
 class ReconciliationTest(unittest.TestCase):
     def test_projection_cannot_replace_a_required_estimate(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):

@@ -161,6 +161,33 @@ def section_dense_qw_rung(exe):
     return True, bcrit
 
 
+def _wire_reference_minimum(path):
+    """Require a shared, unique interior minimum on the U10 5 × 2 grid."""
+    fields = (0.0, 1.25, 2.5, 3.75, 5.0)
+    potentials = (0.6491, 0.6493)
+    gaps = {}
+    for line in path.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        field, mu, sign, gap = map(float, line.split())
+        if (field not in fields or mu not in potentials or (field, mu) in gaps
+                or sign not in (-1, 0, 1) or not math.isfinite(gap) or gap < 0):
+            raise ValueError(f"unexpected wire reference row: {line}")
+        gaps[field, mu] = gap
+    if len(gaps) != len(fields) * len(potentials):
+        raise ValueError("incomplete wire reference grid")
+    minima = set()
+    for mu in potentials:
+        curve = [gaps[field, mu] for field in fields]
+        low = min(curve)
+        if low in (curve[0], curve[-1]) or curve.count(low) != 1:
+            raise ValueError(f"no unique interior gap minimum at mu={mu}")
+        minima.add(fields[curve.index(low)])
+    if len(minima) != 1:
+        raise ValueError("wire gap minima occur at different fields")
+    return minima.pop()
+
+
 def section_wire_rung(exe):
     """13.4 Wire rung -- verify Issue 07's 1D curve + 2D colormap + slim
     Pfaffian witness.
@@ -183,50 +210,15 @@ def section_wire_rung(exe):
     if gaps:
         bcrit_curve = min(gaps, key=lambda b: gaps[b])
 
-    # Per ADR 0008 §4 + spec §5.3: read live Fortran output if available,
-    # fall back to golden with WARN if not (live output is produced by the
-    # just-completed Fortran run of topologicalAnalysis).
-    live_output = REPO / "output" / "z2_phase_diagram.dat"
-    bcrit_2d = None
-    if live_output.exists():
-        data_source = live_output.read_text()
-        # The 2D mu-window [0.6600, 0.6602] is tightened to +-0.0001 eV around
-        # the 1D gap-closure mu=0.6601, so the per-B-min extraction captures
-        # the same B_crit the 1D curve reports. Compute B_crit =
-        # argmin(min_gap) over the colormap.
-        gap_at_B = {}
-        for line in data_source.split("\n"):
-            parts = line.split()
-            if len(parts) >= 4:
-                try:
-                    B = float(parts[0]); gap = float(parts[3])
-                    if B not in gap_at_B or gap < gap_at_B[B]:
-                        gap_at_B[B] = gap
-                except ValueError:
-                    continue
-        bcrit_2d = min(gap_at_B, key=gap_at_B.get) if gap_at_B else None
-    else:
-        # Fall back to golden with WARN.
-        golden = REPO / "tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat"
-        print(f"WARN: live {live_output} not found; falling back to {golden}")
-        if golden.exists():
-            rows = []
-            for line in golden.read_text().splitlines():
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                parts = line.split()
-                if len(parts) >= 4:
-                    rows.append((float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3])))
-            if rows:
-                by_B = {}
-                # The 2D mu-window [0.6600, 0.6602] is tightened to +-0.0001 eV
-                # around the 1D gap-closure mu=0.6601; avg per B approximates
-                # the closure-point extraction.
-                for B, mu, z2, gap in rows:
-                    by_B.setdefault(B, []).append(gap)
-                avg = {B: sum(g) / len(g) for B, g in by_B.items()}
-                bcrit_2d = min(avg, key=lambda B: avg[B])
+    # The 1D verifier does not produce a 2D map. Repository output may
+    # belong to a different run, model or chemical potential.
+    reference = REPO / "tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat"
+    print(f"WARN: using stored 2D gap reference {reference}")
+    try:
+        bcrit_2d = _wire_reference_minimum(reference)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL: invalid 2D wire reference: {exc}")
+        bcrit_2d = None
 
     # Per ADR 0008 §4 + spec §5.3: invoke topologicalAnalysis with slim Pfaffian mode
     # over a B-grid, parse output, emit B_crit = argmin |Pf(kz, B)|. The argmin
@@ -306,7 +298,7 @@ def section_wire_rung(exe):
     if bcrit_2d is not None:
         print(f"  BCRIT wire_2d       {bcrit_2d:.3f}")
     print("  Local projected Pfaffian: diagnostic only, excluded from critical-field estimates")
-    return True, (bcrit_curve, bcrit_2d, bcrit_pfaffian)
+    return bcrit_2d is not None, (bcrit_curve, bcrit_2d, bcrit_pfaffian)
 
 
 def section_observables(exe):
