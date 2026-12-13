@@ -72,9 +72,12 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
   Both versions report twice the minimum absolute eigenvalue. A direct
   FEAST run (±10 meV) reproduced pairs at ±1.496566 and ±2.190909 meV
   with absolute pair sums below 10⁻¹² eV. The resulting 2.993131 meV
-  gap exceeds the limit before summary rounding. Keep the rejection and
-  check the field response before attributing the mismatch to orientation.
-  A single field cannot locate a boundary.
+  gap exceeds the limit before summary rounding. With only B_vec set to
+  zero, the positive pair coincides at 1.843738 meV (gap 3.687476 meV).
+  At 6 T the positive levels split by 0.694344 meV while their midpoint
+  moves by less than 0.000001 meV. The gap decreases by 0.694345 meV
+  between these samples. Keep the rejection. These two points cannot
+  locate a phase boundary or isolate the effect of field orientation.
 - The 2.8 T probe in `regression_wire_bdg_topological` dates to
   `782ac03` (μ = 0.6601 eV, diagonal Zeeman shifts ±g μB |B| in the
   conduction block). By `7c374a9` the fixture used μ = 0.6492 eV and
