@@ -64,6 +64,18 @@ consistent with the changed Zeeman scale. Comparing two revisions
 cannot isolate that term from other changes or locate a critical field
 for the separate μ = 0.6492 eV regression.
 
+### Extended field control at kz = 0
+
+In a temporary copy of the 2D fixture set `gap_sweep_B_min = 5.0`,
+`gap_sweep_B_max = 6.0`, both chemical potential bounds to 0.6492 eV
+and `gap_sweep_nMu = 1`. Keep five field points. The reference driver
+returns 2704 eigenvalues per point. At Bx = 5, 5.25, 5.5, 5.75 and 6 T
+the gaps in meV are 0.423341, 0.206411, 0.010520, 0.227450, 0.444381.
+The 5 T value agrees with the historical test run at its printed precision.
+The sampled gap increases beyond 5.5 T. All five values are positive,
+so this control establishes neither a zero crossing nor a change in
+topological invariant. The original 0–5 T regression remains unresolved.
+
 ### Four momentum samples
 
 For the four momentum samples at B = 0, μ = 0.6492 eV, the half-gaps are
