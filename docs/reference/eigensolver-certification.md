@@ -38,6 +38,27 @@ The matrix also reruns the QW dense/index cell at one, two, and four OpenMP
 threads.  These runs must have identical certified eigenvalues and exact
 cardinality at every k-point.
 
+## Which wire states appear in bandStructure output?
+
+For a wire with Hamiltonian dimension N, `simulation_setup_init` sets
+`nev_wire = min(num_vb + num_cb, N)`. Both input counts must be positive.
+The sum controls how many energies appear per k-point in
+`output/eigenvalues.dat`. The two counts alone cannot identify band character.
+
+| Solver mode | Selection by `select_certified_wire_eigenpairs` |
+| --- | --- |
+| FULL | Certify all N states, then export global indices 1 through `nev_wire` (lowest energies). |
+| DENSE INDEX | Request and export exactly those same global indices. |
+| ENERGY | Require exactly `nev_wire` states in the configured interval. If the interval covers the entire spectrum, select the same global indices as FULL. |
+
+For example, the normal 21 × 21 Rashba wire at Γ has N = 3528. With
+`num_vb = 8` and `num_cb = 4`, DENSE FULL exports twelve energies between
+−98.3090 and −97.8930 eV. These do not locate the conduction edge near
+μ = 0.637928 eV. To inspect levels near μ, use an explicit ENERGY interval
+with a matching count. Check the eigenvectors for conduction character
+before assigning a band label. See `tests/unit/test_wire_solver_contract.pf`
+for the selection and rejection cases.
+
 ## Manual performance evidence
 
 Run the bounded three-case benchmark from the repository root with:
