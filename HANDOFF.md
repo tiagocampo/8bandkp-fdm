@@ -94,6 +94,14 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
   moves by less than 0.000001 meV. The gap decreases by 0.694345 meV
   between these samples. Keep the rejection. These two points cannot
   locate a phase boundary or isolate the effect of field orientation.
+- A separate 6 T control changed only `[bdg].mu` in
+  `topology_rashba_phase.toml` to 0.636095 eV. With the same FEAST
+  window, `topologicalAnalysis` returned ±0.148951 and ±0.545393 meV
+  (absolute pair sums below 10⁻¹² eV). The full gap fell from 2.993131
+  to 0.297901 meV. The isolated-doublet estimate |splitting − 2Δ|
+  gives 0.294344 meV using the original 6 T splitting, a difference of
+  3.56 μeV. This supports sensitivity to μ. The control neither replaces
+  the rejected historical input nor establishes a topological phase.
 - The 2.8 T probe in `regression_wire_bdg_topological` dates to
   `782ac03` (μ = 0.6601 eV, diagonal Zeeman shifts ±g μB |B| in the
   conduction block). By `7c374a9` the fixture used μ = 0.6492 eV and
