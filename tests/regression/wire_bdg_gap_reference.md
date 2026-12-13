@@ -76,6 +76,15 @@ The sampled gap increases beyond 5.5 T. All five values are positive,
 so this control establishes neither a zero crossing nor a change in
 topological invariant. The original 0–5 T regression remains unresolved.
 
+Run `topologicalAnalysis` with the same staged input (FEAST ENERGY,
+±5 meV, two OpenMP threads and one MKL thread). Compare column 4 of
+`output/z2_phase_diagram.dat` to the reference gap at each matching
+field and μ. The largest absolute difference across the five points
+was 4.32 × 10⁻¹³ eV, below the 10⁻⁸ eV tolerance. The run completed
+without logged warnings or fallback. The projected sign stayed at −1 across
+all five points. The reported |Pf| stayed at 4 × 10⁻⁸ throughout.
+The application reported no phase transition.
+
 ### Four momentum samples
 
 For the four momentum samples at B = 0, μ = 0.6492 eV, the half-gaps are
