@@ -46,6 +46,26 @@ observed reopening. Retain the separate transition test for that question.
 The fixed-kz reference's third column is the application's projected sign,
 excluded from the numerical gap comparison under ADR 0008 §4.
 
+### Field response at fixed chemical potential
+
+Compare `tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat`
+at `9410bbe^` and `9410bbe`. At each μ (0.6491 and 0.6493 eV), subtract
+successive gaps in meV and divide by the field step of 1.25 T. Both
+chemical potentials give the following slopes to five decimal places.
+
+| Bx interval (T) | Earlier gap slope (meV/T) | Current gap slope (meV/T) |
+| --- | ---: | ---: |
+| 0–1.25 | −1.72167 | −0.86772 |
+| 1.25–2.50 | −1.72174 | −0.86772 |
+
+The zero-field gaps agree at the precision of the files. The current
+slope magnitude is 50.4% of the earlier value at matched μ. This is
+consistent with the changed Zeeman scale. Comparing two revisions
+cannot isolate that term from other changes or locate a critical field
+for the separate μ = 0.6492 eV regression.
+
+### Four momentum samples
+
 For the four momentum samples at B = 0, μ = 0.6492 eV, the half-gaps are
 approximately 0.002381, 1.428951, 2.221419 and 3.868442 eV. The original
 FEAST window contains four states at Γ and zero at the other three points.
