@@ -69,9 +69,12 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
   2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,
   g = 2). The 0.05–2.0 meV interval originated in `720ba28` with
   Bz = 6 T. Commit `782ac03` switched to Bx without recalibrating it.
-  Both versions report twice the minimum absolute eigenvalue. Keep the
-  rejection and check the spectrum and field response before attributing
-  the mismatch to the orientation. A single field cannot locate a boundary.
+  Both versions report twice the minimum absolute eigenvalue. A direct
+  FEAST run (±10 meV) reproduced pairs at ±1.496566 and ±2.190909 meV
+  with absolute pair sums below 10⁻¹² eV. The resulting 2.993131 meV
+  gap exceeds the limit before summary rounding. Keep the rejection and
+  check the field response before attributing the mismatch to orientation.
+  A single field cannot locate a boundary.
 - The 2.8 T probe in `regression_wire_bdg_topological` dates to
   `782ac03` (μ = 0.6601 eV, diagonal Zeeman shifts ±g μB |B| in the
   conduction block). By `7c374a9` the fixture used μ = 0.6492 eV and
