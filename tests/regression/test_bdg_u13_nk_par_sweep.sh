@@ -1,40 +1,71 @@
 #!/bin/bash
-# U13 T3: nk_par > 1 smoke. Runs a committed wire-bdg fixture with
-# nk_par = 4 over a 4-point k_par grid near Gamma in the wire free-z
-# direction. Verifies the executable exits 0 and the z2_phase_diagram is
-# produced (NOT compared bit-for-bit — this is a smoke test for the new
-# dispatch branch only).
-#
-# Args: <topologicalAnalysis_exe> <config_file>
+# U13 sampled gaps are minima on the supplied grid, not a continuous BZ bound.
 set -euo pipefail
 EXE="$(realpath "$1")"
 CONFIG="$(realpath "$2")"
-
 HERE="$(cd "$(dirname "$0")" && pwd)"
-VERIFIER="$HERE/../integration/verify_bdg_u13_strict_phase.py"
-
 WORKDIR=$(mktemp -d)
-trap "rm -rf $WORKDIR" EXIT
-
-/bin/cp "$CONFIG" "$WORKDIR/input.toml"
+trap 'rm -rf "$WORKDIR"' EXIT
 
 cd "$WORKDIR"
-OMP_NUM_THREADS=4 "$EXE" > run.log 2>&1 || {
-  echo "FAIL: topologicalAnalysis exited non-zero on nk_par=4"
-  tail -20 run.log | sed 's/^/  /'
-  exit 1
-}
-
-if [ ! -f output/z2_phase_diagram.dat ]; then
-  echo "FAIL: output/z2_phase_diagram.dat not produced (nk_par=4 dispatch failed)"
-  exit 1
-fi
-
-if [ ! -f output/wire_slim_pfaffian_witness.dat ]; then
-  echo "FAIL: output/wire_slim_pfaffian_witness.dat not produced"
+export OMP_NUM_THREADS=4 MKL_NUM_THREADS=1
+mkdir oversized narrow
+# Reject the principal matrix allocation before creating a large stack.
+sed 's/^nk_par = 4$/nk_par = 16/' "$CONFIG" > oversized/input.toml
+if (cd oversized && "$EXE" >run.log 2>&1) ||
+   ! grep -q 'principal matrices exceed 2 GiB' oversized/run.log; then
+  echo "FAIL: expected the dense stack memory guard"
+  tail -20 oversized/run.log
   exit 1
 fi
 
-python3 "$VERIFIER" output/z2_phase_diagram.dat "$CONFIG" output/wire_slim_pfaffian_witness.dat
+# Preserve the original FEAST window as a negative control. Only Gamma has
+# modes within ±5 meV. An empty slice must never publish a phase diagram.
+sed '/^\[solver\]/,$d' "$CONFIG" > narrow/input.toml
+cat >> narrow/input.toml <<'TOML'
+[solver]
+method = "FEAST"
+mode = "ENERGY"
+emin = -0.005
+emax = 0.005
+m0 = 128
+TOML
+if (cd narrow && "$EXE" > run.log 2>&1) ||
+   ! grep -Eq 'incomplete FEAST result at k index +2' narrow/run.log ||
+   ! grep -Eq 'nev_found= +0 ' narrow/run.log || test -e narrow/output/z2_phase_diagram.dat; then
+  echo "FAIL: expected a rejected empty second slice"
+  tail -20 narrow/run.log
+  exit 1
+fi
 
-echo "PASS: nk_par=4 dispatch ran and produced verified output/z2_phase_diagram.dat"
+cp "$CONFIG" input.toml
+"$EXE" > run.log 2>&1 || { tail -20 run.log; exit 1; }
+python3 "$HERE/../integration/verify_bdg_u13_strict_phase.py" \
+  output/z2_phase_diagram.dat "$CONFIG" output/wire_slim_pfaffian_witness.dat
+python3 - <<'PY'
+from math import isclose
+from pathlib import Path
+
+# LAPACK ZHEEV('N','L') over every 2704 x 2704 slice, independent of
+# the production eigenvector, certification, and gap-reduction paths.
+expected = [0.004761941293324628, 2.857902486400155, 4.442837871087054, 7.736884790613833]
+records = [line.replace("=", " ").split() for line in Path("run.log").read_text().splitlines()
+           if line.startswith("DENSE FULL slice=")]
+if len(records) != len(expected):
+    raise SystemExit(f"FAIL: expected four certified spectra, got {len(records)}")
+for i, (record, gap) in enumerate(zip(records, expected)):
+    if (len(record) != 10 or record[2::2] != ["slice", "kz", "states", "gap_eV"]
+            or int(record[3]) != i + 1 or int(record[7]) != 2704
+            or not isclose(float(record[5]), i * (0.5557 / 3), rel_tol=0, abs_tol=1e-14)
+            or not isclose(float(record[9]), gap, rel_tol=0, abs_tol=1e-8)):
+        raise SystemExit(f"FAIL: unexpected slice {i + 1}: {record}")
+rows = [line.split() for line in Path("output/z2_phase_diagram.dat").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")]
+if len(rows) != 1:
+    raise SystemExit("FAIL: expected one phase row")
+field, mu, sign, gap = map(float, rows[0])
+if (field != 0 or mu != 0.6492 or sign not in (-1, 0, 1)
+        or not isclose(gap, min(expected), abs_tol=1e-8)):
+    raise SystemExit(f"FAIL: unexpected sampled minimum: {rows[0]}")
+print("PASS: four complete spectra, minimum at Gamma and explicit FEAST rejection")
+PY

@@ -1,11 +1,6 @@
-# U13 T3: committed nk_par > 1 dispatch smoke fixture.
-#
-# Issue 07 (U10): 2D wire BdG minigap colormap (B swept, mu fixed at 0.6601 eV).
-# The 2D colormap replaces the heuristic Z2 output that previously labeled
-# the all-zero PASS line. The minigap is computed via Issue 00's evaluator
-# (2 * minval(|E|)) and the colormap shades the topological region (where
-# minigap < threshold) using the Pfaffian-driven Z2 from
-# wire_pfaffian_witness_sweep.
+# Sample four kz slices on the original U13 grid. A narrow FEAST window
+# around zero is empty away from Gamma. Require a full spectrum per slice.
+# The sampled gap does not establish a continuous Brillouin-zone gap.
 confinement = "wire"
 FDorder = 2
 fd_step = 1
@@ -69,8 +64,5 @@ gap_sweep_nMu = 1
 compute_gap_sweep = true
 
 [solver]
-method = "FEAST"
-mode = "ENERGY"
-emin = -0.005
-emax = 0.005
-m0 = 128
+method = "DENSE"
+mode = "FULL"

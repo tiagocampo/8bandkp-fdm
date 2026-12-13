@@ -1514,6 +1514,12 @@ contains
             nk_par_local = cfg_in%bdg%nk_par
             k_min = cfg_in%bdg%k_par_min
             k_max = cfg_in%bdg%k_par_max
+            if (cfg_in%solver%method == 'DENSE' .and. cfg_in%solver%mode == 'FULL') then
+              ! Stack plus LAPACK input, eigenvector buffer and returned vectors.
+              ! Account in real arithmetic before any shape products can overflow.
+              if (16.0_dp * (16.0_dp * grid_ngrid(cfg_in%grid))**2 * (nk_par_local + 3.0_dp) > 2.0_dp**31) &
+                error stop 'wire_bdg DENSE FULL: principal matrices exceed 2 GiB; reduce grid or nk_par'
+            end if
             allocate(k_par_values(nk_par_local))
             d_k = 0.0_dp
             if (nk_par_local > 1) &
@@ -1676,30 +1682,10 @@ contains
   end subroutine eval_wire_bdg_gap
 
   ! ==============================================================================
-  ! U13 T3: Bloch-periodic dispatch entry point.
-  !
-  ! Builds a stack of nk_par BdG Hamiltonians over the wire free-z k_par
-  ! lattice (via T1's build_bdg_hamiltonian_1d_bloch), runs FEAST on the
-  ! reference slice (k_par_values(1) — converted to CSR via the public
-  ! dense_to_csr helper from sparse_matrices), and routes the eigen-
-  ! snapshot plus the full stack through T2's strict S1×S2 product seam
-  ! (eval_bdg_pfaffian_witness_product_csr).
-  !
-  ! Scope isolation: at nk_par=1 with k_par_values=[kz], the gap, z2,
-  ! and pf_mag outputs are NOT bit-identical to eval_wire_bdg_gap
-  ! (the gap is identical — same FEST window — but the z2 is the
-  ! strict k-product invariant, not the fixed-kz slim S2). The
-  ! regression_bdg_u13_nk_par_equiv shell test enforces the dispatch's
-  ! nk_par-path selection at the COMPUTE_WIRE_BDG_GAP_SWEEP level
-  ! (nk_par=1 routes through eval_wire_bdg_gap, which is preserved
-  ! bit-exact); the equivalence test does NOT compare this subroutine's
-  ! output to the fixed-kz path's z2 — that comparison is the
-  ! destination of T4 (the 4-witness acceptance gate flip).
-  !
-  ! Resource model: per (B, mu) cell, allocate one stack, one CSR
-  ! (slice 1), one eigensolver, one eigen_res, one eigvals_bdg. The
-  ! wire_setup is local to this routine (mirrors eval_wire_bdg_gap).
-  ! ===========================================================================
+  ! At each (B, mu) solve every supplied wire k point. FEAST requires
+  ! a populated energy window at every slice. Explicit DENSE/FULL uses
+  ! the entire spectrum and retains the original matrices for S1 x S2.
+  ! The smallest sampled gap is not a continuous Brillouin-zone bound.
   subroutine eval_wire_bdg_gap_bloch(cfg_in, B_val, mu_val, gap_threshold, &
                                       z2, gap, pf_mag, disagreement_reason, &
                                       nk_par, k_par_values)
@@ -1718,7 +1704,9 @@ contains
     type(eigensolver_config) :: eigen_cfg_local
     type(eigensolver_result) :: eigen_res_local
     complex(kind=dp), allocatable :: H_k_array(:,:,:)
-    real(kind=dp), allocatable :: eigvals_bdg(:)
+    logical :: dense_full
+    type(bdg_eval_params_t) :: evp
+    type(bdg_eval_result_t) :: evr
     integer :: Ngrid_local, Ntot_local, Nbdg_local, nev_local, ik
     real(kind=dp) :: emin_local, emax_local
     real(kind=dp) :: best_pf_abs_local
@@ -1741,61 +1729,59 @@ contains
          wsetup%profile_2d, wsetup%kpterms_2d, &
          cfg%bdg%mu, cfg%bdg%delta_0, cfg%bdg%B_vec, cfg%bdg%g_factor)
 
-    nev_local = max(2, cfg%bands%num_cb + cfg%bands%num_vb)
-    eigen_cfg_local%method = 'FEAST'
-    eigen_cfg_local%mode = EIGEN_MODE_ENERGY
-    eigen_cfg_local%nev = 0
-    eigen_cfg_local%max_iter = 200
-    eigen_cfg_local%tol = 1.0e-10_dp
-    eigen_cfg_local%m0 = min(max(8 * nev_local, 200), Nbdg_local)
-
-    if (cfg%solver%emin /= 0.0_dp .or. cfg%solver%emax /= 0.0_dp) then
-      emin_local = cfg%solver%emin
-      emax_local = cfg%solver%emax
+    dense_full = cfg%solver%method == 'DENSE' .and. cfg%solver%mode == 'FULL'
+    if (dense_full) then
+      eigen_cfg_local%method = 'DENSE'
+      eigen_cfg_local%mode = EIGEN_MODE_FULL
     else
-      emin_local = -5.0_dp * cfg%bdg%delta_0
-      emax_local =  5.0_dp * cfg%bdg%delta_0
+      nev_local = max(2, cfg%bands%num_cb + cfg%bands%num_vb)
+      eigen_cfg_local%method = 'FEAST'
+      eigen_cfg_local%mode = EIGEN_MODE_ENERGY
+      eigen_cfg_local%nev = 0
+      eigen_cfg_local%max_iter = 200
+      eigen_cfg_local%tol = 1.0e-10_dp
+      eigen_cfg_local%m0 = min(max(8 * nev_local, 200), Nbdg_local)
+
+      if (cfg%solver%emin /= 0.0_dp .or. cfg%solver%emax /= 0.0_dp) then
+        emin_local = cfg%solver%emin
+        emax_local = cfg%solver%emax
+      else
+        emin_local = -5.0_dp * cfg%bdg%delta_0
+        emax_local =  5.0_dp * cfg%bdg%delta_0
+      end if
+
     end if
-
-    call dense_to_csr(H_bdg_csr, H_k_array(:, :, 1))
-    call apply_solver_window(H_bdg_csr, emin_local, emax_local, &
-                             eigen_cfg_local%emin, eigen_cfg_local%emax)
     eigen_solver_local = make_eigensolver(eigen_cfg_local)
-    call csr_free(H_bdg_csr)
-
+    evp = bdg_eval_params_with_delta(cfg_in%bdg%delta_0)
     gap = huge(1.0_dp)
-
-    ! Compute the minimum gap among the supplied k-slices; this is not a continuous BZ bound.
     do ik = 1, nk_par
-      call dense_to_csr(H_bdg_csr, H_k_array(:, :, ik))
-      call eigen_solver_local%solve_sparse(H_bdg_csr, eigen_cfg_local, eigen_res_local)
-
-      if (.not. bdg_sample_spectrum_usable(eigen_res_local%converged, eigen_res_local%nev_found, &
-          eigen_res_local%m0_used, Nbdg_local)) then
-        print *, 'ERROR: ', THIS_ROUTINE, ': incomplete FEAST result at k index ', ik
-        print *, '  nev_found=', eigen_res_local%nev_found, ' m0=', eigen_res_local%m0_used, &
-          ' info=', eigen_res_local%backend_info
-        call bdg_wire_cleanup(H_bdg_csr, eigen_res_local, eigen_solver_local, wsetup)
-        deallocate(H_k_array)
-        error stop 'eval_wire_bdg_gap_bloch: incomplete FEAST spectrum'
+      if (dense_full) then
+        call eigen_solver_local%solve_dense(H_k_array(:, :, ik), eigen_cfg_local, eigen_res_local)
+        if (.not. eigen_res_local%converged .or. .not. eigen_res_local%selection_complete .or. &
+            .not. eigen_res_local%numerically_certified .or. eigen_res_local%nev_found /= Nbdg_local) then
+          print *, 'ERROR: ', THIS_ROUTINE, ': DENSE FULL failed at k index ', ik, trim(eigen_res_local%diagnostic)
+          error stop 'eval_wire_bdg_gap_bloch: incomplete or uncertified DENSE spectrum'
+        end if
+      else
+        call dense_to_csr(H_bdg_csr, H_k_array(:, :, ik))
+        if (ik == 1) call apply_solver_window(H_bdg_csr, emin_local, emax_local, &
+                                             eigen_cfg_local%emin, eigen_cfg_local%emax)
+        call eigen_solver_local%solve_sparse(H_bdg_csr, eigen_cfg_local, eigen_res_local)
+        if (.not. bdg_sample_spectrum_usable(eigen_res_local%converged, eigen_res_local%nev_found, &
+            eigen_res_local%m0_used, Nbdg_local)) then
+          print *, 'ERROR: ', THIS_ROUTINE, ': incomplete FEAST result at k index ', ik
+          print *, '  nev_found=', eigen_res_local%nev_found, ' m0=', eigen_res_local%m0_used, &
+            ' info=', eigen_res_local%backend_info
+          call bdg_wire_cleanup(H_bdg_csr, eigen_res_local, eigen_solver_local, wsetup)
+          deallocate(H_k_array)
+          error stop 'eval_wire_bdg_gap_bloch: incomplete FEAST spectrum'
+        end if
+        call csr_free(H_bdg_csr)
       end if
-
-      if (eigen_res_local%converged .and. eigen_res_local%nev_found > 0) then
-        allocate(eigvals_bdg(eigen_res_local%nev_found))
-        eigvals_bdg = eigen_res_local%eigenvalues
-        block
-          type(bdg_eval_params_t) :: evp
-          type(bdg_eval_result_t) :: evr
-          evp = bdg_eval_params_with_delta(cfg_in%bdg%delta_0)
-          evr = eval_bdg_point(eigvals_bdg, evp)
-          if (evr%minigap < gap) then
-            gap = evr%minigap
-          end if
-        end block
-        deallocate(eigvals_bdg)
-      end if
-
-      call csr_free(H_bdg_csr)
+      evr = eval_bdg_point(eigen_res_local%eigenvalues, evp)
+      gap = min(gap, evr%minigap)
+      if (dense_full) write(*,'(A,I0,A,ES24.16,A,I0,A,ES24.16)') &
+        'DENSE FULL slice=', ik, ' kz=', k_par_values(ik), ' states=', eigen_res_local%nev_found, ' gap_eV=', evr%minigap
       call eigensolver_result_free(eigen_res_local)
     end do
 
