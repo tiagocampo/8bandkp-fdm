@@ -6,18 +6,15 @@
 # Args: <topologicalAnalysis_exe> <config_file>
 set -euo pipefail
 
-EXE="$1"
+EXE="$(realpath "$1")"
 CONFIG="$2"
 
 WORKDIR=$(mktemp -d)
-trap "rm -rf $WORKDIR" EXIT
+trap 'rm -rf -- "$WORKDIR"' EXIT
 
 mkdir -p "$WORKDIR/output"
 
-echo "=== Rashba Wire Phase Boundary Regression Test ==="
-echo ""
-
-echo "Test: InAs Rashba wire at mu=637.928 meV, Delta=0.2 meV, B=6.0 T"
+echo "Checking Rashba wire gap using $CONFIG"
 /bin/cp "$CONFIG" "$WORKDIR/input.toml"
 cd "$WORKDIR"
 RC=0
@@ -32,54 +29,39 @@ if [ $RC -ne 0 ]; then
     exit 1
 fi
 
-if [ ! -f "$WORKDIR/output/topology_result.dat" ]; then
-    echo "FAIL: topology_result.dat not produced"
-    exit 1
-fi
+python3 - <<'PY'
+import math
+import re
+from pathlib import Path
 
-# Check that FEAST found eigenvalues (not the sentinel failure case)
-N_EV=$(grep "Eigenvalues found" test_output.log | head -1 | awk '{print $NF}')
-if [ -z "$N_EV" ] || [ "$N_EV" -eq 0 ]; then
-    echo "FAIL: FEAST found no eigenvalues"
-    exit 1
-fi
-echo "  Eigenvalues found: $N_EV"
+log = Path("test_output.log").read_text()
+counts = re.findall(r"Eigenvalues found:\s*(\d+)", log)
+spectrum = Path("output/bdg_eigenvalues.dat").read_text()
+energies = []
+for line in spectrum.splitlines():
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    fields = line.split()
+    if len(fields) != 2 or fields[0] != str(len(energies) + 1):
+        raise SystemExit(f"FAIL: invalid eigenvalue row: {line}")
+    energy = float(fields[1])
+    if not math.isfinite(energy):
+        raise SystemExit("FAIL: nonfinite BdG energy")
+    energies.append(energy)
 
-# Extract min gap
-MIN_GAP=$(grep "Min gap" "$WORKDIR/output/topology_result.dat" | awk '{print $5}')
+declared = re.findall(r"^# n_eigenvalues =\s*(\d+)", spectrum, re.MULTILINE)
+if not energies or counts != [str(len(energies))] or declared != counts:
+    raise SystemExit("FAIL: empty spectrum or inconsistent eigenvalue counts")
 
-echo "  Min gap: $MIN_GAP eV"
+# Use the spectrum for the limits. The summary rounds to six decimals in eV.
+gap = 2 * min(map(abs, energies))
+summary = Path("output/topology_result.dat").read_text()
+values = re.findall(r"^# Min gap \(eV\):[ \t]*(\S+)", summary, re.MULTILINE)
+if len(values) != 1 or not math.isclose(float(values[0]), gap, rel_tol=0, abs_tol=0.5e-6 + 1e-14):
+    raise SystemExit("FAIL: summary gap disagrees with BdG eigenvalues")
 
-if [ -z "$MIN_GAP" ]; then
-    echo "FAIL: Could not extract min gap from output"
-    exit 1
-fi
-
-# Verify min_gap is not the sentinel failure value (-1.0)
-if (( $(echo "$MIN_GAP < -0.5" | bc -l) )); then
-    echo "FAIL: min_gap is sentinel value -1.0 (FEAST failure)"
-    exit 1
-fi
-
-# Verify the gap is non-negative (code produced valid output)
-MIN_GAP_MEV=$(echo "$MIN_GAP * 1000" | bc -l)
-echo "  Min gap: $MIN_GAP_MEV meV"
-
-if (( $(echo "$MIN_GAP < 0" | bc -l) )); then
-  echo "FAIL: min_gap is negative"
-  exit 1
-fi
-
-# Preserve the historical full-gap interval in meV pending validation.
-if (( $(echo "$MIN_GAP_MEV < 0.05" | bc -l) )); then
-    echo "FAIL: min_gap too small ($MIN_GAP_MEV meV < 0.05 meV)"
-    exit 1
-fi
-if (( $(echo "$MIN_GAP_MEV > 2.0" | bc -l) )); then
-    echo "FAIL: min_gap too large ($MIN_GAP_MEV meV > 2.0 meV)"
-    exit 1
-fi
-
-echo "  PASS: Code executed successfully and produced valid output"
-echo ""
-echo "=== Rashba phase boundary test complete ==="
+print(f"Eigenvalues found: {len(energies)}, full gap: {gap * 1000:.10g} meV")
+if not 0.00005 <= gap <= 0.002:
+    raise SystemExit("FAIL: Rashba wire gap outside [0.05, 2.0] meV")
+print("PASS: Rashba wire gap within the historical interval")
+PY
