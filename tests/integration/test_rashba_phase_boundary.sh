@@ -1,10 +1,8 @@
 #!/bin/bash
 # COVERAGE: observable=rashba_phase geometry=QW
-# Integration test: Rashba wire phase boundary regression
-# Tests the BdG Hamiltonian for Majorana mode existence at the topological transition
-# Parameters: InAs wire, mu=637.928 meV (CB subband), Delta=0.2 meV, B=6.0 T
-# B_crit ~ 4.5 T (from 8-band k.p calibration), so B=6T is in topological phase
-#
+# Single-point wire gap check at Bx=6 T and kz=0. The original 720ba28
+# fixture used Bz=6 T. The change to Bx in 782ac03 retained both limits.
+# This sample alone cannot establish a phase boundary or Majorana modes.
 # Args: <topologicalAnalysis_exe> <config_file>
 set -euo pipefail
 
@@ -64,8 +62,6 @@ if (( $(echo "$MIN_GAP < -0.5" | bc -l) )); then
 fi
 
 # Verify the gap is non-negative (code produced valid output)
-# In the topological phase (B > B_crit ~ 4.5 T), the min gap should be
-# positive but small (reopened gap after phase transition).
 MIN_GAP_MEV=$(echo "$MIN_GAP * 1000" | bc -l)
 echo "  Min gap: $MIN_GAP_MEV meV"
 
@@ -74,9 +70,7 @@ if (( $(echo "$MIN_GAP < 0" | bc -l) )); then
   exit 1
 fi
 
-# Verify gap is in a reasonable range for the topological phase
-# With Delta=0.2 meV and B=6T (well above B_crit~4.5T), the gap should
-# be between 0.05 meV and 2.0 meV
+# Preserve the historical full-gap interval in meV pending validation.
 if (( $(echo "$MIN_GAP_MEV < 0.05" | bc -l) )); then
     echo "FAIL: min_gap too small ($MIN_GAP_MEV meV < 0.05 meV)"
     exit 1

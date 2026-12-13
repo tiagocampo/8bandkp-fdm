@@ -63,8 +63,15 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
 - The historical dense QW sweep ends at its minimum at 4 T. The 1D
   wire gaps at 0, 2.8 and 5 T are 4.762, 2.332 and 0.423 meV.
   Neither demonstrates reopening. Lecture 13 cannot report a reconciled
-  critical field. The Rashba phase fixture also misses its 2 meV limit.
+  critical field.
   Preserve these as unresolved tests until a physical explanation is verified.
+- `regression_topology_rashba_phase` reported four eigenvalues and a
+  2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,
+  g = 2). The 0.05–2.0 meV interval originated in `720ba28` with
+  Bz = 6 T. Commit `782ac03` switched to Bx without recalibrating it.
+  Both versions report twice the minimum absolute eigenvalue. Keep the
+  rejection and check the spectrum and field response before attributing
+  the mismatch to the orientation. A single field cannot locate a boundary.
 - The 2.8 T probe in `regression_wire_bdg_topological` dates to
   `782ac03` (μ = 0.6601 eV, diagonal Zeeman shifts ±g μB |B| in the
   conduction block). By `7c374a9` the fixture used μ = 0.6492 eV and

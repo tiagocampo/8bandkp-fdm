@@ -1608,7 +1608,7 @@ set_tests_properties(
     PROPERTIES LABELS "regression"
 )
 
-# Rashba wire phase boundary regression (mu=0.5 meV, Delta=0.3 meV)
+# Rashba wire gap at Bx=6 T (mu=637.928 meV, Delta=0.2 meV)
 add_test(
     NAME regression_topology_rashba_phase
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_rashba_phase_boundary.sh
