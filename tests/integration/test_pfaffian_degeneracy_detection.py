@@ -54,6 +54,16 @@ _FAKE_1D_STDOUT = (
 )
 
 
+class ReconciliationTest(unittest.TestCase):
+    def test_projection_cannot_replace_a_required_estimate(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            path = Path(tmp) / "table.png"
+            for wire in ((2.8, None, 2.8), (2.8, float("nan"), 2.8)):
+                self.assertEqual(L13.render_reconciliation_table(2.8, wire, path), (None, "FAIL"))
+            self.assertEqual(L13.render_reconciliation_table(2.8, (2.8, 2.8, 9), path), (0, "PASS"))
+            self.assertEqual(L13.render_reconciliation_table(4, (2, 2, 2), path), (2, "FAIL"))
+
+
 class PfaffianDegeneracyDetection(unittest.TestCase):
     """Pin the four failure modes + one regression-vary case."""
 

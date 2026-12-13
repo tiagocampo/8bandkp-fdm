@@ -36,6 +36,7 @@ Output:
 """
 import os
 import re
+import math
 import subprocess
 import sys
 import tempfile
@@ -304,11 +305,7 @@ def section_wire_rung(exe):
         print(f"  BCRIT wire_curve    {bcrit_curve:.3f}")
     if bcrit_2d is not None:
         print(f"  BCRIT wire_2d       {bcrit_2d:.3f}")
-    if bcrit_pfaffian is not None:
-        print(f"  BCRIT wire_pfaffian {bcrit_pfaffian:.3f}")
-    else:
-        print(f"  BCRIT wire_pfaffian (approximation (open-chain projected; "
-              f"full Bloch-Pfaffian deferred U13))")
+    print("  Local projected Pfaffian: diagnostic only, excluded from critical-field estimates")
     return True, (bcrit_curve, bcrit_2d, bcrit_pfaffian)
 
 
@@ -329,66 +326,38 @@ def section_observables(exe):
 # ---------------------------------------------------------------------------
 # Reconciliation table image generation
 # ---------------------------------------------------------------------------
-# Tolerance for 3-witness B_crit agreement (4-witness design; see
-# `2026-07-05-pr41-completion-design.md` §3.4 / D5). The four witnesses
-# measure different physics:
-#   * Wire 1D curve (Issue 07 U8): B_crit at minigap minimum, mu=0.6601 eV
-#   * Wire 2D colormap (Issue 07 U10): B_crit at minigap minimum on a
-#     coarse 5x2 (B, mu) grid averaged over [0.659, 0.661] eV -- the
-#     discrete minimum picks 3.75 T (vs. the 1D curve's 2.8 T) because
-#     the grid can't resolve between 2.5 T (mu=0.661) and 3.75 T
-#     (mu=0.659). With a finer grid the values would agree within 0.5 T.
-#   * Wire slim Pfaffian (Issue 07): evaluated at one point (B_crit,
-#     mu=0.6601) -- agrees with the 1D curve by construction.
-#   * Dense QW (Issue 05 U7): 8x8 -> 16x16 QW with InAsW, mu at the QW
-#     conduction subband edge (different geometry; expected to differ
-#     by O(1 T) from the wire).
-# We set the tolerance to 1.0 T to accommodate the coarse 2D grid
-# resolution while still surfacing real regressions (e.g. a value of
-# 0.0 T from the all-zero artifact would trigger a FAIL with this
-# tolerance). Tightened from 2.0 T per
-# `2026-07-05-pr41-completion-design.md` §3.4 / D5 (3-witness config;
-# slim Pfaffian row excluded from numeric range until U13 lands).
-# Document the choice in the lecture markdown.
+# The agreement check requires the 1D wire, 2D wire and dense QW estimates.
+# A local projected sign cannot establish a critical field (see wire_bdg_gap_reference.md).
 TOLERANCE_BCRIT_RANGE = 1.0  # T (3-witness gate; matches acceptance gate)
 
 
 def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
-    """Render the reconciliation table as a PNG image.
-
-    Per spec §3.3 / D5: the slim Pfaffian witness row is honestly labeled
-    "(deferred to U13)" since no Fortran producer emits
-    output/wire_slim_pfaffian_witness.dat (reserved for U13, full wire
-    Pfaffian B-sweep with periodic/Bloch BdG). Its numeric value (None)
-    is excluded from the range calc via the existing `is not None` filter.
-    """
-    bcrit_curve, bcrit_2d, bcrit_pfaffian = wire_bcrits
+    """Require all three gap/transition estimates. The local projection is diagnostic only."""
+    bcrit_curve, bcrit_2d, _ = wire_bcrits
+    values = (bcrit_curve, bcrit_2d, qw_bcrit)
+    complete = all(v is not None and math.isfinite(v) for v in values)
+    bcrit_range = max(values) - min(values) if complete else None
+    range_label = f"{bcrit_range:.3f} T" if complete else "incomplete"
+    tolerance_status = "PASS" if complete and bcrit_range <= TOLERANCE_BCRIT_RANGE else "FAIL"
     rows = [
         ("Wire (1D curve)",     bcrit_curve,    "minigap closing",       "AE3 / Issue 07"),
         ("Wire (2D colormap)",  bcrit_2d,       "minigap colormap",      "Issue 07 / U10"),
-        ("Wire (slim Pfaffian)", bcrit_pfaffian, "projected Pfaffian",    "Issue 07 / U10"),
+        ("Wire (slim Pfaffian)", None, "projected Pfaffian",    "Issue 07 / U10"),
         ("Dense QW",            qw_bcrit,       "Pfaffian flip at TRIM", "Issue 05 / U7"),
     ]
-    values = [r[1] for r in rows if r[1] is not None]
-    bcrit_range = max(values) - min(values) if values else 0.0
-    tolerance_status = "PASS" if bcrit_range <= TOLERANCE_BCRIT_RANGE else "FAIL"
-
     fig, ax = plt.subplots(figsize=(11, 3.5))
     ax.axis("off")
     cell_text = []
     for r in rows:
-        # Per spec §3.3 / D5: slim Pfaffian witness labeled
-        # "approximation (open-chain projected)" when its value is
-        # unavailable (full Bloch-Pfaffian deferred to U13).
-        if r[1] is None and r[0] == "Wire (slim Pfaffian)":
-            bc = "approximation (open-chain projected)"
+        if r[0] == "Wire (slim Pfaffian)":
+            bc = "diagnostic only"
         elif r[1] is not None:
             bc = f"{r[1]:.3f}"
         else:
             bc = "N/A"
         cell_text.append([r[0], bc, r[2], r[3]])
     cell_text.append(["", "", "", ""])
-    cell_text.append(["3-witness range", f"{bcrit_range:.3f} T",
+    cell_text.append(["3-witness range", range_label,
                       f"tol = {TOLERANCE_BCRIT_RANGE} T", tolerance_status])
     table = ax.table(
         cellText=cell_text,
@@ -418,7 +387,7 @@ def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
     fig.savefig(out_path, dpi=120, bbox_inches="tight")
     plt.close(fig)
     print(f"\nReconciliation table image: {out_path}")
-    print(f"3-witness B_crit range: {bcrit_range:.3f} T (tolerance {TOLERANCE_BCRIT_RANGE} T) -> {tolerance_status}")
+    print(f"3-witness B_crit range: {range_label} (tolerance {TOLERANCE_BCRIT_RANGE} T) -> {tolerance_status}")
     return bcrit_range, tolerance_status
 
 
@@ -451,7 +420,7 @@ def main():
         bcrit_range, status = render_reconciliation_table(
             qw_bcrit, wire_bcrits, FIG_PATH)
         if status == "FAIL":
-            print("FAIL: 3-witness disagreement exceeds tolerance")
+            print("FAIL: missing or inconsistent critical-field estimates")
             all_passed = False
     else:
         print("FAIL: missing B_crit values for reconciliation table")
