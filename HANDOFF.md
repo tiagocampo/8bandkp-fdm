@@ -67,8 +67,15 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
   Preserve these as unresolved tests until a physical explanation is verified.
 - `regression_topology_rashba_phase` reported four eigenvalues and a
   2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,
-  g = 2). The 0.05–2.0 meV interval originated in `720ba28` with
-  Bz = 6 T. Commit `782ac03` switched to Bx without recalibrating it.
+  g = 2). Calibration commit `7c7e9af` attributes μ to the InAs
+  conduction ground state from `bandStructure`. The current fixture
+  retains the 21 × 21 grid, 3 Å spacing and 50 × 50 Å rectangle.
+  The original calibration omitted kz. The merged fixture in `720ba28`
+  explicitly set kz = 0. Its 0.05–2.0 meV interval used Bz = 6 T and
+  diagonal conduction shifts ±g μB |B|. Commit `782ac03` switched to Bx.
+  The current vector operator uses −g μB **B**·**σ** / 2. Neither field
+  convention explains a zero-field offset. Verify the current normal
+  conduction edge at kz = 0 before treating μ as aligned with it.
   Both versions report twice the minimum absolute eigenvalue. A direct
   FEAST run (±10 meV) reproduced pairs at ±1.496566 and ±2.190909 meV
   with absolute pair sums below 10⁻¹² eV. The resulting 2.993131 meV
