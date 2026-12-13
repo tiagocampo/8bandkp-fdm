@@ -1419,11 +1419,10 @@ set_tests_properties(
     PROPERTIES LABELS "regression;strain-validation" TIMEOUT 900
 )
 
-# Issue 07 (U10): 2D wire BdG minigap colormap regression. B swept,
-# mu fixed at conduction-band edge; asserts the colormap is non-flat
-# (gap varies across the grid) and matches the golden reference. The
-# gap_map / z2_map columns are routed through wire_pfaffian_witness_sweep
-# (Pfaffian, not heuristic) per the U10 acceptance criteria.
+# Manual full-spectrum check of the 5 x 2 fixed-kz and four-slice fixtures.
+add_executable(wire_bdg_gap_reference EXCLUDE_FROM_ALL regression/wire_bdg_gap_reference.f90)
+target_link_libraries(wire_bdg_gap_reference PRIVATE 8bandkp_common)
+
 add_test(
     NAME regression_wire_bdg_topological_2d
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/regression/test_wire_bdg_topological_2d.sh
