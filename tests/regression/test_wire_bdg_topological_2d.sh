@@ -27,6 +27,16 @@ if [ ! -f output/z2_phase_diagram.dat ]; then
   exit 1
 fi
 
+# A local projection cannot certify a phase boundary.
+if ! grep -q 'Z2 phase undetermined' output/z2_phase_diagram.dat ||
+   ! grep -q 'projected_sign' output/z2_phase_diagram.dat ||
+   ! grep -q 'Z2 transitions undetermined' output/z2_transitions.dat ||
+   grep -Eq '^[[:space:]]*[^#[:space:]]' output/z2_transitions.dat ||
+   ! grep -q 'Z2 transitions undetermined' run.log; then
+  echo "FAIL: fixed-kz projection must leave the Z2 phase undetermined"
+  exit 1
+fi
+
 python3 - "$GOLDEN" "output/z2_phase_diagram.dat" <<'PYEOF'
 """Check numerical gaps. Projected signs alone do not establish a transition."""
 import math

@@ -1386,6 +1386,12 @@ contains
       deallocate(disagreement_reason_per_b)
     end if
 
+    if (cfg_in%topo%sweep_model == 'wire_bdg' .and. cfg_in%bdg%nk_par <= 1) then
+      ! Clear stale transition rows without inferring a phase from the local sign.
+      call write_z2_transitions(transitions(1:0,:), projected=.true.)
+      print *, '  Z2 transitions undetermined for fixed-kz wire projection'
+      return
+    end if
     call write_z2_transitions(transitions)
 
     if (size(transitions, 1) > 0) then

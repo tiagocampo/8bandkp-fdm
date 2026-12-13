@@ -898,6 +898,9 @@ module outputFunctions
       integer(kind=4) :: iounit, status
       integer :: iB, iMu, nB, nMu
 
+      logical :: projected
+
+      projected = cfg%topo%sweep_model == 'wire_bdg' .and. cfg%bdg%nk_par <= 1
       nB = size(z2_map, 2)
       nMu = size(z2_map, 1)
 
@@ -909,25 +912,25 @@ module outputFunctions
         print *, 'ERROR: cannot open output/' // trim(adjustl(cfg%topo%phase_diagram_file))
         error stop 'cannot open phase_diagram.dat'
       end if
-      write(iounit, '(A)') '# Z2 phase diagram'
-      ! T3 (U10): the z2 column convention depends on cfg%topo%sweep_model —
-      ! document it inline so downstream consumers (lecture 13 reader,
-      ! gate precondition verify_majorana_polarization.py:74) can parse the
-      ! correct semantic without consulting external docs. wire_bdg emits
-      ! Pfaffian-native {-1,+1,0} (topological/trivial/closure); bhz_analytic
-      ! and qw_fukane dispatch via compute_z2_gap_sweep which retains the
-      ! heuristic {0,1} convention at the helper level (compute_z2_gap_bhz_
-      ! heuristic / eval_bhz_analytic). The wire path's native convention
-      ! matches every other invariant in the codebase (gate, lecture, plans).
-      if (trim(cfg%topo%sweep_model) == 'wire_bdg') then
-        write(iounit, '(A)') '# z2 semantics: {-1,+1,0} = Pfaffian native ' // &
-          & '(topological, trivial, closure)'
+      if (projected) then
+        write(iounit, '(A)') '# Fixed-kz wire gap sweep'
+        write(iounit, '(A)') '# Local projected sign only. Z2 phase undetermined.'
       else
-        write(iounit, '(A)') '# z2 semantics: {0,1} = heuristic ' // &
-          & '(trivial, topological) per compute_z2_gap_bhz_heuristic'
+        write(iounit, '(A)') '# Z2 phase diagram'
+        if (trim(cfg%topo%sweep_model) == 'wire_bdg') then
+          write(iounit, '(A)') '# z2 semantics: {-1,+1,0} = Pfaffian native ' // &
+            & '(topological, trivial, closure)'
+        else
+          write(iounit, '(A)') '# z2 semantics: {0,1} = heuristic ' // &
+            & '(trivial, topological) per compute_z2_gap_bhz_heuristic'
+        end if
       end if
       write(iounit, '(A,I0,A,I0)') '# nB=', nB, '  nMu=', nMu
-      write(iounit, '(A)') '# B(T) mu(eV) z2 gap(eV)'
+      if (projected) then
+        write(iounit, '(A)') '# B(T) mu(eV) projected_sign gap(eV)'
+      else
+        write(iounit, '(A)') '# B(T) mu(eV) z2 gap(eV)'
+      end if
       do iB = 1, nB
         do iMu = 1, nMu
           write(iounit, '(4ES16.8)') &
@@ -939,7 +942,11 @@ module outputFunctions
         end do
       end do
       close(iounit)
-      print *, '  Z2 phase diagram written to output/' // trim(adjustl(cfg%topo%phase_diagram_file))
+      if (projected) then
+        print *, '  Fixed-kz wire gap sweep written to output/' // trim(adjustl(cfg%topo%phase_diagram_file))
+      else
+        print *, '  Z2 phase diagram written to output/' // trim(adjustl(cfg%topo%phase_diagram_file))
+      end if
 
     end subroutine write_z2_phase_diagram
 
@@ -1018,7 +1025,8 @@ module outputFunctions
     ! Replaces the inline block formerly at main_topology.f90:1255-1266.
     ! One row per detected transition: 'B (T), mu (eV)'. Silent on empty.
     ! ==================================================================
-    subroutine write_z2_transitions(transitions)
+    subroutine write_z2_transitions(transitions, projected)
+      logical, optional, intent(in) :: projected
 
       real(kind=dp), intent(in), contiguous :: transitions(:,:)
       integer(kind=4) :: iounit, status
@@ -1033,6 +1041,9 @@ module outputFunctions
       if (status /= 0) then
         print *, 'ERROR: cannot open output/z2_transitions.dat'
         error stop 'cannot open z2_transitions.dat'
+      end if
+      if (present(projected)) then
+        if (projected) write(iounit, '(A)') '# Z2 transitions undetermined for fixed-kz wire projection'
       end if
       write(iounit, '(A)') '# B(T) mu(eV)'
       do iB = 1, n
