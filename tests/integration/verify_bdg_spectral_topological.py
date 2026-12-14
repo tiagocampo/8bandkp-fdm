@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# COVERAGE: observable=bdg_ldos_topological geometry=wire material=InAs
-# COVERAGE: observable=bdg_spectral_function_topological geometry=wire material=InAs
-# COVERAGE: observable=bdg_nambu_ldos_topological geometry=wire material=InAs
+# COVERAGE: observable=bdg_ldos_topological geometry=wire material=InAs ctest=verification_bdg_spectral_topological
+# COVERAGE: observable=bdg_spectral_function_topological geometry=wire material=InAs ctest=verification_bdg_spectral_topological
+# COVERAGE: observable=bdg_nambu_ldos_topological geometry=wire material=InAs ctest=verification_bdg_spectral_topological
 """Generate diagnostic BdG LDOS, Nambu, and spectral plots.
 
 The historical InAs/GaAs fixture and field are retained as numerical inputs.

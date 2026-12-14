@@ -122,6 +122,10 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
 - Keep spectral file validation separate from a Majorana claim.
   The default single-run spectral verifier reports inconclusive with code 2.
   Its artifact-only mode checks the configured grids and data.
+  The separate `verification_bdg_spectral_topological` test returns 2
+  even for valid plots and 1 for invalid files. Its three InAs coverage
+  requirements remain unmet until physical evidence is available.
+  Passing GaAs or InAsW artifact tests cannot satisfy these requirements.
 - The [historical optical archive](docs/lecture/evidence/qw-optical-certificate-artifacts/README.md)
   lacks eight outputs. A new QW optical certificate run passed, but cannot
   replace missing historical hashes. Absolute normalization, finite-grid

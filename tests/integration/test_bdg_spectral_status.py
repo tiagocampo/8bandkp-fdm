@@ -206,7 +206,7 @@ spectral_E_max = 0.001
                  patch.object(target, 'plot_bdg_ldos_topo'), patch.object(target, 'plot_bdg_ldos_nambu_topo'), \
                  patch.object(target, 'plot_bdg_spectral_topo'), contextlib.redirect_stdout(output):
                 status = target.main()
-            self.assertNotEqual(status, 0)
+            self.assertEqual(status, 2)
             self.assertIn('INCONCLUSIVE', output.getvalue())
             self.assertNotIn('0.6601', output.getvalue())
             self.assertNotIn('PASS:', output.getvalue())
