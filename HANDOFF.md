@@ -68,7 +68,11 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
 - Coverage separates the InAs wire gap (`rashba_gap`) from the required
   quantum-well phase check (`rashba_phase`). The latter lacks a registered
   test. The single-field wire test cannot satisfy either the QW requirement
-  or the independent wire transition check.
+  or the independent wire transition check. The dense QW regression checks
+  spectral pairing and gap recovery. The QW matrix symmetry and polarization
+  tests do not measure a Rashba phase boundary either. The explicit Rashba
+  Schur export in `src/core/full_bdg_schur_export.f90` requires a wire.
+  Keep the QW cell uncovered pending a QW-specific phase comparison.
 - `regression_topology_rashba_phase` reported four eigenvalues and a
   2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,
   g = 2). Calibration commit `7c7e9af` attributes μ to the InAs

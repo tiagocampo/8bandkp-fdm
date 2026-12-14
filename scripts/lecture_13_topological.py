@@ -7,9 +7,9 @@ structure from the U11/U12 contract:
 
   13.1 Theory              -- Kitaev chain, Majorana condition, P_M, PHS
   13.2 Kitaev harness      -- AE1: spinless p-wave M=+/-1, gap closure
-  13.3 Dense-QW rung       -- AE2 QW side: B-sweep Pfaffian flip
+  13.3 Dense-QW rung       -- AE2 QW side: sampled gap closure and recovery
   13.4 Wire rung           -- AE3: 1D minigap curve, 2D colormap,
-                              slim Pfaffian witness at (B_crit, mu=0.6601)
+                              local projected Pfaffian diagnostic
   13.5 Observables         -- AE2 observables: LDOS zero-peak, A(k,E),
                               Nambu-resolved LDOS
 
@@ -18,7 +18,7 @@ and aggregates their results. It emits four machine-readable lines:
 
   BCRIT wire_curve    <value_T>
   BCRIT wire_2d       <value_T>
-  BCRIT wire_pfaffian <value_T>
+  BCRIT wire_pfaffian unavailable
   BCRIT qw_dense      <value_T>
 
 These lines are consumed by the acceptance gate
@@ -297,7 +297,7 @@ def section_wire_rung(exe):
         print(f"  BCRIT wire_curve    {bcrit_curve:.3f}")
     if bcrit_2d is not None:
         print(f"  BCRIT wire_2d       {bcrit_2d:.3f}")
-    print("  Local projected Pfaffian: diagnostic only, excluded from critical-field estimates")
+    print("  BCRIT wire_pfaffian unavailable (local projection only)")
     return bcrit_2d is not None, (bcrit_curve, bcrit_2d, bcrit_pfaffian)
 
 
@@ -335,7 +335,7 @@ def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
         ("Wire (1D curve)",     bcrit_curve,    "minigap closing",       "AE3 / Issue 07"),
         ("Wire (2D colormap)",  bcrit_2d,       "minigap colormap",      "Issue 07 / U10"),
         ("Wire (slim Pfaffian)", None, "projected Pfaffian",    "Issue 07 / U10"),
-        ("Dense QW",            qw_bcrit,       "Pfaffian flip at TRIM", "Issue 05 / U7"),
+        ("Dense QW",            qw_bcrit,       "sampled gap minimum", "Issue 05 / U7"),
     ]
     fig, ax = plt.subplots(figsize=(11, 3.5))
     ax.axis("off")
