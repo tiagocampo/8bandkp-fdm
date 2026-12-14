@@ -80,6 +80,12 @@ These results cannot be combined into a release verdict.
   meV at 6 T and 1.424 meV at 8 T. All ten spectra had 128 levels
   with pairing residual below 1.1e-12 eV. This locates recovery beyond
   the historical interval without establishing a phase transition.
+  Recomputing the full gap `G = 2 min |E|` (bdg_observables) gives a
+  4–8 T slope of 0.347056 meV/T. With the half-factor in the Zeeman
+  block and g = 6, the simple estimate `abs(G(0) - g mu_B B)` has slope
+  magnitude 0.347303 meV/T and differs by less than 0.002 meV across
+  all ten samples. Its estimated zero at 3.893 T falls between historical
+  samples. The 4 T endpoint leaves too little field for 50% recovery.
 - The historical dense QW sweep ends at its minimum at 4 T. The 1D
   wire gaps at 0, 2.8 and 5 T are 4.762, 2.332 and 0.423 meV.
   Neither demonstrates reopening. Lecture 13 cannot report a reconciled
