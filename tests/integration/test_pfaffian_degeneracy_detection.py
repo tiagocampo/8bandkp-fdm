@@ -39,6 +39,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 
 import lecture_13_topological as L13  # noqa: E402
+from verify_lecture_13_fields import field_range
 
 
 def _make_fake_verifier(stdout):
@@ -85,6 +86,24 @@ class WireReferenceTest(unittest.TestCase):
 
 
 class ReconciliationTest(unittest.TestCase):
+    def test_field_log_contract(self):
+        log = """  BCRIT wire_curve 2.800
+  BCRIT wire_2d 3.800
+  BCRIT wire_pfaffian unavailable (local projection only)
+  BCRIT qw_dense 3.000"""
+        self.assertEqual(field_range(log), 1)
+        for bound in ("0.499", "6.001"):
+            uniform = log.replace("2.800", bound).replace("3.800", bound).replace("3.000", bound)
+            with self.assertRaises(ValueError):
+                field_range(uniform)
+        for token in ("", "NaN", "inf", "2+1", "3.801", "3.0 extra"):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                field_range(log.replace("3.800", token))
+        for bad in (log.replace("unavailable", "2.9"), log + "\nBCRIT qw_dense 3.000",
+                    log.splitlines()[0], log.replace("2.800", "0.499")):
+            with self.assertRaises(ValueError):
+                field_range(bad)
+
     def test_projection_cannot_replace_a_required_estimate(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             path = Path(tmp) / "table.png"
