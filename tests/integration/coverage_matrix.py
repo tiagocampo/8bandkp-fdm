@@ -14,6 +14,9 @@ an annotation is orphaned; aspirational gaps are reported but non-fatal. A
 green/yellow cell requires an enabled CTest entry with executed and passed
 results supplied through --results-file.
 
+For shared verifiers, append ctest=<exact test name> to restrict evidence
+to a specific registered invocation of the annotated file.
+
 Annotation format (in .sh and .py test files):
   # COVERAGE: observable=Eg geometry=bulk material=GaAs ref=Vurgaftman2001
   # COVERAGE: observable=m*_e geometry=bulk material=InAs
@@ -280,6 +283,7 @@ def scan_annotations(source_dir: str) -> list[dict[str, Any]]:
                     "geometry": fields.get("geometry", ""),
                     "material": fields.get("material"),
                     "ref": fields.get("ref"),
+                    "ctest": fields.get("ctest"),
                 }
                 annotations.append(ann)
     return annotations
@@ -303,6 +307,8 @@ def cross_reference(
     coverage: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for ann in annotations:
         registered = inventory.get(ann["file"], [])
+        if ann.get("ctest"):
+            registered = [test for test in registered if test["name"] == ann["ctest"]]
         ann["registered_tests"] = registered
         ann["runnable"] = any(not t["disabled"] for t in registered)
         ann["disabled"] = bool(registered) and not ann["runnable"]

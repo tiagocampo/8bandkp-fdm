@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# COVERAGE: observable=bdg_ldos geometry=wire material=InAsW
-# COVERAGE: observable=bdg_spectral_function geometry=wire material=InAsW
+# COVERAGE: observable=bdg_ldos geometry=wire material=InAsW ctest=regression_bdq_spectral_wire_inasw
+# COVERAGE: observable=bdg_spectral_function geometry=wire material=InAsW ctest=regression_bdq_spectral_wire_inasw
 """Check BdG spectral artifacts on the configured wire grid.
 
 The GaAs fixture samples one momentum and the InAsW fixture samples three.

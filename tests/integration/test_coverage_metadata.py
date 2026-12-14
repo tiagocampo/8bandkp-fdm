@@ -287,6 +287,26 @@ def main() -> int:
         _assert("duplicate universe cell" in result.stderr.lower(),
                 "duplicate universe cell is not reported", result)
 
+        # A passing wrapper for another material must not credit this verifier.
+        root, build, _ = _fixture(
+            stack, delegated=True,
+            annotation="observable=Eg geometry=bulk material=GaAs ctest=gaas_test",
+            cell="Eg bulk GaAs",
+        )
+        inventory = build / "fixture.json"
+        data = json.loads(inventory.read_text())
+        data["tests"].append({
+            "name": "gaas_test",
+            "command": [sys.executable, str(root / "tests/integration/verify_fixture.py")],
+            "properties": [],
+        })
+        inventory.write_text(json.dumps(data))
+        results_file = root / "results.xml"
+        for name, expected in (("fixture_test", 1), ("gaas_test", 0)):
+            results_file.write_text(f'<testsuite><testcase name="{name}"/></testsuite>')
+            result = _run(root, build, results_file)
+            _assert(result.returncode == expected, f"wrong evidence for {name}", result)
+
         # Explicit JUnit results distinguish runnable metadata from evidence
         # that actually executed and passed.
         root, build, _ = _fixture(
