@@ -74,6 +74,12 @@ These results cannot be combined into a release verdict.
   39.14 (required >100), both half-wire weights are 0.9402 (required
   >0.95), and overlap is 0.2857 (required <0.05). The verifier must
   reject that point. The 4 µm isolation control is a separate test.
+- A separate dense QW control at `0444986` used the same fixture at 0 T
+  and 4–8 T in 0.5 T steps. The gap fell from 1.352 meV at zero to
+  0.036 meV at 4 T and rose at every subsequent sample, reaching 0.730
+  meV at 6 T and 1.424 meV at 8 T. All ten spectra had 128 levels
+  with pairing residual below 1.1e-12 eV. This locates recovery beyond
+  the historical interval without establishing a phase transition.
 - The historical dense QW sweep ends at its minimum at 4 T. The 1D
   wire gaps at 0, 2.8 and 5 T are 4.762, 2.332 and 0.423 meV.
   Neither demonstrates reopening. Lecture 13 cannot report a reconciled
