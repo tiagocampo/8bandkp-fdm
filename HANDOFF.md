@@ -24,6 +24,19 @@ ctest --test-dir build -j3 -L '^regression$' --output-on-failure
 ctest --test-dir build -j2 -L '^verification$' --output-on-failure
 ```
 
+## Regression triage · 14 December 2026
+
+The 12 December partial JUnit run recorded 15 failures in 62 tests.
+Later focused runs account for nine passes across different builds.
+These results cannot be combined into a release verdict.
+
+| Count | Evidence | Cases |
+| --- | --- | --- |
+| 8 | Passed in the later snapshot | Three Landau checks, rectangular GaAs and core/shell InAs/GaAs wires, InSb g-factor, undoped GaAs wire SC and GaAs spectral files |
+| 1 | Passed separately in 477.51 s after a 900 s timeout | Modulation-doped GaAs/AlGaAs SC. Check runtime under parallel load before release. |
+| 2 | Component checks only after fixes. Run each through CTest on the current build. | `regression_wire_bdg_topological_2d` and `regression_bdg_u13_nk_par_sweep` |
+| 4 | Scientific acceptance still open | 1D wire reopening, dense QW reopening, Lecture 13 and the Rashba wire gap |
+
 ## What the evidence supports
 
 - The application baseline checks bulk GaAs, QW subband spacing, wire
