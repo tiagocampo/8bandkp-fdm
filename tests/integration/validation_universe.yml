@@ -33,6 +33,7 @@ metadata:
     - optical_selection
     - conductance
     - rashba_phase
+    - rashba_gap
     - ISBT_dipole
     - ISBT_oscillator_strength
     - charge_neutrality
@@ -576,6 +577,13 @@ cells:
   # ── Topology: Rashba phase ──────────────────────────────────
   - observable: rashba_phase
     geometry: QW
+    tier: required
+
+  # The single-field wire gap cannot cover the QW phase requirement
+  # or the separate multi-field minigap transition check.
+  - observable: rashba_gap
+    geometry: wire
+    material: InAs
     tier: required
 
   # ── Landau levels ───────────────────────────────────────────

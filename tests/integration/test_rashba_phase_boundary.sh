@@ -1,5 +1,5 @@
 #!/bin/bash
-# COVERAGE: observable=rashba_phase geometry=QW
+# COVERAGE: observable=rashba_gap geometry=wire material=InAs
 # Single-point wire gap check at Bx=6 T and kz=0. The original 720ba28
 # fixture used Bz=6 T. The change to Bx in 782ac03 retained both limits.
 # This sample alone cannot establish a phase boundary or Majorana modes.

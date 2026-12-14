@@ -65,6 +65,10 @@ ctest --test-dir build -j2 -L '^verification$' --output-on-failure
   Neither demonstrates reopening. Lecture 13 cannot report a reconciled
   critical field.
   Preserve these as unresolved tests until a physical explanation is verified.
+- Coverage separates the InAs wire gap (`rashba_gap`) from the required
+  quantum-well phase check (`rashba_phase`). The latter lacks a registered
+  test. The single-field wire test cannot satisfy either the QW requirement
+  or the independent wire transition check.
 - `regression_topology_rashba_phase` reported four eigenvalues and a
   2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,
   g = 2). Calibration commit `7c7e9af` attributes μ to the InAs
