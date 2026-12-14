@@ -28,6 +28,9 @@ agree within tolerance (4-witness design; slim Pfaffian row reserved
 for U13 and excluded from the numeric range until that lands) -- and
 that no value is hand-baked into the lecture markdown.
 
+Build topologicalAnalysis and test_kitaev_majorana in the same CMake tree.
+Use --build-dir to select that tree (default: repository build/).
+
 Output:
   output/lecture_13_reconciliation_table.png -- embedded image of the
     3-witness B_crit table (4-witness design; slim Pfaffian row reserved
@@ -87,27 +90,24 @@ def section_theory():
     return True, None
 
 
-def section_kitaev_harness():
-    """13.2 Kitaev harness -- run the Issue 01 pFUnit tests in-process.
+def section_kitaev_harness(build_dir):
+    """Run the pFUnit Kitaev suite from the selected build in isolation."""
+    harness = build_dir / "tests" / "test_kitaev_majorana"
+    print(f"  Section 13.2: Kitaev harness ({harness})")
+    try:
+        with tempfile.TemporaryDirectory(prefix="lecture13-kitaev-") as work:
+            result = subprocess.run(
+                [str(harness)], cwd=work, capture_output=True, text=True, timeout=60
+            )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"FAIL: cannot run Kitaev harness: {exc}")
+        return False, None
 
-    The pFUnit tests are the executable-level witness for AE1. We invoke
-    the test binary built by CMake under build/. If unavailable, we fall
-    back to running the Fortran executable equivalent via the wire-pfaffian
-    smoke check (no real Kitaev config exists; the harness is pFUnit-only
-    per Issue 01 AC: "Build a minimal spinless p-wave Kitaev-chain harness
-    as a test-only fixture").
-
-    Args: none.
-    Returns: (True, None) on success.
-    """
-    print("\n" + "=" * 64)
-    print("  Section 13.2: Kitaev harness (Issue 01 / AE1)")
-    print("=" * 64)
-    print("  Harness is pFUnit-only (test_kitaev_majorana.pf);")
-    print("  coverage in pFUnit: M=-1 at |mu|<2t, +1 at |mu|>2t, gap closes")
-    print("  at |mu|=2t, half-wire integral of P_M saturates to 0.5.")
-    print("  The pFUnit tests run via ctest -L unit (asserted by the")
-    print("  acceptance gate's regression lock, see U12).")
+    report = result.stdout + "\n" + result.stderr
+    print(report.strip())
+    if result.returncode or not re.search(r"(?m)^\s*OK\s+\([1-9]\d* tests?\)", report):
+        print(f"FAIL: Kitaev harness did not report a passing suite (rc={result.returncode})")
+        return False, None
     return True, None
 
 
@@ -390,14 +390,15 @@ def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
 def main():
     parser = argparse.ArgumentParser(description="Run the Lecture 13 checks")
     parser.add_argument("--build-dir", type=Path, default=BUILD_DIR)
-    exe = parser.parse_args().build_dir.resolve() / "src" / "topologicalAnalysis"
+    build_dir = parser.parse_args().build_dir.resolve()
+    exe = build_dir / "src" / "topologicalAnalysis"
     if not exe.exists():
         print(f"FAIL: {exe} not built")
         return 1
 
     sections = [
         section_theory(),
-        section_kitaev_harness(),
+        section_kitaev_harness(build_dir),
         section_dense_qw_rung(exe),
         section_wire_rung(exe),
         section_observables(exe),
