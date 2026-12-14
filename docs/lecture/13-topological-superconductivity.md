@@ -12,7 +12,7 @@ the corresponding verifier script:
 | 13.2 Kitaev harness | Spinless p-wave demonstration: phase boundary at `\|μ\|=2t`, MZM localization, P_M saturation | pFUnit `test_kitaev_majorana.pf` | AE1, Issue 01 |
 | 13.3 Dense-QW rung | ±E pairing, B-sweep, Pfaffian flip at `B_crit(QW)`, edge-localized MZMs | `verify_dense_qw_bdg_rung.py` | AE2 QW side, Issue 05 / U7 |
 | 13.4 Wire rung | μ-in-gap fix narrative, 1D minigap curve (AE3), 2D colormap (U10), slim projected Pfaffian witness | `verify_wire_bdg_topological.py`, `test_wire_bdg_topological_2d.sh`, pFUnit `test_wire_pfaffian_witness.pf` | AE3, Issue 07 |
-| 13.5 Observables | BdG LDOS zero-energy peak, A(k,E) showing in-gap mode, Nambu-resolved LDOS | `verify_bdg_spectral.py` | Issue 06 / U9 |
+| 13.5 Observables | GaAs spectral consistency at kz = 0, Nambu weights and energy grid | `verify_bdg_spectral.py` | Issue 06 / U9 |
 
 The "Reconciliation Table" image at the top of this chapter (§13.0)
 aggregates the four B_crit witnesses — it is auto-generated and any
@@ -563,59 +563,34 @@ and width $\propto \eta$.
 
 ### 13.7.3 BdG Spectral Function, LDOS, and Nambu Resolution
 
-For the BdG Hamiltonian the LDOS, spectral function $A(\mathbf{k}, E)$, and
-Nambu-resolved LDOS are produced in a single PARDISO setup via the
-`bdq_spectral` enum value on `cfg%topo%mode`. Three outputs are emitted:
+Section 13.5 runs `verify_bdg_spectral.py` with
+`topology_bdq_spectral_wire.toml`. This 3 × 3 GaAs wire samples one
+momentum (kz = 0) and 21 energies. The verifier requires a complete
+status file and checks three outputs against the configured grid.
 
-1. `bdg_ldos.dat` — total LDOS, exhibits a zero-energy peak at the Majorana
-   mode when $B > B_{\mathrm{crit}}$
-2. `bdg_ldos_nambu.dat` — Nambu-resolved LDOS split into electron and hole
-   sectors (rows $1..N$ vs rows $N{+}1..2N$); a true MZM shows equal weight
-   in both sectors
-3. `bdg_spectral.dat` — $A(k, E)$ showing the gap and in-gap mode as a
-   ridge in the $(k_z, E)$ plane
+1. `bdg_ldos.dat` contains the spatially integrated density at each
+   energy. Spatial integration loses the information needed to identify
+   a peak at a wire end.
+2. `bdg_spectral.dat` contains the spectral density at the same energies.
+   Both densities must be finite, positive and agree to relative tolerance
+   10⁻⁸. A single momentum slice cannot resolve dispersion.
+3. `bdg_ldos_nambu.dat` contains 144 rows at zero energy. The verifier
+   checks electron and hole support in the appropriate halves of the basis
+   and compares their combined weight with the integrated zero-energy LDOS.
+   This check does not require equal electron and hole weights.
 
-The implementation is **$H$-agnostic**: `compute_ldos_csr` is called with
-the BdG CSR (not the normal-state $H_0$), so the same solver handles both
-the single-particle and BdG Hamiltonians without specialized code paths.
-The Nambu block structure gives the electron/hole split for free because
-the BdG CSR naturally separates the $N$ electron rows from the $N$ hole
-rows.
+The default verifier returns **2 (inconclusive)** after successful file
+checks. The lecture keeps this as an unmet physical requirement. Only
+the separate `--artifacts-only` check returns success for consistent files.
+Missing or malformed data fail either check.
 
-The module `src/physics/spectral_bdg_wire.f90` (Issue 06) hosts the
-sibling routine `compute_spectral_function_bdg_wire(H_bdg_csr, k_values,
-E_values, A_out)`, which produces $A(k_z, E)$ via a single PARDISO
-factorization reused across all $(k_z, E)$ grid points. The verifier
-`tests/integration/verify_bdg_spectral.py` exercises the three-output
-contract end-to-end and asserts:
+**Historical InAs/GaAs diagnostics.** The plots below use a different
+wire and a transverse field of 5.6 T. The companion script
+`verify_bdg_spectral_topological.py` reads μ from the InAs/GaAs fixture.
+The figures cannot establish a critical field, a reopened gap or a
+Majorana mode for the current model.
 
-- Zero-energy LDOS peak present at the wire edge in the topological regime
-- $A(\mathbf{k}, E) \geq 0$ everywhere (spectral positivity)
-- Nambu electron/hole LDOS sectors split symmetrically at a true MZM
-
-**Topological-regime figures (Issue 11 fix1).** The three plots below
-are produced by `tests/integration/verify_bdg_spectral_topological.py`,
-which reuses the PR40/Issue 07 topological wire config
-(`tests/regression/configs/wire_inas_gaas_bdg_topological.toml`: 13x13
-InAs/GaAs core/shell, $\mu = 0.6601$ eV, transverse $B = 2 B_{\mathrm{crit}}
-\approx 5.6$ T) at runtime overrides (B, spectral E window) injected
-into the TOML by the verifier — no TOML on disk is modified
-(ADR 0002: no new fields).
-
-The figures show the **topological-regime BdG spectral structure**:
-
-- LDOS is PHS-symmetric ($LDOS(E) = LDOS(-E)$); the feature at
-  $\pm \delta_0 \approx \pm 0.2$ meV is the SC gap edge, not an
-  in-gap mode (this wire at $B = 2 B_{\mathrm{crit}}$ has the gap
-  reopened but no zero-bias state at $k_z = 0$).
-- Nambu-resolved LDOS: the electron block (rows $1..N/2$) and hole
-  block (rows $N/2{+}1..N$) carry equal weight at the LDOS peak
-  ($\|e - h\| / \|e\| = 0.0$ in the topological regime), confirming
-  PHS at the observable level.
-- $A(k_z = 0, E)$ is PHS-symmetric and traces the same gap-edge
-  feature as the LDOS.
-
-![BdG LDOS -- InAs/GaAs wire, B = 5.6 T (2 B_crit), mu = 0.6601 eV (Issue 11 fix1)](figures/lecture_13_bdg_ldos_wire.png)
+![BdG LDOS -- InAs/GaAs wire, historical B = 5.6 T](figures/lecture_13_bdg_ldos_wire.png)
 
 ![Nambu-resolved BdG LDOS at E=0 -- InAs/GaAs wire, B = 5.6 T (Issue 11 fix1)](figures/lecture_13_bdg_ldos_nambu_wire.png)
 

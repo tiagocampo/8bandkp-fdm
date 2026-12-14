@@ -10,7 +10,7 @@ structure from the U11/U12 contract:
   13.3 Dense-QW rung       -- AE2 QW side: sampled gap closure and recovery
   13.4 Wire rung           -- AE3: 1D minigap curve, 2D colormap,
                               local projected Pfaffian diagnostic
-  13.5 Observables         -- AE2 observables: LDOS zero-peak, A(k,E),
+  13.5 Observables         -- GaAs spectral consistency at kz=0,
                               Nambu-resolved LDOS
 
 The script calls the existing verifiers from Issues 01, 04, 05, 06, 07
@@ -313,6 +313,10 @@ def section_observables(exe):
     cfg = CONFIGS_DIR / "topology_bdq_spectral_wire.toml"
     rc, stdout = _run_verifier("verify_bdg_spectral.py", exe, cfg)
     print(stdout[-800:])
+    if rc == 2:
+        print("INCONCLUSIVE: section 13.5 requires physical evidence beyond spectral consistency")
+    elif rc != 0:
+        print(f"FAIL: section 13.5 spectral verification failed (rc={rc})")
     return rc == 0, None
 
 
