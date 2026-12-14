@@ -35,6 +35,7 @@ Output:
     docs/lecture/13-topological-superconductivity.md
 """
 import os
+import argparse
 import re
 import math
 import subprocess
@@ -387,7 +388,9 @@ def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
 # Main aggregator
 # ---------------------------------------------------------------------------
 def main():
-    exe = BUILD_DIR / "src" / "topologicalAnalysis"
+    parser = argparse.ArgumentParser(description="Run the Lecture 13 checks")
+    parser.add_argument("--build-dir", type=Path, default=BUILD_DIR)
+    exe = parser.parse_args().build_dir.resolve() / "src" / "topologicalAnalysis"
     if not exe.exists():
         print(f"FAIL: {exe} not built")
         return 1

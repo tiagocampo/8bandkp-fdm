@@ -38,7 +38,7 @@ trap "rm -rf $WORKDIR" EXIT
 
 echo "=== Running scripts/lecture_13_topological.py ==="
 cd "$WORKDIR"
-OMP_NUM_THREADS=4 python3 "$LECTURE" > "$WORKDIR/lecture.log" 2>&1 || LECTURE_RC=$?
+OMP_NUM_THREADS=4 python3 "$LECTURE" --build-dir "$BUILD_DIR" > "$WORKDIR/lecture.log" 2>&1 || LECTURE_RC=$?
 LECTURE_RC="${LECTURE_RC:-0}"
 if [ "$LECTURE_RC" -ne 0 ]; then
     echo "FAIL: lecture script exited non-zero (rc=$LECTURE_RC)"
