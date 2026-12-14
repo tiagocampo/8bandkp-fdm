@@ -341,6 +341,23 @@ def main() -> int:
         _assert("UNCOVERED REQUIRED CELLS" in result.stderr,
                 "failed or unexecuted required cells are not reported", result)
 
+        # Duplicate attempts must not hide a failure, regardless of order.
+        root, build, _ = _fixture(stack, annotation="observable=Eg geometry=bulk material=GaAs",
+                                  cell="Eg bulk GaAs")
+        results_file = root / "results.xml"
+        passed = '<testcase name="fixture_test" status="run"/>'
+        failed = '<testcase name="fixture_test" status="fail"/>'
+        for records, executed in (
+            (failed, 1), (failed + passed, 1), (passed + failed, 1),
+            (passed + '<testcase name="fixture_test"><error/></testcase>', 1),
+            ('<testcase name="fixture_test" status="notrun"/>', 0),
+            ('<testcase name="fixture_test" status="unknown"/>', 0),
+        ):
+            results_file.write_text(f"<testsuite>{records}</testsuite>")
+            result = _run(root, build, results_file)
+            _assert(result.returncode == 1 and f"executed={executed}, passed=0" in result.stderr,
+                    f"unsafe JUnit evidence accepted: {records}", result)
+
         missing_results = root / "missing-results.xml"
         result = _run(root, build, missing_results)
         _assert(result.returncode != 0, "missing results file must fail", result)

@@ -157,14 +157,16 @@ def load_ctest_results(results_file: str | None) -> dict[str, dict[str, bool]]:
         name = testcase.get("name")
         if not name:
             raise RuntimeError(f"invalid results file {path}: testcase missing name")
-        skipped = testcase.find("skipped") is not None
-        executed = not skipped
-        passed = executed and testcase.find("failure") is None \
-            and testcase.find("error") is None
-        prior = results.get(name, {"executed": False, "passed": False})
+        # CTest emits status="run" on success. Plain JUnit may omit status.
+        status = testcase.get("status", "run").strip().lower()
+        executed = status in {"run", "passed", "pass", "fail", "failed", "error"} and testcase.find("skipped") is None
+        passed = (executed and status in {"run", "passed", "pass"}
+                  and testcase.find("failure") is None and testcase.find("error") is None)
+        # Report any execution, but require every recorded attempt to pass.
+        prior = results.get(name, {"executed": False, "passed": True})
         results[name] = {
             "executed": prior["executed"] or executed,
-            "passed": prior["passed"] or passed,
+            "passed": prior["passed"] and passed,
         }
     return results
 
