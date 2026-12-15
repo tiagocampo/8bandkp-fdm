@@ -115,6 +115,14 @@ class ReconciliationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 field_range(bad)
 
+    def test_table_requires_fields_in_range_even_with_zero_spread(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            path = Path(tmp) / "table.png"
+            for field, status in ((0.499, "FAIL"), (0.5, "PASS"), (6, "PASS"), (6.001, "FAIL")):
+                with self.subTest(field=field):
+                    wire = (field, field, None)
+                    self.assertEqual(L13.render_reconciliation_table(field, wire, path), (0, status))
+
     def test_projection_cannot_replace_a_required_estimate(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             path = Path(tmp) / "table.png"

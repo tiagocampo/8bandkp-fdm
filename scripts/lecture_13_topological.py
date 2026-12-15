@@ -337,7 +337,8 @@ def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
     complete = all(v is not None and math.isfinite(v) for v in values)
     bcrit_range = max(values) - min(values) if complete else None
     range_label = f"{bcrit_range:.3f} T" if complete else "incomplete"
-    tolerance_status = "PASS" if complete and bcrit_range <= TOLERANCE_BCRIT_RANGE else "FAIL"
+    in_bounds = complete and all(0.5 <= field <= 6.0 for field in values)
+    tolerance_status = "PASS" if in_bounds and bcrit_range <= TOLERANCE_BCRIT_RANGE else "FAIL"
     rows = [
         ("Wire (1D curve)",     bcrit_curve,    "minigap closing",       "AE3 / Issue 07"),
         ("Wire (2D colormap)",  bcrit_2d,       "minigap colormap",      "Issue 07 / U10"),
@@ -357,7 +358,7 @@ def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
         cell_text.append([r[0], bc, r[2], r[3]])
     cell_text.append(["", "", "", ""])
     cell_text.append(["3-witness range", range_label,
-                      f"tol = {TOLERANCE_BCRIT_RANGE} T", tolerance_status])
+                      f"0.5–6 T, spread ≤ {TOLERANCE_BCRIT_RANGE} T", tolerance_status])
     table = ax.table(
         cellText=cell_text,
         colLabels=["Rung", "B_crit (T)", "Method", "Witness"],
@@ -376,7 +377,7 @@ def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
 
     # Last row styling (3-witness summary)
     for i in range(4):
-        cell = table[(len(cell_text) - 1, i)]
+        cell = table[(len(cell_text), i)]
         cell.set_facecolor("#e0e0e0" if tolerance_status == "PASS" else "#ffcccc")
         cell.set_text_props(weight="bold")
 
@@ -386,7 +387,7 @@ def render_reconciliation_table(qw_bcrit, wire_bcrits, out_path):
     fig.savefig(out_path, dpi=120, bbox_inches="tight")
     plt.close(fig)
     print(f"\nReconciliation table image: {out_path}")
-    print(f"3-witness B_crit range: {range_label} (tolerance {TOLERANCE_BCRIT_RANGE} T) -> {tolerance_status}")
+    print(f"3-witness B_crit range: {range_label} (fields 0.5–6 T, spread ≤ {TOLERANCE_BCRIT_RANGE} T) -> {tolerance_status}")
     return bcrit_range, tolerance_status
 
 
