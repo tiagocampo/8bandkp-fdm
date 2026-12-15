@@ -70,8 +70,14 @@ within 1e-14 eV. This explains the archived asymmetry on that edge.
 FD2 now averages the two traces of the shared face in terms 5, 7, 8
 and 16. The two-cell test verifies reciprocal weights and the existing
 zero-row-sum diagonal on both axes. Higher orders retain the row average.
-A fresh full-matrix audit and independent Dirichlet convergence check
-are still required.
+At `f4f4aa8`, rebuilding the 13 × 13 matrices at kz = −0.01, 0 and
++0.01 Å⁻¹ eliminated the defect within the material-labelled submatrix.
+The full defect remains 0.351021 eV at all three points (band 7,
+cells 5 and 18, respectively outside and inside the material).
+Ten positive-volume cells lack a material ID. Restricting to positive
+volume still leaves a 0.340052 eV defect. Check the zero-profile branch
+of `csr_apply_variable_coeff` before attempting a spectrum. Dirichlet
+convergence remains unverified.
 
 FEAST still reads the upper triangle. Before accepting its eigenpairs,
 sparse certification now checks conjugate symmetry across the entire
