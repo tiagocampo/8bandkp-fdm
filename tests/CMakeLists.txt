@@ -1632,6 +1632,17 @@ set_tests_properties(
     PROPERTIES LABELS "regression"
 )
 
+add_test(
+    NAME regression_rashba_detuning
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_rashba_detuning.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_rashba_phase.toml
+)
+set_tests_properties(regression_rashba_detuning PROPERTIES
+    LABELS "regression" TIMEOUT 630 PROCESSORS 4
+    ENVIRONMENT "OMP_NUM_THREADS=4;MKL_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1"
+)
+
 # --- 8-Band Verification Ladder (4 rungs) ---
 # Rung 1: Bulk k=0 structural validation (R1-R5)
 add_test(
