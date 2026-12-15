@@ -96,6 +96,35 @@ class WireReferenceTest(unittest.TestCase):
             self.assertIsNone(estimate)
 
 
+class LectureExitTest(unittest.TestCase):
+    def test_exit_requires_successful_sections_and_reconciliation(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            build = Path(tmp)
+            (build / "src").mkdir()
+            (build / "src" / "topologicalAnalysis").touch()
+            for qw, wire, observables_ok, verdict, expected in (
+                (2.8, 2.8, True, "PASS", 0),
+                (2.8, 2.8, False, "PASS", 1),
+                (2.8, 2.8, True, "FAIL", 1),
+                (None, 2.8, True, None, 1),
+                (2.8, None, True, None, 1),
+            ):
+                render = mock.Mock(return_value=(0, verdict))
+                with self.subTest(qw=qw, wire=wire, observables=observables_ok, verdict=verdict), \
+                     mock.patch.object(sys, "argv", ["lecture", "--build-dir", tmp]), \
+                     mock.patch.multiple(
+                         L13,
+                         section_theory=lambda: (True, None),
+                         section_kitaev_harness=lambda _: (True, None),
+                         section_dense_qw_rung=lambda _: (True, qw),
+                         section_wire_rung=lambda _: (True, (wire, 2.8, None)),
+                         section_observables=lambda _: (observables_ok, None),
+                         render_reconciliation_table=render,
+                     ):
+                    self.assertEqual(L13.main(), expected)
+                    self.assertEqual(render.call_count, int(verdict is not None))
+
+
 class ReconciliationTest(unittest.TestCase):
     def test_field_log_contract(self):
         log = """  BCRIT wire_curve 2.800
