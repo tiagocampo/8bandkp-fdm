@@ -896,34 +896,30 @@ contains
   ! doc (section 3.4):
   !
   !   For a 2D grid with column-major flat index ij = (iy-1)*nx + ix:
-  !     - x-direction connections (col offset +/- 1, not +/- nx):
-  !       scaled by (face_frac_x(row,1) + face_frac_x(row,2)) / 2
-  !     - y-direction connections (col offset multiple of +/- nx):
-  !       scaled by (face_frac_y(row,1) + face_frac_y(row,2)) / 2
-  !     - diagonal (row == col): average of x and y face fractions
-  !
-  ! For rectangular wires, all face fractions are 1.0 so the extra
-  ! weighting is a no-op.  Only non-rectangular cross-sections
-  ! (circle, hexagon, polygon) produce fractional values at boundary
-  ! cells.
+  ! FD2 uses both traces of the same interface (positive face of the
+  ! lower index and negative face of the higher index). Wider stencils
+  ! retain the directional row average. With faces active the diagonal
+  ! balances the off-diagonal entries, including at the boundary.
   ! ------------------------------------------------------------------
   subroutine csr_apply_variable_coeff(A, profile, result_mat, cell_volume, &
-      face_frac_x, face_frac_y, grid_nx)
+      face_frac_x, face_frac_y, grid_nx, fd_order)
     type(csr_matrix), intent(in)  :: A
     real(kind=dp), intent(in)     :: profile(:)     ! (A%nrows)
     type(csr_matrix), intent(out) :: result_mat
     real(kind=dp), intent(in), optional :: cell_volume(:)  ! (A%nrows)
     real(kind=dp), intent(in), optional :: face_frac_x(:,:)  ! (ngrid, 2)
     real(kind=dp), intent(in), optional :: face_frac_y(:,:)  ! (ngrid, 2)
-    integer, intent(in), optional :: grid_nx
+    integer, intent(in), optional :: grid_nx, fd_order
 
     integer :: i, k, row, col, nnz_out, nx_grid
     integer :: col_offset, abs_offset, row_band, col_band
     real(kind=dp) :: scale, ff_scale, coeff
-    logical :: use_face_frac
+    logical :: use_face_frac, shared_face
     integer, allocatable :: rows_coo(:), cols_coo(:)
     complex(kind=dp), allocatable :: vals_coo(:)
 
+    shared_face = .false.
+    if (present(fd_order)) shared_face = fd_order == 2
     nnz_out = A%nnz
 
     if (nnz_out == 0) then
@@ -987,7 +983,11 @@ contains
             ff_scale = 1.0_dp
             row_band = (row - 1) / nx_grid   ! 0-based y-index
             col_band = (col - 1) / nx_grid
-            if (row_band == col_band) then
+            if (shared_face .and. row_band == col_band .and. abs_offset == 1) then
+              ff_scale = 0.5_dp * (face_frac_x(min(row,col),2) + face_frac_x(max(row,col),1))
+            else if (shared_face .and. abs_offset == nx_grid) then
+              ff_scale = 0.5_dp * (face_frac_y(min(row,col),2) + face_frac_y(max(row,col),1))
+            else if (row_band == col_band) then
               ! Same y-band: x-direction connection
               ff_scale = (face_frac_x(row, 1) + face_frac_x(row, 2)) * 0.5_dp
             else if (abs_offset == nx_grid .or. &

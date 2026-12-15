@@ -507,6 +507,32 @@ contains
   ! ==================================================================
 
   @test
+  subroutine test_fd2_shared_face_reciprocity()
+    type(csr_matrix) :: a, h
+    complex(dp) :: dense(2,2), vals(4)
+    real(dp) :: faces(2,2), ones(2,2)
+    real(dp), parameter :: aperture = 0.34375_dp
+    integer :: nx
+
+    vals = cmplx([-2,1,1,-2],0,dp)
+    call csr_build_from_coo(a,2,2,4,[1,1,2,2],[1,2,1,2],vals)
+    ones = 1.0_dp
+    faces(1,:) = [0.0_dp,aperture]
+    faces(2,:) = [aperture,1.0_dp]
+    ! nx=1 is a vertical pair even though its linear offset is one.
+    do nx=1,2
+      call csr_apply_variable_coeff(a,[1.0_dp,1.0_dp],h, &
+        face_frac_x=merge(faces,ones,nx==2), face_frac_y=merge(faces,ones,nx==1), &
+        grid_nx=nx,fd_order=2)
+      dense = 0
+      call csr_to_dense(h,dense)
+      @assertTrue(maxval(abs(dense-reshape([aperture,-aperture,-aperture,aperture],[2,2]))) < 1.e-14_dp)
+      call csr_free(h)
+    end do
+    call csr_free(a)
+  end subroutine test_fd2_shared_face_reciprocity
+
+  @test
   subroutine test_csr_apply_variable_coeff_face_frac()
     ! Build a small CSR matrix manually to test face fraction weighting.
     !

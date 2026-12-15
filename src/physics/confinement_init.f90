@@ -546,15 +546,15 @@ contains
       ! Term 5: A * Laplacian
       call csr_apply_variable_coeff(laplacian_2d, prof_A, kpterms_2d(5), &
         face_frac_x=grid%face_fraction_x, &
-        face_frac_y=grid%face_fraction_y, grid_nx=nx)
+        face_frac_y=grid%face_fraction_y, grid_nx=nx, fd_order=order)
       ! Term 7: (gamma1 - 2*gamma2) * Laplacian
       call csr_apply_variable_coeff(laplacian_2d, prof_gm12g2, kpterms_2d(7), &
         face_frac_x=grid%face_fraction_x, &
-        face_frac_y=grid%face_fraction_y, grid_nx=nx)
+        face_frac_y=grid%face_fraction_y, grid_nx=nx, fd_order=order)
       ! Term 8: (gamma1 + 2*gamma2) * Laplacian
       call csr_apply_variable_coeff(laplacian_2d, prof_gp12g2, kpterms_2d(8), &
         face_frac_x=grid%face_fraction_x, &
-        face_frac_y=grid%face_fraction_y, grid_nx=nx)
+        face_frac_y=grid%face_fraction_y, grid_nx=nx, fd_order=order)
     else
       ! No face fractions (rectangular grid or QW mode): standard path
       call csr_apply_variable_coeff(laplacian_2d, prof_A, kpterms_2d(5))
@@ -592,10 +592,10 @@ contains
       if (use_cut_cell_faces) then
         call csr_apply_variable_coeff(kron_Iy_D2x, prof_gamma2, tmp_D2x, &
           face_frac_x=grid%face_fraction_x, &
-          face_frac_y=grid%face_fraction_y, grid_nx=nx)
+          face_frac_y=grid%face_fraction_y, grid_nx=nx, fd_order=order)
         call csr_apply_variable_coeff(kron_D2y_Ix, prof_gamma2, tmp_D2y, &
           face_frac_x=grid%face_fraction_x, &
-          face_frac_y=grid%face_fraction_y, grid_nx=nx)
+          face_frac_y=grid%face_fraction_y, grid_nx=nx, fd_order=order)
       else
         call csr_apply_variable_coeff(kron_Iy_D2x, prof_gamma2, tmp_D2x)
         call csr_apply_variable_coeff(kron_D2y_Ix, prof_gamma2, tmp_D2y)

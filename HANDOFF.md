@@ -65,7 +65,13 @@ In `confinement_init.f90`, Laplacian terms 5, 7 and 8 pass face fractions
 to `csr_apply_variable_coeff`. For the audited edge, the shared aperture
 is 0.34375. The two row averages are 0.171875 and 0.671875. Dividing the
 respective entries by these factors recovers the same coefficient to
-within 1e-14 eV. This explains the asymmetry on that edge.
+within 1e-14 eV. This explains the archived asymmetry on that edge.
+
+FD2 now averages the two traces of the shared face in terms 5, 7, 8
+and 16. The two-cell test verifies reciprocal weights and the existing
+zero-row-sum diagonal on both axes. Higher orders retain the row average.
+A fresh full-matrix audit and independent Dirichlet convergence check
+are still required.
 
 FEAST still reads the upper triangle. Before accepting its eigenpairs,
 sparse certification now checks conjugate symmetry across the entire
