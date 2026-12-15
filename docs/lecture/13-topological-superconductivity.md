@@ -617,42 +617,28 @@ Neither scan establishes a critical field or a topological invariant.
 
 3. **Slim projected Pfaffian witness**. The projected sign is −1 at all
    ten points, including zero field. There is no sampled sign change.
-   The historical criterion below requires a chemical potential outside
-   this grid and cannot be evaluated from this map.
+   The historical target of 0.6601 eV lies outside this grid.
 
 ### 13.7.5 Slim Pfaffian witness criterion
 
-The slim Pfaffian is the **live** 4th witness of the L13 acceptance
-gate. It is read from the existing $(B, \mu)$ colormap dataset
-(`output/z2_phase_diagram.dat` produced by `compute_wire_bdg_gap_sweep`),
-extracting `bcrit_pfaffian = B` at $\mu \approx 0.6601$ (tol $\pm 0.0001$)
-where the colormap's `z2` column first reads $-1$. No new Fortran I/O is
-required: the slim Pfaffian row reads from the existing colormap file.
-The floor honored by the witness is
-`bdg_default_pfaffian_floor = 1.0e-12_dp` (promoted to SSOT per ticket
-02 of `.scratch/archive/bdg-evaluator-pfaffian/`).
+A projected sign at a single momentum cannot determine the bulk
+invariant. Selecting the first negative sign would pick zero field
+on either curve in §13.7.4, even though neither curve changes sign.
+The [lecture driver](../../scripts/lecture_13_topological.py) therefore
+reports `BCRIT wire_pfaffian unavailable (local projection only)`.
 
-**Seam shape** (`bdg_observables.f90`): the seam sibling
-`eval_bdg_pfaffian_witness_csr(H_bdg_csr, Nbdg, params)` returns
-`s2_sign ∈ {-1, 0, +1}` (a thin wrapper over
-`wire_pfaffian_witness_sweep` per ticket 04). The QW+Kitaev rung
-sibling `eval_bdg_kitaev_majorana(H_k_array, k_par_values)` returns
-`majorana_number ∈ {-1, 0, +1}` (wrapping `kitaev_majorana_number`).
+The [field verifier](../../tests/integration/verify_lecture_13_fields.py)
+requires that unavailable record and three numerical estimates, one each
+for `wire_curve`, `wire_2d` and `qw_dense`. All three must lie within
+0.5–6.0 T and their maximum spread must be at most 1.0 T. A numerical
+Pfaffian field fails this check. Agreement alone cannot establish a
+topological transition.
 
-**Forward reference**: U13 swaps the slim witness for the full
-Bloch-Pfaffian on a periodic supercell (separate scoped PR; CLAUDE.md
-"Known Issues").
-
-The wire-rung $B_{\mathrm{crit}} = 2.8$ T (1D curve) differs from the
-dense-QW rung $B_{\mathrm{crit}} = 2.0$ T — the difference is rung-dependent,
-not a contradiction: the wire geometry has different Zeeman coupling and
-different effective mass to the relevant bands.
-
-**Defense-in-depth on solver windows:** `validate_semantic` rejects
-explicitly-set Gershgorin-scale BdG solver windows (Issue 07) — the BdG
-eigensolver must derive its energy window from Gershgorin bounds, not from
-a hand-tuned range. This guards against silent re-tuning that would
-mask band-crossing transitions.
+The historical wire and well sweeps do not resolve reopening within
+their respective intervals. The field comparison remains unresolved.
+For the wire regression, the [FEAST input](../../tests/regression/configs/wire_inas_gaas_bdg_topological.toml)
+sets an explicit energy window of −5 to +5 meV. The BdG solver must
+report a failed window without silently retrying with Gershgorin bounds.
 
 ## 13.8 Module Architecture
 
