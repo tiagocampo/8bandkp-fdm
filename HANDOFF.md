@@ -1,4 +1,4 @@
-# Release handoff · 12 December 2026
+# Release handoff · 15 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -23,6 +23,20 @@ ctest --test-dir build -j3 -L '^unit$' --output-on-failure
 ctest --test-dir build -j3 -L '^regression$' --output-on-failure
 ctest --test-dir build -j2 -L '^verification$' --output-on-failure
 ```
+
+## Coverage inventory · 15 December 2026
+
+At `4f1da8f`, the local CTest inventory listed 306 tests, including
+`regression_dense_qw_zeeman_scale` and `regression_rashba_detuning`.
+The coverage matrix linked 112 of 122 declared cells to runnable tests.
+Seven of the ten unmapped cells are aspirational. Three are required:
+
+- GaAs hexagonal wire conduction ground state (`CB_ground_state`)
+- Quantum-well Rashba phase boundary (`rashba_phase`)
+- InAsW quantum-well Majorana number (`majorana_number`)
+
+All annotations mapped to registered tests. This inventory used no JUnit
+results and says nothing about which tests passed.
 
 ## Regression triage · 14 December 2026
 
