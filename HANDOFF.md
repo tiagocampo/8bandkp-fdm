@@ -74,6 +74,13 @@ rejects an asymmetric block outside the selected energy window even
 when the selected residuals are tiny. This guard does not repair the
 cut-cell discretization.
 
+A direct replay through `certify_sparse_eigenpairs` at −0.01, 0 and
++0.01 Å⁻¹ confirmed strict column ordering in all six archived matrices.
+The Hermiticity check rejected all three full hexagons. All three interior
+boxes reached the residual check, which rejected the deliberately invalid
+trial pair (zero energy, first basis vector). This isolates the structural
+check without running FEAST or claiming any eigenvalues.
+
 ## Regression triage · 14 December 2026
 
 The 12 December partial JUnit run recorded 15 failures in 62 tests.
