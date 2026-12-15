@@ -38,6 +38,19 @@ Seven of the ten unmapped cells are aspirational. Three are required:
 All annotations mapped to registered tests. This inventory used no JUnit
 results and says nothing about which tests passed.
 
+### Hexagonal wire blocker
+
+Despite its name, `regression_wire_gaas_hexagon` samples an interior
+box with zero cut cells. The 4 December matrix audit found a 0.351021 eV
+Hermiticity defect at Γ for the fully contained hexagon with 42 cut cells.
+The conduction kinetic term reproduced the defect. The independent
+quadratic finite-element reference for a 50 Å side with transverse
+Dirichlet boundaries gave a CB doublet at 0.987286 eV (10 subdivisions).
+Before claiming coverage, verify Hermiticity of the native operator and
+convergence toward the independent reference on the same physical domain.
+Local evidence is in `docs/recovery/forensics/2026-12-04-hexagon-cut-cell/`
+(`matrix-comparison.json`, `term/term.stdout.txt`, `p2-wire/verification.json`).
+
 ## Regression triage · 14 December 2026
 
 The 12 December partial JUnit run recorded 15 failures in 62 tests.
