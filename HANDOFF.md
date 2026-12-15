@@ -57,11 +57,12 @@ is 0.34375. The two row averages are 0.171875 and 0.671875. Dividing the
 respective entries by these factors recovers the same coefficient to
 within 1e-14 eV. This explains the asymmetry on that edge.
 
-Both paths in `solve_feast` use `zfeast_hcsrev('U', ...)` without first
-checking conjugate pairs in the supplied CSR. The subsequent residual
-check against the original matrix can reject bad eigenpairs but cannot
-certify Hermiticity outside the selected subspace. A regression should
-include a defect outside the requested energy window.
+FEAST still reads the upper triangle. Before accepting its eigenpairs,
+sparse certification now checks conjugate symmetry across the entire
+matrix and requires strictly sorted CSR rows. The four-state regression
+rejects an asymmetric block outside the selected energy window even
+when the selected residuals are tiny. This guard does not repair the
+cut-cell discretization.
 
 ## Regression triage · 14 December 2026
 

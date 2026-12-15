@@ -972,6 +972,39 @@ contains
   ! The gate deliberately uses the repository CSR SpMV primitive so the
   ! accepted result is tested against the exact operator FEAST consumed.
   ! ==================================================================
+  ! FEAST reads the upper triangle, but residuals use the complete CSR.
+  ! Walk sorted rows in transpose order, once per entry. Missing partners
+  ! represent implicit zeros, including for explicitly stored zero entries.
+  logical function csr_is_hermitian(h) result(ok)
+    type(csr_matrix), intent(in) :: h
+    integer, allocatable :: cursor(:)
+    integer :: row, col, k, j
+    complex(dp) :: partner
+
+    ok = .false.
+    cursor = h%rowptr(:h%nrows)
+    do row = 1, h%nrows
+      do k = h%rowptr(row), h%rowptr(row+1)-1
+        col = h%colind(k)
+        if (k > h%rowptr(row)) then
+          if (col <= h%colind(k-1)) return
+        end if
+        j = cursor(col)
+        do while (j < h%rowptr(col+1))
+          if (h%colind(j) >= row) exit
+          j = j+1
+        end do
+        cursor(col) = j
+        partner = (0.0_dp,0.0_dp)
+        if (j < h%rowptr(col+1)) then
+          if (h%colind(j) == row) partner = conjg(h%values(j))
+        end if
+        if (abs(h%values(k)-partner) > EIGEN_RESIDUAL_TOL * max(1.0_dp,abs(h%values(k)),abs(partner))) return
+      end do
+    end do
+    ok = .true.
+  end function csr_is_hermitian
+
   subroutine certify_sparse_result_numerics(H, result)
     type(csr_matrix), intent(in) :: H
     type(eigensolver_result), intent(inout) :: result
@@ -1064,6 +1097,12 @@ contains
     if (.not. ieee_is_finite(matrix_scale)) then
       call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
         'sparse eigenpair numerical certification failed: non-finite CSR matrix scale')
+      return
+    end if
+
+    if (.not. csr_is_hermitian(H)) then
+      call mark_result_failure(result, EIGEN_STATUS_NUMERICAL_FAILURE, &
+        'sparse certification requires a Hermitian matrix with strictly sorted CSR rows')
       return
     end if
 

@@ -66,6 +66,33 @@ contains
   end subroutine test_dense_energy_rejects_nonfinite_window_without_solver_call
 
   @test
+  subroutine test_feast_rejects_asymmetry_outside_selected_window()
+    type(csr_matrix) :: h
+    type(eigensolver_config) :: cfg
+    type(eigensolver_result) :: res
+    complex(dp) :: vals(6)
+    cfg%method = 'FEAST'
+    cfg%mode = EIGEN_MODE_ENERGY
+    cfg%emin = 0.5_dp
+    cfg%emax = 2.5_dp
+    cfg%nev = 2
+    cfg%m0 = 4
+    vals = cmplx([1._dp,2._dp,8._dp,9._dp,0.25_dp,0.25_dp],0._dp,kind=dp)
+    call csr_build_from_coo(h,4,4,6,[1,2,3,4,3,4],[1,2,3,4,4,3],vals)
+    call solve_feast(h,cfg,res)
+    @assertTrue(res%numerically_certified)
+    @assertEqual(2,res%nev_found)
+    ! Both selected eigenvectors have zero support in the defective block.
+    h%values(h%rowptr(4)) = 0.5_dp
+    call solve_feast(h,cfg,res)
+    @assertFalse(res%numerically_certified)
+    @assertEqual(EIGEN_STATUS_NUMERICAL_FAILURE,res%status_quality)
+    @assertTrue(index(res%diagnostic,'Hermitian') > 0)
+    call eigensolver_result_free(res)
+    call csr_free(h)
+  end subroutine test_feast_rejects_asymmetry_outside_selected_window
+
+  @test
   subroutine test_feast_partial_window_near_edges_matches_dense()
     type(csr_matrix) :: h
     type(eigensolver_config) :: cfg
