@@ -3,12 +3,11 @@
 
 Reads `output/z2_phase_diagram.dat` (produced by the 2D regression test
 `tests/regression/test_wire_bdg_topological_2d.sh`) and plots the
-(B, mu) minigap as a 2D colormap. Also overlays the 1D B_crit(wire) =
-2.8 T horizontal marker from AE3.
+(B, mu) minigap as a 2D colormap. The projected sign alone cannot
+identify a phase or a critical field.
 
 Args (optional): <z2_phase_diagram_path> <output_png>
 """
-import os
 import sys
 from pathlib import Path
 
@@ -43,33 +42,23 @@ def main():
     Bs = np.unique(rows[:, 0])
     mus = np.unique(rows[:, 1])
     # Build gap grid (B along rows, mu along columns)
-    gap_grid = np.zeros((len(Bs), len(mus)))
-    z2_grid = np.zeros((len(Bs), len(mus)), dtype=int)
-    for r in rows:
-        iB = int(np.where(Bs == r[0])[0][0])
-        imu = int(np.where(mus == r[1])[0][0])
-        gap_grid[iB, imu] = r[3]
-        z2_grid[iB, imu] = int(r[2])
+    gap_grid = np.full((len(Bs), len(mus)), np.nan)
+    for field, mu, _, gap in rows:
+        index = np.searchsorted(Bs, field), np.searchsorted(mus, mu)
+        if not np.isnan(gap_grid[index]) or not np.isfinite(gap) or gap < 0:
+            raise ValueError(f"Duplicate or invalid gap at B={field}, mu={mu}")
+        gap_grid[index] = gap
+    if np.isnan(gap_grid).any():
+        raise ValueError("Incomplete grid of sampled gaps")
 
     fig, ax = plt.subplots(figsize=(8, 5))
     # Plot minigap in meV
     im = ax.pcolormesh(mus, Bs, gap_grid * 1000.0, shading='auto', cmap='viridis')
-    ax.axhline(2.8, color='red', linestyle='--', linewidth=1.5,
-               label='B_crit (wire 1D) = 2.8 T')
-    # Overlay Z2=1 (topological) markers
-    topo_mask = z2_grid == 1
-    if topo_mask.any():
-        topo_Bs = Bs[np.where(topo_mask.any(axis=1))[0]]
-        for B in topo_Bs:
-            ax.scatter(mus, np.full_like(mus, B), marker='o', s=20,
-                       facecolors='none', edgecolors='red', linewidths=1.0,
-                       alpha=0.6)
     ax.set_xlabel('μ (eV)')
     ax.set_ylabel('B (T)')
-    ax.set_title('Wire BdG 2D minigap colormap '
-                 '(InAs/GaAs, μ=0.659-0.661 eV, Issue 07 / U10)')
+    ax.set_title('Wire BdG minigap at $k_z$ = 0 (phase undetermined)')
+    ax.ticklabel_format(axis='x', useOffset=False)
     fig.colorbar(im, ax=ax, label='minigap (meV)')
-    ax.legend(loc='upper right')
     fig.savefig(out_path, dpi=120, bbox_inches='tight')
     plt.close(fig)
     print(f"wrote {out_path}")
