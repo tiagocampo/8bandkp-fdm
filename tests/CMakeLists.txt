@@ -1537,6 +1537,16 @@ set_tests_properties(
     PROPERTIES LABELS "regression" TIMEOUT 900
 )
 
+# Separate from the fixed 0–4 T regression. No phase certification.
+add_test(
+    NAME regression_dense_qw_zeeman_scale
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_dense_qw_zeeman_scale.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_dense_qw_bdg.toml
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(regression_dense_qw_zeeman_scale PROPERTIES LABELS "regression" TIMEOUT 120)
+
 # Topological sweep mode regressions
 add_test(
     NAME regression_topology_sweep_bhz
