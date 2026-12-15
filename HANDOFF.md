@@ -138,6 +138,13 @@ These results cannot be combined into a release verdict.
   moves by less than 0.000001 meV. The gap decreases by 0.694345 meV
   between these samples. Keep the rejection. These two points cannot
   locate a phase boundary or isolate the effect of field orientation.
+- The isolated-doublet model predicts the size of the rejection without
+  fitting the 6 T data. Subtracting g μB B = 0.694606 meV from the
+  measured zero-field gap gives 2.992870 meV, within 0.27 µeV of FEAST.
+  For this model, the 2 meV upper limit at 6 T requires
+  `|E − μ| ≤ sqrt(((2 meV + g μB B)/2)² − Δ²) = 1.332 meV`.
+  The measured detuning exceeds that estimate by 0.501 meV. This is a
+  diagnostic for the historical calibration, not a new acceptance limit.
 - A separate 6 T control changed only `[bdg].mu` in
   `topology_rashba_phase.toml` to 0.636095 eV. With the same FEAST
   window, `topologicalAnalysis` returned ±0.148951 and ±0.545393 meV
