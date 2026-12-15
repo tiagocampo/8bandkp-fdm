@@ -96,7 +96,9 @@ These results cannot be combined into a release verdict.
   (0.423 < 2.332 meV). The two measured decreases per tesla are 0.86786
   and 0.86773 meV/T, within 0.1% of the g = 15 full-gap Zeeman estimate
   (0.86826 meV/T). Extrapolating from zero field gives 5.485 T, beyond
-  the final sample. This is a target for an independent fixed-kz control.
+  the final sample. An independent kz = 0 control at 5.4, 5.5 and 5.6 T
+  gave 76.252, 10.520 and 97.292 µeV respectively. The sampled minimum
+  is finite and does not establish a crossing or a topological phase.
   Neither historical sweep demonstrates reopening. Keep both tests open
   and avoid assigning a critical field in Lecture 13.
 - Coverage separates the InAs wire gap (`rashba_gap`) from the required
