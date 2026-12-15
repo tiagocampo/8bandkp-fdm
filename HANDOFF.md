@@ -86,6 +86,10 @@ These results cannot be combined into a release verdict.
   magnitude 0.347303 meV/T and differs by less than 0.002 meV across
   all ten samples. Its estimated zero at 3.893 T falls between historical
   samples. The 4 T endpoint leaves too little field for 50% recovery.
+  A finer control at 3.88, 3.89, 3.90 and 3.91 T gave full gaps of
+  5.490, 2.019, 1.451 and 4.922 µeV from the 128 eigenvalues at Γ.
+  The sampled minimum at 3.90 T is finite. These points alone cannot
+  distinguish a crossing from an avoided crossing.
 - The historical dense QW sweep ends at its minimum at 4 T. The 1D
   wire gaps at 0, 2.8 and 5 T are 4.762, 2.332 and 0.423 meV.
   Neither demonstrates reopening. Lecture 13 cannot report a reconciled
