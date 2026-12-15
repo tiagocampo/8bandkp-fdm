@@ -598,44 +598,27 @@ Majorana mode for the current model.
 
 ### 13.7.4 Wire Phase Diagram and Slim Pfaffian Witness
 
-The wire rung measures $B_{\mathrm{crit}}$ via three independent witnesses:
+The wire spectra at $k_z=0$ show how the gap changes with field.
+Neither scan establishes a critical field or a topological invariant.
 
-1. **1D minigap curve** (AE3): the BdG minigap collapses by two orders of
-   magnitude at $B_{\mathrm{crit}} \approx 2.8$ T (InAs/GaAs wire,
-   $\mu = 0.6601$ eV + transverse $B$, PR40 fix). The curve shows
-   `open -> close -> reopen` structure consistent with the dense-QW rung
-   but at a higher $B_{\mathrm{crit}}$ because the wire geometry couples
-   the field more weakly to the relevant bands.
+1. **1D minigap curve** (AE3). At $\mu=0.6492$ eV, the gaps at 0, 2.8
+   and 5 T are 4.762, 2.332 and 0.423 meV. The gap decreases throughout
+   the sampled interval. The historical recovery check therefore fails.
 
-   ![Wire BdG 1D minigap curve — open->close->reopen at B_crit=2.8 T (AE3, Issue 07 / PR40)](figures/lecture_13_wire_bdg_minigap_curve.png)
+   ![Wire gap decreases at all three sampled fields](figures/lecture_13_wire_bdg_minigap_curve.png)
 
-2. **2D minigap colormap** (Issue 07 / U10): the $(B, \mu)$ minigap is
-   non-flat; the topological region (open gap, large $B$, $\mu$ in
-   conduction band) is shaded.
+2. **2D minigap colormap** (Issue 07 / U10). Each cell shows a gap from
+   the [full-spectrum reference](../../tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat).
+   At $\mu=0.6491$ and $0.6493$ eV the gaps decrease at every field step,
+   reaching 0.224 and 0.623 meV respectively at 5 T. Color encodes gap
+   magnitude only.
 
-   ![Wire BdG 2D minigap colormap (B, mu) (Issue 07 / U10)](figures/lecture_13_wire_bdg_2d_colormap.png)
+   ![Wire minigap at five fields and two chemical potentials, phase undetermined](figures/lecture_13_wire_bdg_2d_colormap.png)
 
-3. **Slim projected Pfaffian witness** (Issue 07; live witness for U2
-   close-out, ticket 04): at the critical point
-   $(B_{\mathrm{crit}}, \mu = 0.6601$ eV$)$:
-   - **S1**: empirical diagonalize-once at reference $B$, project onto
-     the 2 lowest single-particle states at $k_z = 0$
-   - **S2**: analytical projection onto bands 7-8 (conduction-band edge
-     per the k·p block-table SSOT)
-   - **Live gate witness**: the slim Pfaffian row in the §13.0
-     reconciliation table is read live from the existing
-     `output/z2_phase_diagram.dat` colormap (first B row where the
-     `z2` column reads `-1` at $\mu \approx 0.6601$ (tol $\pm 0.0001$)).
-     No new Fortran I/O is required.
-   - **Floor**: `bdg_default_pfaffian_floor = 1.0e-12_dp` (SSOT in
-     `bdg_observables.f90`, ticket 02 of
-     `.scratch/archive/bdg-evaluator-pfaffian/`).
-
-   **Figure**: Slim Pfaffian witness S1 vs S2 — *live witness for the
-   4-witness acceptance gate; the wire_pfaffian row reads from
-   `output/z2_phase_diagram.dat` z2 column at $\mu \approx 0.6601
-   \pm 0.0001$, ticket 05. The full Bloch-Pfaffian B-sweep on a periodic
-   supercell is U13 (separate scoped PR).*
+3. **Slim projected Pfaffian witness**. The projected sign is −1 at all
+   ten points, including zero field. There is no sampled sign change.
+   The historical criterion below requires a chemical potential outside
+   this grid and cannot be evaluated from this map.
 
 ### 13.7.5 Slim Pfaffian witness criterion
 
