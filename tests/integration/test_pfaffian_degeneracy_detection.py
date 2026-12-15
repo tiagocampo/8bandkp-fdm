@@ -56,6 +56,17 @@ _FAKE_1D_STDOUT = (
 
 
 class WireReferenceTest(unittest.TestCase):
+    def test_wire_curve_requires_one_complete_bracketed_scan(self):
+        valid = "minigap(meV): Bx=0.0:4.762 Bx=2.8:0.020 Bx=5.0:0.423"
+        self.assertEqual(L13._extract_bcrit_curve(valid), 2.8)
+        for log in (valid.replace("0.020", "2.332"), valid.replace("0.020", "0.423"),
+                    valid.replace("4.762", "0.010"), valid.split(" Bx=5")[0],
+                    valid + "\n" + valid, valid + " Bx=2.8:0.001",
+                    valid.replace("0.020", "-1"), valid.replace("0.020", "nan")):
+            with self.subTest(log=log):
+                self.assertIsNone(L13._extract_bcrit_curve(log))
+
+
     def test_only_complete_bracketed_reference_is_usable(self):
         fields = (0, 1.25, 2.5, 3.75, 5)
         rows = [f"{b} {mu} -1 {gap}" for b, gap in zip(fields, (4, 2, 1, 2, 3))

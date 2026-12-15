@@ -124,21 +124,26 @@ def _run_verifier(verifier_name, exe, config):
     return p.returncode, p.stdout + "\n--STDERR--\n" + p.stderr
 
 
-def _extract_bcrit_curve(stdout, mu_anchor="mu = 0.6601"):
-    """Extract B_crit from a 1D B-sweep log.
-
-    Convention: B_crit is the B at which minigap(meV) is minimal.
-    """
-    rows = []
-    for line in stdout.splitlines():
-        m = re.match(r"\s*([\d.+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)\s+([\d.eE+-]+)", line)
-        if m:
-            rows.append((float(m.group(1)), float(m.group(2)), float(m.group(3)), float(m.group(4))))
-    if not rows:
+def _extract_bcrit_curve(stdout):
+    """Accept only a unique interior minimum from the historical wire scan."""
+    prefix = "minigap(meV):"
+    scans = [line[len(prefix):].split() for line in stdout.splitlines()
+             if line.startswith(prefix)]
+    if len(scans) != 1 or len(scans[0]) != 3:
         return None
-    # minigap column is column 2; B is column 0
-    i_min = min(range(len(rows)), key=lambda i: rows[i][2])
-    return rows[i_min][0]
+    gaps = []
+    for field, token in zip((0.0, 2.8, 5.0), scans[0]):
+        label, _, value = token.partition(":")
+        if label != f"Bx={field}":
+            return None
+        try:
+            gap = float(value)
+        except ValueError:
+            return None
+        if not math.isfinite(gap) or gap < 0:
+            return None
+        gaps.append(gap)
+    return 2.8 if gaps[1] < min(gaps[0], gaps[2]) else None
 
 
 def section_dense_qw_rung(exe):
@@ -203,13 +208,10 @@ def section_wire_rung(exe):
     print(stdout1d[-1200:])
     if rc != 0:
         return False, (None, None, None)
-    # Parse the minigap line: 'minigap(meV): Bx=0.0:2.907 Bx=2.8:0.019 Bx=5.0:3.799'
-    bcrit_curve = None
-    gaps = {}
-    for m in re.finditer(r"Bx=([\d.+-]+):([\d.+-]+)", stdout1d):
-        gaps[float(m.group(1))] = float(m.group(2))
-    if gaps:
-        bcrit_curve = min(gaps, key=lambda b: gaps[b])
+    bcrit_curve = _extract_bcrit_curve(stdout1d)
+    if bcrit_curve is None:
+        print("FAIL: missing or unbracketed 1D wire minimum")
+        return False, (None, None, None)
 
     # The 1D verifier does not produce a 2D map. Repository output may
     # belong to a different run, model or chemical potential.
