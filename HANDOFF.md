@@ -38,6 +38,16 @@ Seven of the ten unmapped cells are aspirational. Three are required:
 All annotations mapped to registered tests. This inventory used no JUnit
 results and says nothing about which tests passed.
 
+### InAsW quantum-well invariant
+
+In `run_bdg_qw`, the negative-momentum matrix serves only to check
+particle-hole symmetry. The driver diagonalizes one momentum per run.
+At Γ the two momentum arguments coincide. The transverse grid size
+does not define a second in-plane invariant momentum. The Kitaev unit
+tests use chain fixtures. Keep the QW cell open until a specified
+in-plane model and momentum domain support an independent invariant
+comparison on the actual InAsW Hamiltonian.
+
 ### Hexagonal wire blocker
 
 Despite its name, `regression_wire_gaas_hexagon` samples an interior

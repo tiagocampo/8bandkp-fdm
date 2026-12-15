@@ -1,10 +1,6 @@
-# Issue 05 / U7: dense-QW BdG rung end-to-end certification.
-#
-# Mirrors the wire_inas_gaas_bdg_topological.toml physics intent (mu at the
-# conduction subband edge + transverse B_vec activates Peierls orbital
-# coupling + Zeeman) but on a 8N x 8N / 16N x 16N dense quantum-well
-# Hamiltonian. Even fd_step (>= 6) is required so k_par = pi/a is a real
-# PHS-invariant TRIM point (Issue 01 AC).
+# Dense InAsW quantum-well BdG spectral regression at k_parallel = 0.
+# fd_step sets the transverse discretization. It does not supply a second
+# in-plane invariant momentum or a Majorana number.
 #
 # Material: InAsW (Winkler parameter set; SC minigap tunable via delta_0).
 # fd_step = 8 (even; keeps the 16N=128 BdG matrix cheap for the B-sweep).
