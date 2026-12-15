@@ -92,9 +92,13 @@ These results cannot be combined into a release verdict.
   distinguish a crossing from an avoided crossing.
 - The historical dense QW sweep ends at its minimum at 4 T. The 1D
   wire gaps at 0, 2.8 and 5 T are 4.762, 2.332 and 0.423 meV.
-  Neither demonstrates reopening. Lecture 13 cannot report a reconciled
-  critical field.
-  Preserve these as unresolved tests until a physical explanation is verified.
+  The wire passes suppression (2.332 < 2.381 meV) but fails recovery
+  (0.423 < 2.332 meV). The two measured decreases per tesla are 0.86786
+  and 0.86773 meV/T, within 0.1% of the g = 15 full-gap Zeeman estimate
+  (0.86826 meV/T). Extrapolating from zero field gives 5.485 T, beyond
+  the final sample. This is a target for an independent fixed-kz control.
+  Neither historical sweep demonstrates reopening. Keep both tests open
+  and avoid assigning a critical field in Lecture 13.
 - Coverage separates the InAs wire gap (`rashba_gap`) from the required
   quantum-well phase check (`rashba_phase`). The latter lacks a registered
   test. The single-field wire test cannot satisfy either the QW requirement
