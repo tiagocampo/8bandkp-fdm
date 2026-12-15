@@ -51,6 +51,18 @@ convergence toward the independent reference on the same physical domain.
 Local evidence is in `docs/recovery/forensics/2026-12-04-hexagon-cut-cell/`
 (`matrix-comparison.json`, `term/term.stdout.txt`, `p2-wire/verification.json`).
 
+In `confinement_init.f90`, Laplacian terms 5, 7 and 8 pass face fractions
+to `csr_apply_variable_coeff`. For the audited edge, the shared aperture
+is 0.34375. The two row averages are 0.171875 and 0.671875. Dividing the
+respective entries by these factors recovers the same coefficient to
+within 1e-14 eV. This explains the asymmetry on that edge.
+
+Both paths in `solve_feast` use `zfeast_hcsrev('U', ...)` without first
+checking conjugate pairs in the supplied CSR. The subsequent residual
+check against the original matrix can reject bad eigenpairs but cannot
+certify Hermiticity outside the selected subspace. A regression should
+include a defect outside the requested energy window.
+
 ## Regression triage · 14 December 2026
 
 The 12 December partial JUnit run recorded 15 failures in 62 tests.
