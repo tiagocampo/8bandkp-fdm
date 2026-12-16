@@ -189,6 +189,56 @@ contains
   end subroutine test_hexagon_chords_on_rectangular_mesh
 
   @test
+  subroutine test_hexagon_wall_segments_close_each_cell()
+    type(spatial_grid) :: grid
+    integer, parameter :: nx=17, ny=13
+    real(dp), parameter :: dx=7._dp, dy=9._dp, side=50._dp
+    real(dp), parameter :: cx=nx*dx/2, cy=ny*dy/2, half_height=sqrt(3._dp)*side/2
+    real(dp) :: x(7), y(7), tx, ty, lo, hi, a, b, fraction
+    real(dp) :: wall(nx*ny,6), balance(nx*ny,2)
+    integer :: material(nx,ny), edge, cell, ix, iy
+
+    material = 1
+    call grid_init_hexagon(grid,nx,ny,dx,dy,cx,cy,side,material)
+    x = cx + side/2 * [2,1,-1,-2,-1,1,2]
+    y = cy + half_height * [0,1,1,0,-1,-1,0]
+    wall = 0
+    balance(:,1) = dy*(grid%face_fraction_x(:,2)-grid%face_fraction_x(:,1))
+    balance(:,2) = dx*(grid%face_fraction_y(:,2)-grid%face_fraction_y(:,1))
+
+    ! Clip each directed side independently. A vertex cell has two normals.
+    do edge=1,6
+      tx = x(edge+1)-x(edge)
+      ty = y(edge+1)-y(edge)
+      do cell=1,nx*ny
+        ix = mod(cell-1,nx)
+        iy = (cell-1)/nx
+        a = (ix*dx-x(edge))/tx
+        b = ((ix+1)*dx-x(edge))/tx
+        lo = max(0._dp,min(a,b))
+        hi = min(1._dp,max(a,b))
+        if (ty == 0._dp) then
+          if (y(edge) < iy*dy .or. y(edge) >= (iy+1)*dy) cycle
+        else
+          a = (iy*dy-y(edge))/ty
+          b = ((iy+1)*dy-y(edge))/ty
+          lo = max(lo,min(a,b))
+          hi = min(hi,max(a,b))
+        end if
+        fraction = max(0._dp,hi-lo)
+        wall(cell,edge) = side*fraction
+        balance(cell,:) = balance(cell,:) + fraction*[ty,-tx]
+      end do
+    end do
+    @assertTrue(maxval(abs(sum(wall,dim=1)-side)) < 1.e-11_dp)
+    @assertEqual(6*side,sum(wall),tolerance=1.e-11_dp)
+    @assertEqual(6,count(count(wall > 0._dp,dim=2) == 2))
+    @assertEqual(48,count(sum(wall,dim=2) > 0._dp))
+    @assertTrue(maxval(abs(balance)) < 1.e-11_dp)
+    call grid_free(grid)
+  end subroutine test_hexagon_wall_segments_close_each_cell
+
+  @test
   subroutine test_hexagon_total_area()
     type(spatial_grid) :: grid
     integer, parameter :: nx = 80, ny = 80
