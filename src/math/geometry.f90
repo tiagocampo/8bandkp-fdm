@@ -27,12 +27,45 @@ module geometry
   private
   public :: grid_init_rect, grid_init_circle, grid_init_hexagon
   public :: grid_init_polygon, grid_build_coords, grid_free
-  public :: init_wire_from_config, clip_cell_against_polygon
+  public :: init_wire_from_config, clip_cell_against_polygon, hexagon_wall_segments
 
   ! Number of sub-sample points per cell edge for marching-squares integration
   integer, parameter :: MS_N = 16
 
 contains
+
+  ! Clip the six directed sides to a cell. Bounds are relative to the
+  ! hexagon center. Sides start at the rightmost vertex and run CCW.
+  ! Each normal points outward. A zero length means no wall on that side.
+  pure subroutine hexagon_wall_segments(lower, upper, side, lengths, normals)
+    real(dp), intent(in) :: lower(2), upper(2), side
+    real(dp), intent(out) :: lengths(6), normals(2,6)
+    real(dp) :: vertex(2,7), tangent(2), lo, hi, a, b
+    integer :: edge, axis
+
+    vertex(1,:) = side/2 * [2,1,-1,-2,-1,1,2]
+    vertex(2,:) = sqrt(3._dp)*side/2 * [0,1,1,0,-1,-1,0]
+    do edge=1,6
+      tangent = vertex(:,edge+1)-vertex(:,edge)
+      normals(:,edge) = [tangent(2),-tangent(1)]/side
+      lo = 0._dp
+      hi = 1._dp
+      do axis=1,2
+        if (tangent(axis) == 0._dp) then
+          ! Assign a coincident wall only to the cell on its interior side.
+          if (upper(axis) <= vertex(axis,edge) .and. normals(axis,edge) < 0) hi = 0
+          if (lower(axis) >= vertex(axis,edge) .and. normals(axis,edge) > 0) hi = 0
+          if (upper(axis) < vertex(axis,edge) .or. lower(axis) > vertex(axis,edge)) hi = 0
+        else
+          a = (lower(axis)-vertex(axis,edge))/tangent(axis)
+          b = (upper(axis)-vertex(axis,edge))/tangent(axis)
+          lo = max(lo,min(a,b))
+          hi = min(hi,max(a,b))
+        end if
+      end do
+      lengths(edge) = side*max(0._dp,hi-lo)
+    end do
+  end subroutine hexagon_wall_segments
 
   ! ==================================================================
   ! Internal helpers
