@@ -507,6 +507,29 @@ contains
   ! ==================================================================
 
   @test
+  subroutine test_fd2_zero_profile_respects_face_aperture()
+    type(csr_matrix) :: a, h
+    complex(dp) :: dense(2,2), vals(4)
+    real(dp) :: faces(2,2), expected
+    integer :: step
+
+    vals = cmplx([-2,1,1,-2],0,dp)
+    call csr_build_from_coo(a,2,2,4,[1,1,2,2],[1,2,1,2],vals)
+    do step=0,1
+      faces(1,:) = [0.0_dp,0.5_dp*step]
+      faces(2,:) = [0.5_dp*step,1.0_dp]
+      call csr_apply_variable_coeff(a,[0.0_dp,1.0_dp],h, &
+        face_frac_x=faces,face_frac_y=faces,grid_nx=2,fd_order=2)
+      dense = 0
+      call csr_to_dense(h,dense)
+      expected = 0.5_dp * faces(1,2)
+      @assertTrue(maxval(abs(dense-reshape([expected,-expected,-expected,expected],[2,2]))) < 1.e-14_dp)
+      call csr_free(h)
+    end do
+    call csr_free(a)
+  end subroutine test_fd2_zero_profile_respects_face_aperture
+
+  @test
   subroutine test_fd2_shared_face_reciprocity()
     type(csr_matrix) :: a, h
     complex(dp) :: dense(2,2), vals(4)

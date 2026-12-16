@@ -72,12 +72,16 @@ and 16. The two-cell test verifies reciprocal weights and the existing
 zero-row-sum diagonal on both axes. Higher orders retain the row average.
 At `f4f4aa8`, rebuilding the 13 × 13 matrices at kz = −0.01, 0 and
 +0.01 Å⁻¹ eliminated the defect within the material-labelled submatrix.
-The full defect remains 0.351021 eV at all three points (band 7,
+The full defect was 0.351021 eV at all three points (band 7,
 cells 5 and 18, respectively outside and inside the material).
 Ten positive-volume cells lack a material ID. Restricting to positive
-volume still leaves a 0.340052 eV defect. Check the zero-profile branch
-of `csr_apply_variable_coeff` before attempting a spectrum. Dirichlet
-convergence remains unverified.
+volume gave a 0.340052 eV defect.
+
+The zero-profile row bypassed face weighting even when the average
+coefficient across the bond was nonzero. Applying the shared FD2 face
+on both rows reduced the maximum full-matrix Hermiticity defect to
+0 eV at all three sampled momenta on the same grid. The ten unlabelled
+positive-volume cells remain. Dirichlet convergence is still unverified.
 
 FEAST still reads the upper triangle. Before accepting its eigenpairs,
 sparse certification now checks conjugate symmetry across the entire

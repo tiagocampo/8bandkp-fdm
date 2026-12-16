@@ -959,7 +959,9 @@ contains
         end if
       end if
 
-      if (use_face_frac .and. scale /= 0.0_dp) then
+      ! A zero local profile can still have a nonzero bond average. Both
+      ! ends of an FD2 bond must apply the same aperture, even when closed.
+      if (use_face_frac .and. (shared_face .or. scale /= 0.0_dp)) then
         ! --- Two-pass: first off-diagonals, then diagonal from row-sum ---
         block
           real(kind=dp) :: diag_sum
