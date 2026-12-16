@@ -27,7 +27,7 @@ module geometry
   private
   public :: grid_init_rect, grid_init_circle, grid_init_hexagon
   public :: grid_init_polygon, grid_build_coords, grid_free
-  public :: init_wire_from_config
+  public :: init_wire_from_config, clip_cell_against_polygon
 
   ! Number of sub-sample points per cell edge for marching-squares integration
   integer, parameter :: MS_N = 16
@@ -129,15 +129,18 @@ contains
   ! from consecutive vertices.  Each edge defines a half-plane that
   ! the cell polygon must be clipped against.
   ! ------------------------------------------------------------------
-  pure function clip_cell_against_polygon(xlo, xhi, ylo, yhi, &
-      pvx, pvy, npoly) result(area)
+  pure subroutine clip_cell_against_polygon(xlo, xhi, ylo, yhi, &
+      pvx, pvy, npoly, area, centroid)
     real(kind=dp), intent(in)  :: xlo, xhi, ylo, yhi
     integer, intent(in)        :: npoly
     real(kind=dp), intent(in)  :: pvx(npoly), pvy(npoly)
-    real(kind=dp) :: area
+    real(dp), intent(out) :: area
+    real(dp), optional, intent(out) :: centroid(2)
+    real(dp) :: anchor(2), a(2), b(2), weight, total
 
-    real(kind=dp) :: wx(8), wy(8)
-    real(kind=dp) :: ox(8), oy(8)
+    ! Each convex half-plane clip can add at most one vertex.
+    real(dp) :: wx(4+npoly), wy(4+npoly)
+    real(dp) :: ox(4+npoly), oy(4+npoly)
     integer       :: nw, no, ie, ip
     real(kind=dp) :: ex, ey, nx, ny, len
 
@@ -178,7 +181,23 @@ contains
     else
       area = polygon_area(wx, wy, nw)
     end if
-  end function clip_cell_against_polygon
+
+    ! Absolute coordinates for a nonempty clip, zero for an empty one.
+    ! Use local triangle moments to avoid cancellation on small fragments.
+    if (.not. present(centroid)) return
+    centroid = 0._dp
+    if (nw < 3) return
+    anchor = [wx(1),wy(1)]
+    total = 0._dp
+    do ip = 2, nw-1
+      a = [wx(ip),wy(ip)] - anchor
+      b = [wx(ip+1),wy(ip+1)] - anchor
+      weight = a(1)*b(2) - a(2)*b(1)
+      total = total + weight
+      centroid = centroid + weight*(a+b)
+    end do
+    if (total /= 0._dp) centroid = anchor + centroid/(3*total)
+  end subroutine clip_cell_against_polygon
 
   ! ------------------------------------------------------------------
   ! Fraction of a line segment [a, b] inside a circle centered at
@@ -619,8 +638,8 @@ contains
         end if
 
         ! Clip cell rectangle against polygon
-        cell_area = clip_cell_against_polygon(xlo, xhi, ylo, yhi, &
-          vx, vy, nvert)
+        call clip_cell_against_polygon(xlo, xhi, ylo, yhi, &
+          vx, vy, nvert, cell_area)
 
         grid%cell_volume(ij) = cell_area / full_area
 

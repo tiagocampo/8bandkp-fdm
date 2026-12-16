@@ -239,6 +239,27 @@ contains
   end subroutine test_hexagon_wall_segments_close_each_cell
 
   @test
+  subroutine test_clipped_hexagon_centroids()
+    real(dp) :: x(6), y(6), center(2), area
+    real(dp), parameter :: tiny_side = 1.e-4_dp
+
+    ! Coordinates relative to the center of the 117 Angstrom box.
+    x = 25._dp*[2,1,-1,-2,-1,1]
+    y = 25._dp*sqrt(3._dp)*[0,1,1,0,-1,-1]
+    call clip_cell_against_polygon(-49.5_dp,-40.5_dp,-22.5_dp,-13.5_dp,x,y,6,area,center)
+    @assertEqual(-41.06859045531306_dp,center(1),tolerance=1.e-11_dp)
+    @assertEqual(-14.484827557301353_dp,center(2),tolerance=1.e-11_dp)
+    call clip_cell_against_polygon(-40.5_dp,-31.5_dp,-22.5_dp,-13.5_dp,x,y,6,area,center)
+    @assertEqual(-35.500316299749_dp,center(1),tolerance=1.e-11_dp)
+    @assertEqual(-17.627869601622333_dp,center(2),tolerance=1.e-11_dp)
+    ! A narrow triangle at the rightmost vertex.
+    call clip_cell_against_polygon(50._dp-tiny_side,51._dp,-1._dp,1._dp,x,y,6,area,center)
+    @assertEqual(50._dp-2*tiny_side/3,center(1),tolerance=1.e-12_dp)
+    @assertEqual(0._dp,center(2),tolerance=1.e-12_dp)
+    @assertEqual(sqrt(3._dp)*tiny_side**2,area,tolerance=1.e-14_dp)
+  end subroutine test_clipped_hexagon_centroids
+
+  @test
   subroutine test_hexagon_total_area()
     type(spatial_grid) :: grid
     integer, parameter :: nx = 80, ny = 80
