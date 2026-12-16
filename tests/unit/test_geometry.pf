@@ -142,6 +142,24 @@ contains
   ! ==================================================================
 
   @test
+  subroutine test_hexagon_exact_shared_apertures()
+    type(spatial_grid) :: grid
+    integer :: material(13,13)
+    real(dp) :: vertical, horizontal
+
+    material = 1
+    call grid_init_hexagon(grid,13,13,9._dp,9._dp,58.5_dp,58.5_dp,50._dp,material)
+    ! Cell 54 spans [-49.5,-40.5] x [-22.5,-13.5] relative to the center.
+    vertical = (9.5_dp*sqrt(3._dp)-13.5_dp)/9._dp
+    horizontal = (9.5_dp-13.5_dp/sqrt(3._dp))/9._dp
+    @assertEqual(vertical,grid%face_fraction_x(54,2),tolerance=1.e-13_dp)
+    @assertEqual(vertical,grid%face_fraction_x(55,1),tolerance=1.e-13_dp)
+    @assertEqual(horizontal,grid%face_fraction_y(54,2),tolerance=1.e-13_dp)
+    @assertEqual(horizontal,grid%face_fraction_y(67,1),tolerance=1.e-13_dp)
+    call grid_free(grid)
+  end subroutine test_hexagon_exact_shared_apertures
+
+  @test
   subroutine test_hexagon_total_area()
     type(spatial_grid) :: grid
     integer, parameter :: nx = 80, ny = 80

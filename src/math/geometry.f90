@@ -548,7 +548,7 @@ contains
       hy(i) = cy + side_length * sin(real(i - 1, kind=dp) * pi_dp / 3.0_dp)
     end do
 
-    call grid_init_polygon(grid, nx, ny, dx, dy, 6, hx, hy, material_id_2d)
+    call grid_init_polygon(grid, nx, ny, dx, dy, 6, hx, hy, material_id_2d, [cx,cy,side_length])
   end subroutine grid_init_hexagon
 
   ! ------------------------------------------------------------------
@@ -557,13 +557,15 @@ contains
   ! fractions.
   ! ------------------------------------------------------------------
   subroutine grid_init_polygon(grid, nx, ny, dx, dy, nvert, vx, vy, &
-      material_id_2d)
+      material_id_2d, hexagon)
     type(spatial_grid), intent(inout) :: grid
     integer, intent(in)               :: nx, ny, nvert
     real(kind=dp), intent(in)         :: dx, dy
     real(kind=dp), intent(in)         :: vx(nvert), vy(nvert)
     integer, intent(in)               :: material_id_2d(nx, ny)
 
+    real(dp), intent(in), optional :: hexagon(3)  ! center x, center y, side
+    real(dp) :: half_span(2), xface(2), yface(2)
     integer       :: ix, iy, ij, ngrid, ic
     real(kind=dp) :: xlo, xhi, ylo, yhi, cell_area, full_area
     real(kind=dp) :: rx(4), ry(4)
@@ -626,6 +628,20 @@ contains
           grid%material_id(ij) = material_id_2d(ix, iy)
         else
           grid%material_id(ij) = 0
+        end if
+
+        if (present(hexagon)) then
+          ! Flat-top hexagon: |y| <= sqrt(3)*side/2 and |x|+|y|/sqrt(3) <= side.
+          associate(cx=>hexagon(1), cy=>hexagon(2), side=>hexagon(3))
+            xface = [xlo,xhi] - cx
+            yface = [ylo,yhi] - cy
+            half_span = sqrt(3._dp)*min(side/2,side-abs(xface))
+            grid%face_fraction_x(ij,:) = min(1._dp,max(0._dp,min(yface(2),half_span)-max(yface(1),-half_span))/dy)
+            half_span = side-abs(yface)/sqrt(3._dp)
+            where (abs(yface) > sqrt(3._dp)*side/2) half_span = 0._dp
+            grid%face_fraction_y(ij,:) = min(1._dp,max(0._dp,min(xface(2),half_span)-max(xface(1),-half_span))/dx)
+          end associate
+          cycle
         end if
 
         ! Face fractions: clip line segment against polygon
