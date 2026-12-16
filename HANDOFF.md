@@ -80,8 +80,13 @@ volume gave a 0.340052 eV defect.
 The zero-profile row bypassed face weighting even when the average
 coefficient across the bond was nonzero. Applying the shared FD2 face
 on both rows reduced the maximum full-matrix Hermiticity defect to
-0 eV at all three sampled momenta on the same grid. The ten unlabelled
-positive-volume cells remain. Dirichlet convergence is still unverified.
+0 eV at all three sampled momenta on the same grid. For a single region covering the
+hexagon's circumdisk, material assignment now includes clipped fragments
+whose cell centers lie outside the disk. All 107 positive-volume cells
+carry GaAs, recovering 38.280 Å² of previously unassigned area. The
+labelled area matches the analytic 6495.191 Å² and the full Hermiticity
+defect remains zero at all three momenta. Dirichlet convergence is still
+unverified.
 
 FEAST still reads the upper triangle. Before accepting its eigenpairs,
 sparse certification now checks conjugate symmetry across the entire

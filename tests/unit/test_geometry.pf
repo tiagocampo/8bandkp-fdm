@@ -323,6 +323,39 @@ contains
   ! ==================================================================
 
   @test
+  subroutine test_hexagon_material_on_clipped_cells()
+    type(simulation_config) :: cfg
+    integer :: trial
+    real(dp) :: area
+
+    do trial=1,2
+      cfg%grid%ndim = 2
+      cfg%grid%nx = 13
+      cfg%grid%ny = 13
+      cfg%grid%dx = 9.0_dp
+      cfg%grid%dy = 9.0_dp
+      cfg%wire%geom%shape = 'hexagon'
+      cfg%wire%geom%radius = 50.0_dp
+      cfg%wire%num_regions = 1
+      allocate(cfg%wire%regions(1))
+      cfg%wire%regions(1)%material = 'GaAs'
+      cfg%wire%regions(1)%inner = 0.0_dp
+      cfg%wire%regions(1)%outer = merge(50.0_dp,9.0_dp,trial==1)
+      call init_wire_from_config(cfg)
+      if (trial==1) then
+        @assertTrue(all((cfg%grid%material_id == 1) .eqv. (cfg%grid%cell_volume > 0.0_dp)))
+        area = 81.0_dp * sum(cfg%grid%cell_volume, mask=cfg%grid%material_id == 1)
+        @assertEqual(3750.0_dp*sqrt(3.0_dp),area,tolerance=1.e-9_dp)
+      else
+        ! A partial region still covers just the center and four neighbours.
+        @assertEqual(5,count(cfg%grid%material_id == 1))
+      end if
+      call grid_free(cfg%grid)
+      deallocate(cfg%wire%regions)
+    end do
+  end subroutine test_hexagon_material_on_clipped_cells
+
+  @test
   subroutine test_wire_rect_single_material()
     ! Rectangle wire with single region: all cells active, material_id=1.
     type(simulation_config) :: cfg

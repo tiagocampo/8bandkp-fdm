@@ -784,6 +784,12 @@ contains
         cx, cy, cfg%wire%geom%radius, mat2d)
 
     case ('hexagon')
+      ! A region covering the circumdisk contains every clipped fragment,
+      ! even when its cell center lies outside. Clipping clears empty cells.
+      if (cfg%wire%num_regions == 1) then
+        if (cfg%wire%regions(1)%inner == 0.0_dp .and. &
+            cfg%wire%regions(1)%outer >= cfg%wire%geom%radius) mat2d = 1
+      end if
       call grid_init_hexagon(cfg%grid, nx, ny, dx, dy, &
         cx, cy, cfg%wire%geom%radius, mat2d)
 
