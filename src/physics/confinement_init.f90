@@ -454,6 +454,16 @@ contains
     ! Laplacian: Iy x D2x + D2y x Ix  (column-major flat_idx = (iy-1)*nx+ix)
     call kron_eye_dense(ny, cD2x, nx, nx, kron_Iy_D2x)
     call kron_dense_dense(cD2y, ny, ny, cIx, nx, nx, kron_D2y_Ix)
+    ! Only a binary mask places every internal wall on a grid face.
+    ! Preserve the rectangular Dirichlet diagonal instead of rebuilding
+    ! it from the remaining neighbours. Oblique cuts need separate fluxes.
+    if (order == 2 .and. use_cut_cell_faces .and. allocated(grid%cell_volume)) then
+      if (all(grid%cell_volume == 0._dp .or. abs(grid%cell_volume-1._dp) <= face_tol)) then
+        call apply_aligned_walls(kron_Iy_D2x, grid%cell_volume)
+        call apply_aligned_walls(kron_D2y_Ix, grid%cell_volume)
+        use_cut_cell_faces = .false.
+      end if
+    end if
     call csr_add(kron_Iy_D2x, kron_D2y_Ix, laplacian_2d)
 
     ! Gradient: Iy x D1x + D1y x Ix  (column-major)
@@ -626,6 +636,30 @@ contains
     deallocate(prof_P, prof_A, prof_gm12g2, prof_gp12g2)
 
   end subroutine confinementInitialization_2d
+
+  subroutine apply_aligned_walls(d2, volume)
+    type(csr_matrix), intent(inout) :: d2
+    real(dp), intent(in) :: volume(:)
+    integer :: row, col, k, diagonal
+    complex(dp) :: penalty
+
+    do row = 1, d2%nrows
+      penalty = 0._dp
+      diagonal = 0
+      do k = d2%rowptr(row), d2%rowptr(row+1)-1
+        col = d2%colind(k)
+        if (row == col) then
+          diagonal = k
+        else if (volume(row) == 0._dp .or. volume(col) == 0._dp) then
+          ! Odd reflection across the wall replaces the ghost by -u(row).
+          if (volume(row) > 0._dp) penalty = penalty + d2%values(k)
+          d2%values(k) = 0._dp
+        end if
+      end do
+      if (diagonal == 0) error stop 'missing FD2 diagonal at aligned wall'
+      d2%values(diagonal) = d2%values(diagonal) - penalty
+    end do
+  end subroutine apply_aligned_walls
 
   subroutine apply_dirichlet_order2_first_derivative(D1, dz)
     real(kind=dp), intent(inout), contiguous :: D1(:,:)
