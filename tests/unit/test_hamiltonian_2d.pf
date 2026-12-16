@@ -704,7 +704,10 @@ contains
     ! diagonals with a row-sum-conserving Neumann-style diagonal.
     integer, parameter :: nnx = 5, nny = 5
     real(kind=dp), parameter :: dx = 3.0_dp, dy = 3.0_dp
-    integer :: ij, corner_idx
+    integer :: ij, corner_idx, ix, iy
+    real(dp), parameter :: angle_x = acos(-1._dp)/(2*nnx), angle_y = acos(-1._dp)/(2*nny)
+    real(dp) :: ground_energy
+    complex(dp) :: mode(nnx*nny), action(nnx*nny)
     type(spatial_grid) :: grid
     type(paramStruct), allocatable :: params(:)
     type(region_spec), allocatable :: regions(:)
@@ -740,6 +743,18 @@ contains
 
     expected_diag = gaas_A * const * (3.0_dp/dx**2 + 3.0_dp/dy**2)
     @assertEqual(expected_diag, diag_val, tolerance=1.0e-12_dp * expected_diag)
+
+    ! The half-cell wall fixes the sine phase and the discrete eigenvalue.
+    ! Check the full scalar operator, including every boundary row.
+    do iy = 1, nny
+      do ix = 1, nnx
+        mode((iy-1)*nnx+ix) = sin((2*ix-1)*angle_x)*sin((2*iy-1)*angle_y)
+      end do
+    end do
+    ground_energy = 4*gaas_A*const*((sin(angle_x)/dx)**2 + (sin(angle_y)/dy)**2)
+    action = 0
+    call csr_spmv(kpterms_2d(5), mode, action, cmplx(1,0,dp), cmplx(0,0,dp))
+    @assertTrue(maxval(abs(action-ground_energy*mode)) < 1.e-12_dp*ground_energy)
 
     do ij = 1, size(kpterms_2d)
       call csr_free(kpterms_2d(ij))
