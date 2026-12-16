@@ -358,7 +358,7 @@ contains
 
     integer :: order, nx, ny, ngrid, ij, mid
     real(kind=dp) :: dx, dy
-    logical :: use_cut_cell_faces, aligned_walls
+    logical :: use_cut_cell_faces, mask_fd2
     real(kind=dp), parameter :: face_tol = 1.0e-12_dp
     real(kind=dp), parameter :: inactive_barrier_ev = 1.0e3_dp
 
@@ -454,13 +454,12 @@ contains
     ! Laplacian: Iy x D2x + D2y x Ix  (column-major flat_idx = (iy-1)*nx+ix)
     call kron_eye_dense(ny, cD2x, nx, nx, kron_Iy_D2x)
     call kron_dense_dense(cD2y, ny, ny, cIx, nx, nx, kron_D2y_Ix)
-    aligned_walls = .false.
+    mask_fd2 = order == 2 .and. use_cut_cell_faces .and. allocated(grid%cell_volume)
     ! Only a binary mask places every internal wall on a grid face.
     ! Preserve the rectangular Dirichlet diagonal instead of rebuilding
     ! it from the remaining neighbours. Oblique cuts need separate fluxes.
-    if (order == 2 .and. use_cut_cell_faces .and. allocated(grid%cell_volume)) then
+    if (mask_fd2) then
       if (all(grid%cell_volume == 0._dp .or. abs(grid%cell_volume-1._dp) <= face_tol)) then
-        aligned_walls = .true.
         call apply_aligned_walls(kron_Iy_D2x, grid%cell_volume)
         call apply_aligned_walls(kron_D2y_Ix, grid%cell_volume)
         use_cut_cell_faces = .false.
@@ -472,7 +471,7 @@ contains
     call kron_eye_dense(ny, cD1x, nx, nx, kron_Iy_D1x)
     call kron_dense_dense(cD1y, ny, ny, cIx, nx, nx, kron_D1y_Ix)
     call kron_dense_dense(cD1y, ny, ny, cD1x, nx, nx, kron_D1y_D1x)
-    if (aligned_walls) then
+    if (mask_fd2) then
       ! Restrict both sides of each stencil to preserve its adjoint symmetry.
       call restrict_to_interior(kron_Iy_D1x, grid%cell_volume)
       call restrict_to_interior(kron_D1y_Ix, grid%cell_volume)

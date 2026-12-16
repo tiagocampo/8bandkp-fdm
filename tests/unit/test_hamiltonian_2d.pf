@@ -698,6 +698,49 @@ contains
   end subroutine test_laplacian_2d_eigenvalue_sanity
 
   @test
+  subroutine test_hexagon_fd2_exterior_decoupling()
+    integer, parameter :: nx=17, ny=13, n=nx*ny
+    type(simulation_config) :: cfg
+    type(spatial_grid) :: grid
+    type(paramStruct) :: params(1)
+    type(region_spec) :: regions(1)
+    type(csr_matrix), allocatable :: terms(:)
+    type(csr_matrix) :: h
+    real(dp), allocatable :: profile(:,:)
+    character(255) :: names(1)
+    integer :: material(nx,ny), row, i, j, k
+    logical :: active(n), connected(n)
+
+    material = 1
+    call grid_init_hexagon(grid,nx,ny,7._dp,9._dp,59.5_dp,58.5_dp,50._dp,material)
+    active = grid%cell_volume > 0._dp
+    @assertEqual(133,count(active))
+    names = 'GaAs'
+    regions(1)%material = 'GaAs'
+    call paramDatabase(names,1,params)
+    call confinementInitialization_2d(grid,params,regions,profile,terms,FDorder=2)
+    cfg%grid = grid
+    cfg%confinement = 'wire'
+    call ZB8bandGeneralized(h,0.01_dp,profile,terms,cfg)
+    connected = .false.
+    do row=1,h%nrows
+      i = mod(row-1,n)+1
+      do k=h%rowptr(row),h%rowptr(row+1)-1
+        j = mod(h%colind(k)-1,n)+1
+        if (i == j .or. abs(h%values(k)) < 1.e-14_dp) cycle
+        @assertTrue(active(i) .eqv. active(j))
+        connected(i) = .true.
+      end do
+    end do
+    @assertTrue(all(connected .or. .not. active))
+    call csr_free(h)
+    do i=1,size(terms)
+      call csr_free(terms(i))
+    end do
+    call grid_free(grid)
+  end subroutine test_hexagon_fd2_exterior_decoupling
+
+  @test
   subroutine test_aligned_polygon_dirichlet_mode()
     type(simulation_config) :: cfg
     type(csr_matrix) :: h
