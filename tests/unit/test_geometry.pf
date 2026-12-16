@@ -160,6 +160,35 @@ contains
   end subroutine test_hexagon_exact_shared_apertures
 
   @test
+  subroutine test_hexagon_chords_on_rectangular_mesh()
+    type(spatial_grid) :: grid
+    integer, parameter :: nx=17, ny=13
+    real(dp), parameter :: dx=7._dp, dy=9._dp, side=50._dp
+    real(dp), parameter :: cx=nx*dx/2, cy=ny*dy/2, height=sqrt(3._dp)*side
+    integer :: material(nx,ny), i, j
+    real(dp) :: distance, chord, fx(nx,ny,2), fy(nx,ny,2)
+
+    material = 1
+    call grid_init_hexagon(grid,nx,ny,dx,dy,cx,cy,side,material)
+    fx = reshape(grid%face_fraction_x,shape(fx))
+    fy = reshape(grid%face_fraction_y,shape(fy))
+    @assertTrue(maxval(abs(fx(:nx-1,:,2)-fx(2:,:,1))) < 1.e-13_dp)
+    @assertTrue(maxval(abs(fy(:,:ny-1,2)-fy(:,2:,1))) < 1.e-13_dp)
+    ! Sum the open segments on each grid line, including the exterior.
+    do i=0,nx
+      distance = abs(i*dx-cx)
+      chord = height * max(0._dp,min(1._dp,2*(1-distance/side)))
+      @assertEqual(chord,dy*sum(fx(max(1,i),:,merge(1,2,i==0))),tolerance=1.e-11_dp)
+    end do
+    do j=0,ny
+      distance = abs(j*dy-cy)
+      chord = merge(2*side*(1-distance/height),0._dp,2*distance<=height)
+      @assertEqual(chord,dx*sum(fy(:,max(1,j),merge(1,2,j==0))),tolerance=1.e-11_dp)
+    end do
+    call grid_free(grid)
+  end subroutine test_hexagon_chords_on_rectangular_mesh
+
+  @test
   subroutine test_hexagon_total_area()
     type(spatial_grid) :: grid
     integer, parameter :: nx = 80, ny = 80
