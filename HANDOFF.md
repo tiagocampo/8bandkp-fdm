@@ -95,7 +95,14 @@ rejects an asymmetric block outside the selected energy window even
 when the selected residuals are tiny. This guard does not repair the
 cut-cell discretization.
 
-A direct replay through `certify_sparse_eigenpairs` at −0.01, 0 and
+At `effb59f`, a full dense diagonalization of the updated 1352 × 1352
+CSR at Γ gave CB1 at 0.779965 eV (ranks 1015–1016, 97.167% weight in
+bands 7–8, both residual norms below 1e-12 eV). This is 207.321 meV
+below the independent P2 doublet. Hermiticity alone did not recover
+the reference spectrum. Keep the coverage cell open. Check the boundary
+contribution to the diagonal before interpreting the discrepancy.
+
+A direct replay of the original 4 December matrices through `certify_sparse_eigenpairs` at −0.01, 0 and
 +0.01 Å⁻¹ confirmed strict column ordering in all six archived matrices.
 The Hermiticity check rejected all three full hexagons. All three interior
 boxes reached the residual check, which rejected the deliberately invalid
