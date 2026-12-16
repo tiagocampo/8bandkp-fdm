@@ -99,8 +99,14 @@ At `effb59f`, a full dense diagonalization of the updated 1352 × 1352
 CSR at Γ gave CB1 at 0.779965 eV (ranks 1015–1016, 97.167% weight in
 bands 7–8, both residual norms below 1e-12 eV). This is 207.321 meV
 below the independent P2 doublet. Hermiticity alone did not recover
-the reference spectrum. Keep the coverage cell open. Check the boundary
-contribution to the diagonal before interpreting the discrepancy.
+the reference spectrum. Keep the coverage cell open. At Γ, subtracting the stored GaAs
+conduction edge from each active diagonal in blocks 7 and 8 leaves
+a kinetic operator that annihilates the constant active-cell vector
+(maximum residual 3.34e-16 eV, including all 42 cut cells). The
+zero-row-sum diagonal supplies no Dirichlet penalty in these blocks.
+For both CB1 states, 99.18% of the conduction weight projects onto
+spatially constant spin components in the Euclidean norm. This does
+not isolate the contribution of interband terms to the energy error.
 
 A direct replay of the original 4 December matrices through `certify_sparse_eigenpairs` at −0.01, 0 and
 +0.01 Å⁻¹ confirmed strict column ordering in all six archived matrices.
