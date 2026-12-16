@@ -358,7 +358,7 @@ contains
 
     integer :: order, nx, ny, ngrid, ij, mid
     real(kind=dp) :: dx, dy
-    logical :: use_cut_cell_faces
+    logical :: use_cut_cell_faces, aligned_walls
     real(kind=dp), parameter :: face_tol = 1.0e-12_dp
     real(kind=dp), parameter :: inactive_barrier_ev = 1.0e3_dp
 
@@ -454,11 +454,13 @@ contains
     ! Laplacian: Iy x D2x + D2y x Ix  (column-major flat_idx = (iy-1)*nx+ix)
     call kron_eye_dense(ny, cD2x, nx, nx, kron_Iy_D2x)
     call kron_dense_dense(cD2y, ny, ny, cIx, nx, nx, kron_D2y_Ix)
+    aligned_walls = .false.
     ! Only a binary mask places every internal wall on a grid face.
     ! Preserve the rectangular Dirichlet diagonal instead of rebuilding
     ! it from the remaining neighbours. Oblique cuts need separate fluxes.
     if (order == 2 .and. use_cut_cell_faces .and. allocated(grid%cell_volume)) then
       if (all(grid%cell_volume == 0._dp .or. abs(grid%cell_volume-1._dp) <= face_tol)) then
+        aligned_walls = .true.
         call apply_aligned_walls(kron_Iy_D2x, grid%cell_volume)
         call apply_aligned_walls(kron_D2y_Ix, grid%cell_volume)
         use_cut_cell_faces = .false.
@@ -469,10 +471,14 @@ contains
     ! Gradient: Iy x D1x + D1y x Ix  (column-major)
     call kron_eye_dense(ny, cD1x, nx, nx, kron_Iy_D1x)
     call kron_dense_dense(cD1y, ny, ny, cIx, nx, nx, kron_D1y_Ix)
-    call csr_add(kron_Iy_D1x, kron_D1y_Ix, grad_2d)
-
-    ! Cross-derivative: D1y x D1x  (column-major)
     call kron_dense_dense(cD1y, ny, ny, cD1x, nx, nx, kron_D1y_D1x)
+    if (aligned_walls) then
+      ! Restrict both sides of each stencil to preserve its adjoint symmetry.
+      call restrict_to_interior(kron_Iy_D1x, grid%cell_volume)
+      call restrict_to_interior(kron_D1y_Ix, grid%cell_volume)
+      call restrict_to_interior(kron_D1y_D1x, grid%cell_volume)
+    end if
+    call csr_add(kron_Iy_D1x, kron_D1y_Ix, grad_2d)
 
     ! Free intermediate Kronecker products (keep kron_Iy_D1x, kron_D1y_Ix
     ! for building kpterms_2d(12-15) and kron_Iy_D2x, kron_D2y_Ix for
@@ -636,6 +642,18 @@ contains
     deallocate(prof_P, prof_A, prof_gm12g2, prof_gp12g2)
 
   end subroutine confinementInitialization_2d
+
+  subroutine restrict_to_interior(op, volume)
+    type(csr_matrix), intent(inout) :: op
+    real(dp), intent(in) :: volume(:)
+    integer :: row, k
+
+    do row = 1, op%nrows
+      do k = op%rowptr(row), op%rowptr(row+1)-1
+        if (volume(row) == 0._dp .or. volume(op%colind(k)) == 0._dp) op%values(k) = 0._dp
+      end do
+    end do
+  end subroutine restrict_to_interior
 
   subroutine apply_aligned_walls(d2, volume)
     type(csr_matrix), intent(inout) :: d2

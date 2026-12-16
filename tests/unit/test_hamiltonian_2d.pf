@@ -699,6 +699,9 @@ contains
 
   @test
   subroutine test_aligned_polygon_dirichlet_mode()
+    type(simulation_config) :: cfg
+    type(csr_matrix) :: h
+    integer :: row, k, col
     type(spatial_grid) :: grid
     type(paramStruct) :: params(1)
     type(region_spec) :: regions(1)
@@ -730,6 +733,19 @@ contains
     call csr_spmv(terms(5),mode,action,cmplx(1,0,dp),cmplx(0,0,dp))
     @assertTrue(maxval(abs(action-energy*mode)) < 1.e-12_dp*energy)
     @assertTrue(all(abs(action) == 0._dp .or. grid%material_id > 0))
+    cfg%grid = grid
+    cfg%confinement = 'wire'
+    call ZB8bandGeneralized(h,0.01_dp,profile,terms,cfg)
+    do row=1,h%nrows
+      i = mod(row-1,49)+1
+      do k=h%rowptr(row),h%rowptr(row+1)-1
+        col = mod(h%colind(k)-1,49)+1
+        if (grid%material_id(i) /= grid%material_id(col)) then
+          @assertTrue(abs(h%values(k)) < 1.e-14_dp)
+        end if
+      end do
+    end do
+    call csr_free(h)
     do i=1,size(terms)
       call csr_free(terms(i))
     end do
