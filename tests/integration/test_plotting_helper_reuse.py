@@ -124,6 +124,18 @@ def test_shared_parser_and_plot_shape_adapters() -> None:
         assert len(all_parts) == 2
         assert np.allclose(all_k, [0.0, 0.1])
 
+        (output / "eigenvalues.dat").write_text("0 1\n0.01 2\n0.02 3\n")
+        path = output / "parts.dat"
+        indexed = "# k_index = 1\n1 0 0 0 0 0 0 0\n# k_index = 3\n0 1 0 0 0 0 0 0\n"
+        path.write_text(indexed)
+        all_k, all_parts = plots.parse_parts_all_k(output)
+        assert all_k == [0.0, 0.02]
+        assert [block[0].argmax() for block in all_parts] == [0, 1]
+        for invalid in (0, 1, 4):
+            path.write_text(indexed.replace("index = 3", f"index = {invalid}"))
+            with np.testing.assert_raises(ValueError):
+                plots.parse_parts_all_k(output)
+
 
 def test_plot_runner_is_labeled_adapter_to_shared_capture() -> None:
     plots = load_plotting_module()

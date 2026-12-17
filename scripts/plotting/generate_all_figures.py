@@ -441,7 +441,7 @@ def _band_legend_handles():
     )
 
 
-def parse_parts_all_k(output_dir: Path) -> Tuple[np.ndarray, List[float]]:
+def parse_parts_all_k(output_dir: Path) -> Tuple[List[float], List[np.ndarray]]:
     """
     Parse output/parts.dat returning ALL k-point blocks.
 
@@ -457,15 +457,28 @@ def parse_parts_all_k(output_dir: Path) -> Tuple[np.ndarray, List[float]]:
         raise FileNotFoundError(f"{path} not found")
 
     k_values: list[float] = []
-
-    with open(path) as f:
-        for line in f:
+    indices: list[int] = []
+    with path.open() as stream:
+        for line in stream:
             line = line.strip()
             if line.startswith("# k ="):
-                # Parse k value
-                k_val = float(line.split("=")[1].strip())
-                k_values.append(k_val)
-    return k_values, _parse_parts_blocks(path)
+                k_values.append(float(line.partition("=")[2]))
+            elif line.startswith("# k_index ="):
+                indices.append(int(line.partition("=")[2]))
+
+    blocks = _parse_parts_blocks(path)
+    if indices:
+        # QW output samples selected one-based rows of the full sweep.
+        if k_values or len(indices) != len(blocks):
+            raise ValueError(f"Inconsistent k-point headers in {path}")
+        grid, _ = parse_eigenvalues(output_dir)
+        previous = 0
+        for index in indices:
+            if not previous < index <= len(grid):
+                raise ValueError(f"Invalid k_index {index} in {path}")
+            k_values.append(float(grid[index - 1]))
+            previous = index
+    return k_values, blocks
 
 
 def parse_potential_profile(output_dir: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
