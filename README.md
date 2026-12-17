@@ -171,6 +171,11 @@ Confined runs also write `potential_profile.dat`. Energies are in eV, lengths in
 wave-vectors in Å⁻¹. See the [output reference](docs/reference/output-reference.md)
 for core file formats and units.
 
+For quantum-well sweeps, match each `# k_index = N` block in `parts.dat`
+to the **Nth data row** of `eigenvalues.dat` (counting from 1). Only points
+with saved eigenfunctions have band weights. A three-point sweep saves
+indices 1 and 3. Single-point and repeated `k0` runs write one unindexed block.
+
 Choose the executable and configuration section together:
 
 | Task | Executable | Configuration requirement | Canonical example |
