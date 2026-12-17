@@ -1,4 +1,4 @@
-# Release handoff · 15 December 2026
+# Release handoff · 17 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -50,8 +50,20 @@ comparison on the actual InAsW Hamiltonian.
 
 ### Hexagonal wire blocker
 
-Despite its name, `regression_wire_gaas_hexagon` samples an interior
-box with zero cut cells. The 4 December matrix audit found a 0.351021 eV
+As of `2dd5ece`, all four applications reject hexagonal wires with
+partially filled cells during semantic validation. The oblique wall
+still lacks a validated Dirichlet treatment. Geometry construction
+remains available for testing. Keep this guard until the spectrum
+converges on the full hexagon.
+
+Both focused tests passed. `validation_rejects_bad_configs` checks the
+specific rejection for a 17 × 13 GaAs grid. `regression_wire_gaas_hexagon`
+uses an interior box with zero cut cells and still runs. The quick
+baseline also passed all five cases on 17 December (`bulk_gaas_kx`,
+`gfactor_bulk_gaas_cb`, `bulk_gaas_optics`, `wire_gaas_full_5x5` and
+`topology_bhz_z2_topological`). Full hexagon coverage remains open.
+
+The 4 December matrix audit found a 0.351021 eV
 Hermiticity defect at Γ for the fully contained hexagon with 42 cut cells.
 The conduction kinetic term reproduced the defect. The independent
 quadratic finite-element reference for a 50 Å side with transverse
