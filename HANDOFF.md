@@ -48,6 +48,39 @@ tests use chain fixtures. Keep the QW cell open until a specified
 in-plane model and momentum domain support an independent invariant
 comparison on the actual InAsW Hamiltonian.
 
+### InAsW pairing convention at Γ
+
+The open question is whether `delta_0` represents uniform pairing of
+time-reversed QW states or a fixed real interband pairing tensor.
+[ADR 0007](docs/adr/0007-bdg-hole-block-canonical-convention.md) fixes the
+hole block. [ADR 0008](docs/adr/0008-bdg-p1-invariants.md) centralizes the
+real signs. Both candidate spectra have ±E symmetry, so that check alone
+cannot settle the physical choice.
+
+To reproduce the matrix comparison at `1154be2`, use the eight-point
+[InAsW fixture](tests/regression/configs/topology_dense_qw_bdg.toml).
+For the normal calculation omit the topology and BdG sections, add
+`[external_field]` with `type = "EF"` and `value = 0.001`, and call
+`simulation_setup_init` with `skip_sc=.true.`. Evaluate `ZB8bandQW` at
+Γ and zero magnetic field. Subtract 0.027 eV from the diagonal to form
+`h`. With Δ = 0.0005 eV, diagonalize `[[h, ΔP], [ΔP†, −conj(h)]]`.
+Lift each band matrix P with the eight-site identity. For the real
+case set `P(i, pairing_partner(i)) = pairing_sign(i)`. For the QW case
+set `P(kramers_partner(i), i) = qw_kramers_phase(i)` from
+[kramers_convention](src/physics/kramers_convention.f90). Other entries
+are zero.
+
+Uniform pairing of time-reversed partners predicts the sorted levels
+`±hypot(eigvalsh(h), Δ)`. The full gap is twice the smallest positive level.
+
+| Pairing matrix | Full gap (µeV) | Maximum level error vs uniform pairing (eV) |
+| --- | ---: | ---: |
+| Current real signs | 1004.743 | 1.0543e-5 |
+| QW time reversal | 1025.830 | 2.84e-14 |
+
+Keep the existing convention pending a physical derivation of the intended
+tensor in the confined basis. This comparison does not locate a phase boundary.
+
 ### Hexagonal wire blocker
 
 As of `2dd5ece`, all four applications reject hexagonal wires with
