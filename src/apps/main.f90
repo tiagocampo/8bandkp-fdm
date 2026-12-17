@@ -1082,7 +1082,7 @@ program kpfdm
       do k = 1, cfg%wave_vector%nsteps
         if (k == 1 .or. k == int(cfg%wave_vector%nsteps/2) .or. k == cfg%wave_vector%nsteps) then
           call writeEigenfunctions(N, iuu-il+1, eigv(:,1:iuu-il+1,min(k,qw_solve_count)), &
-            & k, cfg%grid%npoints(), cfg%z, .false.)
+            & k, cfg%grid%npoints(), cfg%z, .false., qw_sweep=(qw_solve_count > 1))
         end if
       end do
 

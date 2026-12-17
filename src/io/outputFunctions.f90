@@ -124,12 +124,14 @@ module outputFunctions
       close(unit)
     end subroutine write_bdg_spectral_status
 
-    subroutine writeEigenfunctions(N, evnum, A, k, fdstep, z, is_bulk, k_magnitude)
+    subroutine writeEigenfunctions(N, evnum, A, k, fdstep, z, is_bulk, k_magnitude, qw_sweep)
 
       integer, intent(in) :: N, evnum, k, fdstep
       real(kind=dp), intent(in) :: z(:)
       complex(kind=dp), intent(in), contiguous :: A(:,:)
       logical, intent(in) :: is_bulk
+      logical, optional, intent(in) :: qw_sweep
+      logical :: indexed_parts
       real(kind=dp), intent(in), optional :: k_magnitude  ! |k| for gnuplot header
 
       integer (kind=4) :: iounit, iounit2, ios
@@ -140,6 +142,8 @@ module outputFunctions
       real(kind=dp), allocatable :: eigv_abs(:,:)
       real(kind=dp), allocatable :: component(:)
 
+      indexed_parts = .false.
+      if (present(qw_sweep)) indexed_parts = qw_sweep
       kmag = 0.0_dp
       if (present(k_magnitude)) kmag = k_magnitude
 
@@ -214,7 +218,13 @@ module outputFunctions
         close(iounit2)
       else
         ! For quantum well, integrate over z
-        open(unit=iounit2, file=OUTPUT_DIR//'/parts.dat', status='replace', action='write')
+        ! Only sampled QW points have wavefunctions. Label their original indices.
+        if (indexed_parts .and. k > 1) then
+          open(unit=iounit2, file=OUTPUT_DIR//'/parts.dat', position='append', action='write')
+        else
+          open(unit=iounit2, file=OUTPUT_DIR//'/parts.dat', status='replace', action='write')
+        end if
+        if (indexed_parts) write(iounit2, '("# k_index = ",i0)') k
 
         do j = 1, evnum
           ! Initialize parts for this eigenstate
