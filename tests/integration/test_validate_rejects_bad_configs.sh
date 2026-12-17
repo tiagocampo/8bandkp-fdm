@@ -559,6 +559,43 @@ run_test "P11_hexagon_radius_nonpositive" "hexagon radius"
 cat > input.toml << 'EOF'
 confinement = "wire"
 FDorder = 2
+fd_step = 1
+which_band = 0
+band_idx = 1
+
+[wave_vector]
+mode = "kz"
+max = 0.01
+nsteps = 3
+
+[bands]
+num_cb = 4
+num_vb = 8
+
+[wire]
+nx = 17
+ny = 13
+dx = 7.0
+dy = 9.0
+
+[wire.geometry]
+shape = "hexagon"
+radius = 50.0
+
+[[region]]
+material = "GaAs"
+inner = 0.0
+outer = 50.0
+
+[solver]
+method = "DENSE"
+mode = "FULL"
+EOF
+run_test "hexagon_cut_cells" "hexagonal wire cut cells lack validated Dirichlet confinement"
+
+cat > input.toml << 'EOF'
+confinement = "wire"
+FDorder = 2
 [wire]
 nx = 5
 ny = 5

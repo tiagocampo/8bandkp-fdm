@@ -1384,6 +1384,16 @@ module definitions
 
     end select
 
+    ! A Hermitian matrix can still omit confinement at the oblique wall.
+    ! Keep geometry construction available for independent validation.
+    if (cfg%confinement == 'wire' .and. cfg%wire%geom%shape == 'hexagon') then
+      if (allocated(cfg%grid%cell_volume)) then
+        if (any(cfg%grid%cell_volume > 0._dp .and. cfg%grid%cell_volume < 1._dp - 1.e-12_dp)) then
+          error stop 'validate_semantic: hexagonal wire cut cells lack validated Dirichlet confinement'
+        end if
+      end if
+    end if
+
   end subroutine validate_semantic
 
   ! ------------------------------------------------------------------
