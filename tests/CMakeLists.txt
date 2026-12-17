@@ -1547,6 +1547,15 @@ add_test(
 )
 set_tests_properties(regression_dense_qw_zeeman_scale PROPERTIES LABELS "regression" TIMEOUT 120)
 
+add_test(
+    NAME regression_qw_field_splitting
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_qw_field_splitting.py
+        $<TARGET_FILE:topologicalAnalysis>
+        ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_dense_qw_bdg.toml
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+set_tests_properties(regression_qw_field_splitting PROPERTIES LABELS "regression" TIMEOUT 120)
+
 # Topological sweep mode regressions
 add_test(
     NAME regression_topology_sweep_bhz
