@@ -179,7 +179,8 @@ def main():
 
     try:
         # Validate against the exact overrides sent to the solver.
-        check_output(workdir / "output", tomllib.loads(text))
+        cfg = tomllib.loads(text)
+        check_output(workdir / "output", cfg)
     except (OSError, ValueError, KeyError) as exc:
         print(f"FAIL: invalid spectral artifacts: {exc}")
         return 1
@@ -207,9 +208,13 @@ def main():
     # --- Plots ----------------------------------------------------------
     out_dir = workdir / "plots"
     out_dir.mkdir(parents=True, exist_ok=True)
-    plot_bdg_ldos_topo(ldos_rows, out_dir / "bdg_ldos_wire_topological.png")
-    plot_bdg_ldos_nambu_topo(nambu_rows, out_dir / "bdg_ldos_nambu_wire_topological.png")
-    plot_bdg_spectral_topo(spectral_rows, out_dir / "bdg_spectral_AkE_wire_topological.png")
+    eta = cfg["topology"]["spectral_eta"]
+    step = ldos_rows[1][1] - ldos_rows[0][1]
+    resolution = (f"Lorentzian η = {eta * 1e6:g} µeV   ·   Energy step = {step * 1e6:g} µeV"
+                  "\nBroadening can merge two finite-energy peaks at zero.")
+    plot_bdg_ldos_topo(ldos_rows, out_dir / "bdg_ldos_wire_topological.png", resolution)
+    plot_bdg_ldos_nambu_topo(nambu_rows, out_dir / "bdg_ldos_nambu_wire_topological.png", resolution)
+    plot_bdg_spectral_topo(spectral_rows, out_dir / "bdg_spectral_AkE_wire_topological.png", resolution)
 
     # Diagnostic values only: these samples do not establish a Majorana gate.
     E = np.array([r[1] for r in ldos_rows])
@@ -237,7 +242,14 @@ def main():
     return 2
 
 
-def plot_bdg_ldos_topo(ldos_rows, out_path):
+def save_diagnostic(fig, out_path, resolution):
+    fig.text(0.5, -0.02, resolution, ha="center", va="top", fontsize=9, color="#374151")
+    fig.savefig(out_path, dpi=120, bbox_inches='tight')
+    plt.close(fig)
+    print(f"  wrote {out_path}")
+
+
+def plot_bdg_ldos_topo(ldos_rows, out_path, resolution):
     """Plot sampled BdG LDOS without asserting a physical phase."""
     E = np.array([r[1] for r in ldos_rows])
     L = np.array([r[2] for r in ldos_rows])
@@ -248,32 +260,29 @@ def plot_bdg_ldos_topo(ldos_rows, out_path):
     peak_far = float(L[far_mask].max()) if far_mask.any() else 0.0
 
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.plot(E_mev, L, '-', color='#d62728', linewidth=2,
+    ax.plot(E_mev, L, 'o-', color='#d62728', linewidth=2,
             label='BdG LDOS (integrated over wire sites)')
     ax.axvline(0.0, color='black', linestyle=':', alpha=0.5)
     ax.axvspan(-float(DELTA_0_EV * 1000.0), float(DELTA_0_EV * 1000.0),
                color='gray', alpha=0.10, label=f'grid reference +/- {DELTA_0_EV*1000:.2f} meV')
     label_color = '#d62728' if peak_zero > peak_far else 'gray'
-    label = 'sampled LDOS at zero energy'
-    ax.annotate(f'{label}\nLDOS(E=0) = {peak_zero:.3e}, LDOS_edge = {peak_far:.3e}',
+    ax.annotate(f'LDOS(E=0) = {peak_zero:.3e}\nOff-peak max = {peak_far:.3e}',
                 xy=(0.0, peak_zero),
-                xytext=(0.3, peak_zero + 0.15 * (peak_far - peak_zero)),
+                xytext=(0.62, 0.68), textcoords="axes fraction",
                 fontsize=9, color=label_color,
                 arrowprops=dict(arrowstyle='->', color=label_color, alpha=0.6))
     ax.set_xlabel('E (meV)')
     ax.set_ylabel('LDOS (1/eV)')
     ax.set_title(
         'BdG LDOS -- InAs/GaAs core/shell, '
-        f'B = {B_TOPO_TESLA:.1f} T (Issue 11 fix1)'
+        f'B = {B_TOPO_TESLA:.1f} T'
     )
     ax.legend(loc='upper right', fontsize=8)
     ax.grid(True, alpha=0.3)
-    fig.savefig(out_path, dpi=120, bbox_inches='tight')
-    plt.close(fig)
-    print(f"  wrote {out_path}")
+    save_diagnostic(fig, out_path, resolution)
 
 
-def plot_bdg_ldos_nambu_topo(nambu_rows, out_path):
+def plot_bdg_ldos_nambu_topo(nambu_rows, out_path, resolution):
     """Plot Nambu-resolved LDOS and the aligned block difference."""
     r = np.array([row[0] for row in nambu_rows])
     le = np.array([row[1] for row in nambu_rows])
@@ -303,7 +312,7 @@ def plot_bdg_ldos_nambu_topo(nambu_rows, out_path):
     ax1.set_ylabel('LDOS at E=0 (1/eV)')
     ax1.set_title(
         'Nambu-resolved BdG LDOS at E=0 -- '
-        f'InAs/GaAs wire, B = {B_TOPO_TESLA:.1f} T (Issue 11 fix1)'
+        f'InAs/GaAs wire, B = {B_TOPO_TESLA:.1f} T'
     )
     ax1.legend(loc='upper right', fontsize=8)
     ax1.grid(True, alpha=0.3)
@@ -319,12 +328,10 @@ def plot_bdg_ldos_nambu_topo(nambu_rows, out_path):
     ax2.grid(True, alpha=0.3)
 
     fig.tight_layout()
-    fig.savefig(out_path, dpi=120, bbox_inches='tight')
-    plt.close(fig)
-    print(f"  wrote {out_path}")
+    save_diagnostic(fig, out_path, resolution)
 
 
-def plot_bdg_spectral_topo(spectral_rows, out_path):
+def plot_bdg_spectral_topo(spectral_rows, out_path, resolution):
     """Plot: BdG spectral function A(kz=0, E) on the topological wire.
 
     Single-kz slice (nK=1) so the k-axis is degenerate; we render a
@@ -341,27 +348,25 @@ def plot_bdg_spectral_topo(spectral_rows, out_path):
     a_edge = float(A_arr[far_mask].max()) if far_mask.any() else 0.0
 
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.plot(E_mev, A_arr, '-', color='#2ca02c', linewidth=2,
+    ax.plot(E_mev, A_arr, 'o-', color='#2ca02c', linewidth=2,
             label='A(kz=0, E)')
     ax.axvline(0.0, color='black', linestyle=':', alpha=0.5)
     ax.axvspan(-float(DELTA_0_EV * 1000.0), float(DELTA_0_EV * 1000.0),
                color='gray', alpha=0.10, label=f'grid reference +/- {DELTA_0_EV*1000:.2f} meV')
-    ax.annotate(f'A(E=0) = {a_zero:.3e}, sampled A_edge = {a_edge:.3e}',
+    ax.annotate(f'A(E=0) = {a_zero:.3e}\nOff-peak max = {a_edge:.3e}',
                 xy=(0.0, a_zero),
-                xytext=(0.35, a_zero + 0.15 * (a_edge - a_zero)),
+                xytext=(0.62, 0.68), textcoords="axes fraction",
                 fontsize=9, color='#2ca02c',
                 arrowprops=dict(arrowstyle='->', color='#2ca02c', alpha=0.6))
     ax.set_xlabel('E (meV)')
     ax.set_ylabel('A(kz=0, E) (1/eV)')
     ax.set_title(
         'BdG spectral function A(kz=0, E) -- '
-        f'InAs/GaAs wire, B = {B_TOPO_TESLA:.1f} T (Issue 11 fix1)'
+        f'InAs/GaAs wire, B = {B_TOPO_TESLA:.1f} T'
     )
     ax.legend(loc='upper right', fontsize=8)
     ax.grid(True, alpha=0.3)
-    fig.savefig(out_path, dpi=120, bbox_inches='tight')
-    plt.close(fig)
-    print(f"  wrote {out_path}")
+    save_diagnostic(fig, out_path, resolution)
 
 
 if __name__ == "__main__":

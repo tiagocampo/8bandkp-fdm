@@ -204,6 +204,8 @@ spectral_E_max = 0.001
             with patch.object(target, 'SPECTRAL_NE', 3):
                 self.assertEqual(target.main(), 2)
                 plot.assert_called_once()
+                self.assertIn("η = 100 µeV", plot.call_args.args[-1])
+                self.assertIn("Energy step = 1000 µeV", plot.call_args.args[-1])
                 plot.reset_mock()
                 nambu = out / 'bdg_ldos_nambu.dat'
                 nambu.write_text('\n'.join(nambu.read_text().splitlines()[:-2]))
