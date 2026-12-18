@@ -15,6 +15,7 @@ import re
 import sys
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 
 # --- Plot generation (Issue 11 fix1) ---------------------------------------
@@ -22,6 +23,8 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
+
+from verify_bdg_spectral import check_output
 
 EXE = str(Path(sys.argv[1]).resolve())
 CONFIG = Path(sys.argv[2])
@@ -174,16 +177,11 @@ def main():
     text = override_toml(config_text, B_TOPO_TESLA)
     workdir = run(text, "bdq_spectral_topo")
 
-    status_path = workdir / "output" / "bdg_spectral_status.dat"
     try:
-        status = status_path.read_text().splitlines()
-        if len(status) != 3 or status[0] != 'complete' or status[1] != 'nk = 1':
-            raise ValueError('execution did not complete a single-k slice')
-        index, kz = status[2].split()
-        if index != '1' or float(kz) != 0.0:
-            raise ValueError('expected the kz=0 slice')
-    except (OSError, ValueError) as exc:
-        print(f'FAIL: invalid BdG execution status: {exc}')
+        # Validate against the exact overrides sent to the solver.
+        check_output(workdir / "output", tomllib.loads(text))
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"FAIL: invalid spectral artifacts: {exc}")
         return 1
 
     ldos_path = workdir / "output" / "bdg_ldos.dat"

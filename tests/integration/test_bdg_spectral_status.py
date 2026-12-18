@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch, Mock
 
 path = Path(__file__).with_name('verify_bdg_spectral_topological.py')
-with patch.object(sys, 'argv', [str(path), '/unused/executable', '/unused/config']):
+with patch.object(sys, 'path', [str(path.parent), *sys.path]), patch.object(sys, 'argv', [str(path), '/unused/executable', '/unused/config']):
     spec = importlib.util.spec_from_file_location('bdg_spectral_status_target', path)
     target = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(target)
@@ -191,31 +191,33 @@ spectral_E_max = 0.001
                 target.read_3col(path)
 
     def test_plottable_data_without_physical_certificate_is_inconclusive(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = root / 'input.toml'
-            cfg.write_text('[bdg]\nB_vec = [0, 0, 0]\nmu = 0.25\n[topology]\nmode = "bdq_spectral"\n')
-            out = root / 'output'
-            out.mkdir()
-            (out / 'bdg_ldos.dat').write_text('1 -0.001 1\n1 0 1\n1 0.001 1\n')
-            (out / 'bdg_ldos_nambu.dat').write_text('1 1 0\n2 1 0\n3 0 1\n4 0 1\n')
-            (out / 'bdg_spectral.dat').write_text('1 0 1 -0.001 1\n1 0 2 0 1\n1 0 3 0.001 1\n')
-            (out / 'bdg_spectral_status.dat').write_text('complete\nnk = 1\n1 0.0\n')
-            output = io.StringIO()
-            with patch.object(target, 'CONFIG', cfg), patch.object(target, 'run', return_value=root), \
-                 patch.object(target, 'plot_bdg_ldos_topo'), patch.object(target, 'plot_bdg_ldos_nambu_topo'), \
-                 patch.object(target, 'plot_bdg_spectral_topo'), contextlib.redirect_stdout(output):
-                status = target.main()
-            self.assertEqual(status, 2)
-            self.assertIn('INCONCLUSIVE', output.getvalue())
-            self.assertNotIn('0.6601', output.getvalue())
-            self.assertNotIn('PASS:', output.getvalue())
+        out = self.stage()
+        self.cfg.write_text(self.cfg.read_text().replace('[bdg]', '[bdg]\nB_vec = [0, 0, 0]')
+                            .replace('[topology]', '[topology]\nmode = "bdq_spectral"'))
+        output = io.StringIO()
+        with patch.object(target, 'CONFIG', self.cfg), patch.object(target, 'run', return_value=self.root), \
+             patch.object(target, 'plot_bdg_ldos_topo') as plot, patch.object(target, 'plot_bdg_ldos_nambu_topo'), \
+             patch.object(target, 'plot_bdg_spectral_topo'), contextlib.redirect_stdout(output):
+            # Three consistent rows are incomplete for the eleven-point override.
+            self.assertEqual(target.main(), 1)
+            plot.assert_not_called()
+            with patch.object(target, 'SPECTRAL_NE', 3):
+                self.assertEqual(target.main(), 2)
+                plot.assert_called_once()
+                plot.reset_mock()
+                nambu = out / 'bdg_ldos_nambu.dat'
+                nambu.write_text('\n'.join(nambu.read_text().splitlines()[:-2]))
+                self.assertEqual(target.main(), 1)
+                plot.assert_not_called()
+        self.assertIn('INCONCLUSIVE', output.getvalue())
+        self.assertNotIn('0.6601', output.getvalue())
+        self.assertNotIn('PASS:', output.getvalue())
 
     def test_incomplete_execution_is_not_plotted(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             cfg = root / 'input.toml'
-            cfg.write_text('[bdg]\nB_vec = [0, 0, 0]\n[topology]\nmode = "x"\n')
+            cfg.write_text('[wire]\nnx = 1\nny = 1\n[bdg]\nB_vec = [0, 0, 0]\n[topology]\nmode = "x"\n')
             out = root / 'output'
             out.mkdir()
             (out / 'bdg_spectral_status.dat').write_text('in_progress\n')
@@ -230,21 +232,16 @@ spectral_E_max = 0.001
                 plot.assert_not_called()
 
     def test_main_rejects_mismatched_grid_before_plotting(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cfg = root / 'input.toml'
-            cfg.write_text('[bdg]\nB_vec = [0, 0, 0]\n[topology]\nmode = "x"\n')
-            out = root / 'output'
-            out.mkdir()
-            (out / 'bdg_ldos.dat').write_text('1 -0.001 1\n1 0 1\n1 0.001 1\n')
-            (out / 'bdg_ldos_nambu.dat').write_text('1 1 0\n2 1 0\n3 0 1\n4 0 1\n')
-            (out / 'bdg_spectral.dat').write_text('1 0 1 -0.001 1\n1 0 2 0.0001 1\n1 0 3 0.001 1\n')
-            (out / 'bdg_spectral_status.dat').write_text('complete\nnk = 1\n1 0.0\n')
-            with patch.object(target, 'CONFIG', cfg), patch.object(target, 'run', return_value=root), \
-                 patch.object(target, 'plot_bdg_ldos_topo') as plot:
-                self.assertEqual(target.main(), 1)
-                plot.assert_not_called()
-                self.assertFalse((root / 'plots').exists())
+        out = self.stage()
+        self.cfg.write_text(self.cfg.read_text().replace('[bdg]', '[bdg]\nB_vec = [0, 0, 0]')
+                            .replace('[topology]', '[topology]\nmode = "bdq_spectral"'))
+        spectral = out / 'bdg_spectral.dat'
+        spectral.write_text(spectral.read_text().replace(' 2 0 1', ' 2 0.0001 1'))
+        with patch.object(target, 'CONFIG', self.cfg), patch.object(target, 'run', return_value=self.root), \
+             patch.object(target, 'SPECTRAL_NE', 3), patch.object(target, 'plot_bdg_ldos_topo') as plot:
+            self.assertEqual(target.main(), 1)
+            plot.assert_not_called()
+            self.assertFalse((self.root / 'plots').exists())
 
 
 if __name__ == '__main__':
