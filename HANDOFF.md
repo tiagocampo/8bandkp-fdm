@@ -1,4 +1,4 @@
-# Release handoff · 17 December 2026
+# Release handoff · 18 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -305,6 +305,17 @@ These results cannot be combined into a release verdict.
   even for valid plots and 1 for invalid files. Its three InAs coverage
   requirements remain unmet until physical evidence is available.
   Passing GaAs or InAsW artifact tests cannot satisfy these requirements.
+- **Why the InAs/GaAs peak at zero energy is inconclusive.** At
+  `32b5de3`, the spectral test at 5.6 T and kz = 0 sampled 11 energies
+  spaced 200 µeV apart with Lorentzian width η = 100 µeV. The independent
+  full gap of 97.292 µeV above places the nearest pair at ±a, where
+  a = 48.646 µeV. With the [solver normalization](src/physics/spectral_bdg_wire.f90),
+  the pair contributes `2η / (π(a² + η²))` at zero. Using eV throughout
+  gives 5147.966 eV⁻¹, or 99.947% of the measured 5150.719 eV⁻¹ in
+  `bdg_ldos.dat`. The two equal Lorentzians have a central maximum when
+  a < η/√3 (57.735 µeV here). Broadening therefore explains the peak
+  even with a finite gap. This single momentum provides no evidence of
+  localization at the ends of the wire.
 - The [historical optical archive](docs/lecture/evidence/qw-optical-certificate-artifacts/README.md)
   lacks eight outputs. A new QW optical certificate run passed, but cannot
   replace missing historical hashes. Absolute normalization, finite-grid
