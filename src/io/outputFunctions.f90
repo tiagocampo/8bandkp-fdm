@@ -944,8 +944,8 @@ module outputFunctions
       else
         write(iounit, '(A)') '# Z2 phase diagram'
         if (trim(cfg%topo%sweep_model) == 'wire_bdg') then
-          write(iounit, '(A)') '# z2 semantics: {-1,+1,0} = Pfaffian native ' // &
-            & '(topological, trivial, closure)'
+          write(iounit, '(A)') '# z2 semantics: -1 = topological, +1 = trivial, 0 = indeterminate'
+          write(iounit, '(A)') '# Zero may reflect Pfaffian disagreement or a vanishing signal. Check the sampled gap separately.'
         else if (trim(cfg%topo%sweep_model) == 'qw_fukane') then
           write(iounit, '(A)') '# z2 semantics: {0,1} = QW Fu-Kane parity (normal-state bands)'
         else

@@ -8,7 +8,11 @@ import sys
 
 def _read_rows(path):
     rows = []
-    for line in path.read_text().splitlines():
+    lines = path.read_text().splitlines()
+    legends = [line for line in lines if line.startswith("# z2 semantics:")]
+    if len(legends) != 1 or "0 = indeterminate" not in legends[0]:
+        raise AssertionError(f"{path}: zero must be labeled indeterminate")
+    for line in lines:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         parts = line.split()
