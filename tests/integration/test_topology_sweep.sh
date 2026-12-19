@@ -51,6 +51,17 @@ awk '$1 !~ /^#/ && NF >= 4 {if ($4+0 < 0.0) bad=1} END{exit bad ? 1 : 0}' \
 
 if [[ "$EXPECTED_MODEL" == qw_fukane ]]; then
     grep -Fq 'QW Fu-Kane parity' output/z2_phase_diagram.dat
+    # Compare at the precision of the phase diagram (ES16.8).
+    awk '
+        NR == FNR && !/^#/ && NF >= 4 {if (!n++ || $4 < low) low = $4; next}
+        /^# Sampled min gap [(]eV[)]:/ {gap = $NF; seen++}
+        /^# (Z2 invariant:|Chern number:|Min gap |Majorana |Hall |Conductance |Edge )/ {bad = 1}
+        END {exit !(n && seen == 1 && !bad && sprintf("%.8e", gap) == sprintf("%.8e", low))}
+    ' output/z2_phase_diagram.dat output/topology_result.dat || {
+        echo "FAIL: QW summary must report the sampled minimum without unrelated scalar results"
+        cat output/topology_result.dat
+        exit 1
+    }
     mkdir -p asymmetric/output
     cd asymmetric
     cp "$CONFIG" input.toml

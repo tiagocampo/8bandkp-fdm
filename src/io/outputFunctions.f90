@@ -694,7 +694,10 @@ module outputFunctions
       end if
       write(iounit, '(A)') '# Topological Analysis Results'
       write(iounit, '(A,A)') '# mode: ', trim(cfg%topo%mode)
-      if (cfg%topo%sweep_model == 'wire_bdg' .and. cfg%bdg%nk_par <= 1 .and. allocated(topo_result%gap_map)) then
+      if (cfg%topo%sweep_model == 'qw_fukane' .and. allocated(topo_result%gap_map)) then
+        write(iounit, '(A)') '# QW Fu-Kane parity by grid point: ' // trim(cfg%topo%phase_diagram_file)
+        write(iounit, '(A,ES24.16)') '# Sampled min gap (eV): ', minval(topo_result%gap_map)
+      else if (cfg%topo%sweep_model == 'wire_bdg' .and. cfg%bdg%nk_par <= 1 .and. allocated(topo_result%gap_map)) then
         ! Only the sampled gap is a measured sweep observable here.
         write(iounit, '(A)') '# Z2 invariant: undetermined (fixed-kz projection)'
         write(iounit, '(A,ES24.16)') '# Sampled min gap (eV): ', minval(topo_result%gap_map)
