@@ -261,6 +261,13 @@ These results cannot be combined into a release verdict.
   gives 0.636095 eV at Γ and 0.640642 eV at both endpoints. Neither
   reproduces μ = 0.637928 eV in the current build. This excludes a
   one-step indexing shift alone here, without reconstructing the old build.
+  At `7c7e9af`, the only tracked occurrence of `0.637928` was the input
+  fixture. The historical FEAST path (`src/math/eigensolver.f90`, lines
+  298–324) marked iteration exhaustion (`info=2`) as converged and
+  discarded the residuals. The wire driver (`src/apps/main.f90`, lines
+  349–374) also allowed unconverged output with enough eigenvalues.
+  No archived residual was found to certify the original pair. This
+  does not establish which solver status the calibration run returned.
   The merged fixture in `720ba28`
   explicitly set kz = 0. Its 0.05–2.0 meV interval used Bz = 6 T and
   diagonal conduction shifts ±g μB |B|. Commit `782ac03` switched to Bx.
