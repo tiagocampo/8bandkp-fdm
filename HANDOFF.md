@@ -250,7 +250,14 @@ These results cannot be combined into a release verdict.
   g = 2). Calibration commit `7c7e9af` attributes μ to the InAs
   conduction ground state from `bandStructure`. The current fixture
   retains the 21 × 21 grid, 3 Å spacing and 50 × 50 Å rectangle.
-  The original calibration omitted kz. The merged fixture in `720ba28`
+  At `7c7e9af`, the wire BdG calls in `main_topology.f90` passed kz = 0
+  explicitly. The normal-state fixture requested 21 points from 0 to
+  0.1 Å⁻¹ (`main.f90`, step 0.005 Å⁻¹). Repeating the normal FEAST
+  control below with wave-vector mode `kz`, max 0.005 and three steps
+  gives 0.636095 eV at Γ and 0.640642 eV at both endpoints. Neither
+  reproduces μ = 0.637928 eV in the current build. This excludes a
+  one-step indexing shift alone here, without reconstructing the old build.
+  The merged fixture in `720ba28`
   explicitly set kz = 0. Its 0.05–2.0 meV interval used Bz = 6 T and
   diagonal conduction shifts ±g μB |B|. Commit `782ac03` switched to Bx.
   The current vector operator uses −g μB **B**·**σ** / 2. Neither field
