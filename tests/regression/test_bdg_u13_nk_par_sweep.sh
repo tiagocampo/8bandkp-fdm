@@ -67,5 +67,11 @@ field, mu, sign, gap = map(float, rows[0])
 if (field != 0 or mu != 0.6492 or sign not in (-1, 0, 1)
         or not isclose(gap, min(expected), abs_tol=1e-8)):
     raise SystemExit(f"FAIL: unexpected sampled minimum: {rows[0]}")
+summary = Path("output/topology_result.dat").read_text().splitlines()
+minima = [float(line.split()[-1]) for line in summary if line.startswith("# Sampled min gap (eV):")]
+if len(minima) != 1 or not isclose(minima[0], gap, rel_tol=5e-9, abs_tol=1e-14):
+    raise SystemExit("FAIL: wire summary disagrees with sampled gap map")
+if any(line.startswith(("# Z2 invariant:", "# Min gap ", "# Chern number:")) for line in summary):
+    raise SystemExit("FAIL: wire sweep reported unrelated scalar results")
 print("PASS: four complete spectra, minimum at Gamma and explicit FEAST rejection")
 PY
