@@ -49,8 +49,7 @@ awk '$1 !~ /^#/ && NF >= 4 {if ($4+0 < 0.0) bad=1} END{exit bad ? 1 : 0}' \
     exit 1
 }
 
-if [[ "$EXPECTED_MODEL" == qw_fukane ]]; then
-    grep -Fq 'QW Fu-Kane parity' output/z2_phase_diagram.dat
+check_summary() {
     # Compare at the precision of the phase diagram (ES16.8).
     awk '
         NR == FNR && !/^#/ && NF >= 4 {if (!n++ || $4 < low) low = $4; next}
@@ -58,10 +57,24 @@ if [[ "$EXPECTED_MODEL" == qw_fukane ]]; then
         /^# (Z2 invariant:|Chern number:|Min gap |Majorana |Hall |Conductance |Edge )/ {bad = 1}
         END {exit !(n && seen == 1 && !bad && sprintf("%.8e", gap) == sprintf("%.8e", low))}
     ' output/z2_phase_diagram.dat output/topology_result.dat || {
-        echo "FAIL: QW summary must report the sampled minimum without unrelated scalar results"
+        echo "FAIL: $EXPECTED_MODEL summary must report the sampled minimum without unrelated scalar results"
         cat output/topology_result.dat
         exit 1
     }
+}
+check_summary
+
+if [[ "$EXPECTED_MODEL" == bhz_analytic ]]; then
+    grep -Fq 'BHZ heuristic by grid point' output/topology_result.dat
+    # The original grid includes a zero gap, which masks a default zero.
+    mkdir -p shifted/output
+    cd shifted
+    sed 's/^gap_sweep_B_min = .*/gap_sweep_B_min = 0.0/' "$CONFIG" > input.toml
+    "$EXE" > test_output.log 2>&1
+    check_summary
+    awk '/^# Sampled min gap / {ok = ($NF > 0)} END {exit !ok}' output/topology_result.dat
+elif [[ "$EXPECTED_MODEL" == qw_fukane ]]; then
+    grep -Fq 'QW Fu-Kane parity' output/z2_phase_diagram.dat
     mkdir -p asymmetric/output
     cd asymmetric
     cp "$CONFIG" input.toml
