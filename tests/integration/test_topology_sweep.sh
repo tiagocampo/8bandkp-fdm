@@ -49,4 +49,23 @@ awk '$1 !~ /^#/ && NF >= 4 {if ($4+0 < 0.0) bad=1} END{exit bad ? 1 : 0}' \
     exit 1
 }
 
+if [[ "$EXPECTED_MODEL" == qw_fukane ]]; then
+    grep -Fq 'QW Fu-Kane parity' output/z2_phase_diagram.dat
+    mkdir -p asymmetric/output
+    cd asymmetric
+    cp "$CONFIG" input.toml
+    printf '\n[external_field]\ntype = "EF"\nvalue = 0.0001\n' >> input.toml
+    if "$EXE" > test_output.log 2>&1; then
+        echo "FAIL: asymmetric well accepted for Fu-Kane parity"
+        exit 1
+    fi
+    grep -Fq 'requires an inversion-symmetric profile' test_output.log
+    for file in z2_phase_diagram.dat z2_transitions.dat topology_result.dat; do
+        if [[ -e "output/$file" ]]; then
+            echo "FAIL: invalid sweep published $file"
+            exit 1
+        fi
+    done
+fi
+
 echo "PASS: topology sweep regression (${EXPECTED_MODEL})"

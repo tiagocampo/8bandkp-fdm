@@ -1451,10 +1451,10 @@ contains
         call compute_z2_fukane_qw_result(cfg_local, profile_in, kpterms_in, n_occ, &
           & z2_val, min_gap, z2_status)
         if (z2_status /= 0) then
-          print *, 'WARNING: QW Fu-Kane sweep failed at B=', B_val, ' mu=', mu_val, &
+          print *, 'ERROR: QW Fu-Kane sweep failed at B=', B_val, ' mu=', mu_val, &
             & ' status=', z2_status
-          z2_val = 0
-          min_gap = huge(1.0_dp)
+          if (z2_status == 2) error stop 'QW Fu-Kane sweep requires an inversion-symmetric profile'
+          error stop 'QW Fu-Kane sweep failed before phase classification'
         end if
 
         z2_map(iMu, iB) = z2_val

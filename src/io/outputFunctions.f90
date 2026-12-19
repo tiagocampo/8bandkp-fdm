@@ -936,6 +936,8 @@ module outputFunctions
         if (trim(cfg%topo%sweep_model) == 'wire_bdg') then
           write(iounit, '(A)') '# z2 semantics: {-1,+1,0} = Pfaffian native ' // &
             & '(topological, trivial, closure)'
+        else if (trim(cfg%topo%sweep_model) == 'qw_fukane') then
+          write(iounit, '(A)') '# z2 semantics: {0,1} = QW Fu-Kane parity (normal-state bands)'
         else
           write(iounit, '(A)') '# z2 semantics: {0,1} = heuristic ' // &
             & '(trivial, topological) per compute_z2_gap_bhz_heuristic'
