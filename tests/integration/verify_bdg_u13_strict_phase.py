@@ -5,6 +5,7 @@ from pathlib import Path
 import math
 import re
 import sys
+import tomllib
 
 
 def _read_rows(path):
@@ -52,21 +53,46 @@ def _read_witness(path):
     return rows
 
 
+def _check_grid(cfg, rows, witnesses):
+    nb = cfg.get("gap_sweep_nB", 20)
+    nmu = cfg.get("gap_sweep_nMu", 20)
+    if any(type(n) is not int or n < 1 for n in (nb, nmu)):
+        raise ValueError("invalid sweep dimensions")
+    if len(rows) != nb * nmu or len(witnesses) != nb:
+        raise ValueError(f"expected {nb * nmu} map rows and {nb} witnesses, "
+                         f"got {len(rows)} and {len(witnesses)}")
+
+    b0 = cfg.get("gap_sweep_B_min", 0.0)
+    db = cfg.get("gap_sweep_B_max", 1.0) - b0
+    mu0 = cfg.get("gap_sweep_mu_min", 0.0)
+    dmu = cfg.get("gap_sweep_mu_max", 0.01) - mu0
+    # Match the two Fortran writers' arithmetic order and ES16.8 precision.
+    step = db / max(1, nb - 1)
+    for i, (field, _, _) in enumerate(witnesses):
+        if field != float(f"{b0 + i * step:.8e}"):
+            raise ValueError(f"wrong witness field at index {i + 1}: {field}")
+        expected_b = float(f"{b0 + i * db / max(1, nb - 1):.8e}")
+        for j in range(nmu):
+            expected_mu = float(f"{mu0 + j * dmu / max(1, nmu - 1):.8e}")
+            index = i * nmu + j
+            if rows[index][:2] != (expected_b, expected_mu):
+                raise ValueError(f"wrong (B, mu) at map row {index + 1}: {rows[index][:2]}")
+
+
 def main():
     if len(sys.argv) != 4:
         print("usage: verify_bdg_u13_strict_phase.py PHASE CONFIG WITNESS")
         return 2
 
     phase_path, config_path, witness_path = map(Path, sys.argv[1:])
-    config = config_path.read_text()
-    match = re.search(r"^\s*nk_par\s*=\s*(\d+)\s*$", config, flags=re.MULTILINE)
-    if match is None or int(match.group(1)) <= 1:
-        print("FAIL: U13 phase fixture must configure nk_par > 1")
-        return 1
-
     try:
+        config = tomllib.loads(config_path.read_text())
+        if config["bdg"].get("nk_par", 1) <= 1:
+            raise ValueError("U13 phase fixture must configure nk_par > 1")
         rows = _read_rows(phase_path)
-    except (OSError, ValueError, AssertionError) as exc:
+        witness_rows = _read_witness(witness_path)
+        _check_grid(config["topology"], rows, witness_rows)
+    except (OSError, ValueError, AssertionError, KeyError, TypeError) as exc:
         print(f"FAIL: {exc}")
         return 1
     if not rows:
@@ -77,11 +103,6 @@ def main():
     if len(rows) > 1 and (-1 not in z2_values or not ({0, 1} & z2_values)):
         print(f"WARN: strict z2 column has values: {sorted(z2_values)}")
 
-    try:
-        witness_rows = _read_witness(witness_path)
-    except (OSError, ValueError) as exc:
-        print(f"FAIL: {exc}")
-        return 1
     reasons = {reason for _, _, reason in witness_rows}
     print(
         f"PASS: strict U13 phase rows={len(rows)} z2={sorted(z2_values)} "

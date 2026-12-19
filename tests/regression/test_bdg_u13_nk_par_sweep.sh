@@ -69,6 +69,29 @@ for row in "truncated" "B=1 |Pf|=-1 reason=0" "B=1 |Pf|=1e999 reason=0" \
   fi
 done
 
+# Validate coordinates against the requested sweep, even if both files
+# omit the same field or have the correct number of rows.
+expect_grid_failure() {
+  local message=$1
+  shift
+  if python3 "$HERE/../integration/verify_bdg_u13_strict_phase.py" "$@" > invalid.log 2>&1 ||
+      ! grep -Fq "FAIL: $message" invalid.log; then
+    cat invalid.log
+    echo "FAIL: expected $message"
+    exit 1
+  fi
+}
+map_file=output/z2_phase_diagram.dat
+witness_file=output/wire_slim_pfaffian_witness.dat
+sed 's/^B=[^ ]*/B=1/' "$witness_file" > shifted.dat
+expect_grid_failure "wrong witness field" "$map_file" "$CONFIG" shifted.dat
+sed 's/^gap_sweep_nB = 1$/gap_sweep_nB = 2/' "$CONFIG" > two-fields.toml
+expect_grid_failure "expected 2 map rows" "$map_file" two-fields.toml "$witness_file"
+for col in 1 2; do
+  awk -v col="$col" '!/^#/ && NF { $col = 1 } {print}' "$map_file" > shifted.dat
+  expect_grid_failure "wrong (B, mu)" shifted.dat "$CONFIG" "$witness_file"
+done
+
 python3 - <<'PY'
 from math import isclose
 from pathlib import Path
