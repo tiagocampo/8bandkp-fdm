@@ -247,8 +247,12 @@ These results cannot be combined into a release verdict.
   In the dense QW path, `run_bdg_qw` passes `[bdg].kz` as in-plane kx
   to `build_bdg_hamiltonian_qw`. Both QW BdG fixtures set it to zero,
   use a single symmetric layer and omit `[external_field]`. They cannot
-  probe a term linear in kx at that point. A finite-k control with a
-  tilted profile can test spin splitting before any phase comparison.
+  probe a term linear in kx at that point. The separate
+  `regression_qw_field_splitting` varies momentum and electric field in
+  temporary copies of the dense fixture. With the mean potential offset
+  removed, the first positive doublet splits by 11.68008 µeV at
+  |kx| = 0.003 Å⁻¹ and |E| = 0.0001 V/Å. The test checks both signs of
+  each input at zero magnetic field. It does not locate a phase boundary.
   Keep the QW cell uncovered pending a QW-specific phase comparison.
 - `regression_topology_rashba_phase` reported four eigenvalues and a
   2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,

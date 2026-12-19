@@ -29,7 +29,13 @@ def spectrum(exe, template, k, field):
         proc, output = run_executable_capture(exe, path, work, timeout=15)
         if proc.returncode:
             raise RuntimeError(f"{k=} {field=}: {proc.stdout} {proc.stderr}")
-        levels = np.sort(np.loadtxt(Path(output) / "bdg_eigenvalues.dat", usecols=1))
+        data = Path(output) / "bdg_eigenvalues.dat"
+        with data.open() as stream:
+            next(stream)
+            momentum = next(stream).strip()
+        if not momentum.startswith("# k_par (1/A) =") or float(momentum.split("=")[1]) != k:
+            raise ValueError(f"Expected {k=}, got {momentum}")
+        levels = np.sort(np.loadtxt(data, usecols=1))
     if levels.shape != (128,) or not np.isfinite(levels).all() or levels[64] <= 0:
         raise ValueError(f"Invalid spectrum for {k=} {field=}")
     np.testing.assert_allclose(levels, -levels[::-1], atol=1e-8, rtol=0)
@@ -37,15 +43,27 @@ def spectrum(exe, template, k, field):
 
 
 def main(exe, template):
-    for k in (0.0, 0.01):
-        zero, plus, minus = [spectrum(exe, template, k, f) for f in (0, 0.001, -0.001)]
+    # First positive doublet in topology_dense_qw_bdg.toml, centered potential.
+    # kx (1/A), electric field (V/A), reference splitting (eV), tolerance (eV).
+    gamma = spectrum(exe, template, 0.0, 0.0)
+    for k, field, expected, tol in (
+        (0.0, 0.001, 0.0, 1e-9),
+        (0.01, 0.001, 360.063e-6, 1e-6),
+        (0.0, 0.0001, 0.0, 1e-9),
+        (0.003, 0.0001, 11.68008e-6, 1e-9),
+    ):
+        zero = gamma if k == 0 else spectrum(exe, template, k, 0.0)
+        plus = spectrum(exe, template, k, field)
+        minus = spectrum(exe, template, k, -field)
         np.testing.assert_allclose(plus, minus, atol=1e-9, rtol=0)
         np.testing.assert_allclose(zero[::2], zero[1::2], atol=1e-9, rtol=0)
         if k == 0:
             np.testing.assert_allclose(plus[::2], plus[1::2], atol=1e-9, rtol=0)
         else:
-            # First positive doublet in the fixed eight-point InAsW fixture.
-            np.testing.assert_allclose(plus[65] - plus[64], 360.063e-6, atol=1e-6, rtol=0)
+            for f, levels in ((0, zero), (field, plus), (-field, minus)):
+                reversed_k = spectrum(exe, template, -k, f)
+                np.testing.assert_allclose(levels, reversed_k, atol=1e-9, rtol=0)
+            np.testing.assert_allclose(plus[65] - plus[64], expected, atol=tol, rtol=0)
 
 
 if __name__ == "__main__":
