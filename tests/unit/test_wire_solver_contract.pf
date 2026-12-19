@@ -5,7 +5,7 @@ module test_wire_solver_contract
   use sparse_matrices, only: csr_matrix, csr_build_from_coo, csr_free, csr_spmv
   use eigensolver, only: eigensolver_base, eigensolver_config, eigensolver_result, &
     eigensolver_result_free, make_eigensolver, select_certified_wire_eigenpairs, &
-    EIGEN_MODE_FULL, EIGEN_MODE_INDEX, EIGEN_MODE_ENERGY, EIGEN_RESIDUAL_TOL
+    EIGEN_MODE_FULL, EIGEN_MODE_INDEX, EIGEN_MODE_ENERGY, EIGEN_RESIDUAL_TOL, EIGEN_STATUS_WARNING
   implicit none
 
 contains
@@ -155,6 +155,45 @@ contains
     call assert_wire_selection(H, cfg, 3)
     call csr_free(H)
   end subroutine test_wire_feast_energy_exact_count
+
+  @test
+  subroutine test_wire_uncertified_status_is_rejected()
+    real(kind=dp), parameter :: diag(5) = [-2.0_dp, -1.0_dp, 0.0_dp, 1.0_dp, 2.0_dp]
+    type(csr_matrix) :: H
+    type(eigensolver_config) :: cfg
+    class(eigensolver_base), allocatable :: solver
+    type(eigensolver_result) :: result
+    real(kind=dp), allocatable :: values(:)
+    complex(kind=dp), allocatable :: vectors(:,:)
+    character(len=1024) :: diagnostic
+    logical :: ok
+
+    call build_diagonal_csr(diag, H)
+    cfg%method = 'FEAST'
+    cfg%mode = EIGEN_MODE_ENERGY
+    cfg%nev = 3
+    cfg%m0 = 4
+    cfg%emin = -1.1_dp
+    cfg%emax = 1.1_dp
+    solver = make_eigensolver(cfg)
+    call solver%solve_sparse(H, cfg, result)
+    call select_certified_wire_eigenpairs(H, result, 3, cfg%emin, cfg%emax, &
+      values, vectors, ok, diagnostic)
+    @assertTrue(ok, message=trim(diagnostic))
+    @assertTrue(result%max_scaled_residual <= EIGEN_RESIDUAL_TOL)
+    deallocate(values, vectors)
+
+    ! Even accurate eigenpairs must not override a solver warning.
+    result%status_quality = EIGEN_STATUS_WARNING
+    call select_certified_wire_eigenpairs(H, result, 3, cfg%emin, cfg%emax, &
+      values, vectors, ok, diagnostic)
+    @assertFalse(ok)
+    @assertTrue(index(diagnostic, 'solver status') > 0, message=trim(diagnostic))
+    @assertEqual(0, result%nev_found)
+    call eigensolver_result_free(result)
+    deallocate(solver)
+    call csr_free(H)
+  end subroutine test_wire_uncertified_status_is_rejected
 
   @test
   subroutine test_wire_energy_count_mismatch_is_rejected()
