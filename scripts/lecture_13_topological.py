@@ -85,7 +85,8 @@ def section_theory():
     print("=" * 64)
     print("  Kitaev chain: M = -1 for |mu| < 2t, +1 for |mu| > 2t.")
     print("  Majorana condition: |u| = |v| in Nambu spinor (u, v*).")
-    print("  Sticlet P_M = |u^T v| / (||u||^2 + ||v||^2) saturation to 1.")
+    print("  Site polarization P_M = 2 |sum_b s_b u_b conj(v_b)| / (||u||^2 + ||v||^2).")
+    print("  s_b is the band pairing sign. Equal weights and constructive alignment give P_M = 1.")
     print("  Class-D PHS: C H(k) C^-1 = -H(-k), C^2 = +1.")
     return True, None
 
