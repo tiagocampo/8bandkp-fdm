@@ -169,10 +169,27 @@ These results cannot be combined into a release verdict.
 | Count | Evidence | Cases |
 | --- | --- | --- |
 | 8 | Passed in the later snapshot | Three Landau checks, rectangular GaAs and core/shell InAs/GaAs wires, InSb g-factor, undoped GaAs wire SC and GaAs spectral files |
-| 1 | Passed separately in 477.51 s after a 900 s timeout | Modulation-doped GaAs/AlGaAs SC. Check runtime under parallel load before release. |
+| 1 | Passed separately in 477.51 s after a 900 s timeout | Modulation-doped GaAs/AlGaAs SC. See the parallel run below. |
 | 1 | Passed in 288.63 s at `e5b1efd`. All ten fixed-kz gaps matched the printed full-spectrum reference. The summary and map report the phase as undetermined. | `regression_wire_bdg_topological_2d` |
 | 1 | Passed in 508.67 s at `fba5645`. Four complete spectra, minimum at Gamma and explicit FEAST rejection. This does not certify the phase. | `regression_bdg_u13_nk_par_sweep` |
 | 4 | Scientific acceptance still open | 1D wire reopening, dense QW reopening, Lecture 13 and the Rashba wire gap |
+
+## Parallel SC check · 19 December 2026
+
+At `f5b3cbf` (Debug), CTest ran the following subset with `-j3 --timeout 900`
+and the thread settings above. The modulation-doped test passed in 343.58 s
+with maximum relative error 7.60e-6 (limit 1e-5). Both controls ran alongside
+it for the first 261 s. The GaAs/AlAs control passed in 261.17 s.
+
+The InAs/AlSb control converged but failed its eigenvalue comparison in
+291.93 s. Row 1, columns 4 and 5 gave −0.454836 eV against −0.454835 eV
+(relative error 2.20e-6, limit 1e-8). This additional failure remains open.
+The run does not isolate the cause or establish full-suite performance.
+
+```bash
+ctest --test-dir build -j3 --timeout 900 --output-on-failure \
+  -R '^regression_sc_(mod_doped_gaas_algaas|gaas_alas_qw|qw_inas_alsb)$'
+```
 
 ## What the evidence supports
 
