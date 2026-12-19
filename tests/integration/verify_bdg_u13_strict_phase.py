@@ -2,6 +2,7 @@
 """Verify the U13 strict wire-BdG phase-diagram contract."""
 
 from pathlib import Path
+import math
 import re
 import sys
 
@@ -18,7 +19,14 @@ def _read_rows(path):
         parts = line.split()
         if len(parts) != 4:
             raise AssertionError(f"{path}: expected 4 columns, got {len(parts)}: {line}")
-        rows.append((float(parts[0]), float(parts[1]), int(round(float(parts[2]))), float(parts[3])))
+        field, mu, z2, gap = map(float, parts)
+        if not all(map(math.isfinite, (field, mu, z2, gap))):
+            raise ValueError(f"{path}: nonfinite phase row: {line}")
+        if z2 not in (-1, 0, 1):
+            raise ValueError(f"{path}: invalid Z2 value: {parts[2]}")
+        if gap < 0:
+            raise ValueError(f"{path}: negative gap: {parts[3]}")
+        rows.append((field, mu, int(z2), gap))
     return rows
 
 
@@ -44,9 +52,6 @@ def main():
         return 1
 
     z2_values = {row[2] for row in rows}
-    if not z2_values <= {-1, 0, 1}:
-        print(f"FAIL: strict z2 column has non-native values {sorted(z2_values)}")
-        return 1
     if len(rows) > 1 and (-1 not in z2_values or not ({0, 1} & z2_values)):
         print(f"WARN: strict z2 column has values: {sorted(z2_values)}")
 

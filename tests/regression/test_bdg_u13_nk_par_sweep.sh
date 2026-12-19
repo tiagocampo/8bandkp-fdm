@@ -42,6 +42,20 @@ cp "$CONFIG" input.toml
 "$EXE" > run.log 2>&1 || { tail -20 run.log; exit 1; }
 python3 "$HERE/../integration/verify_bdg_u13_strict_phase.py" \
   output/z2_phase_diagram.dat "$CONFIG" output/wire_slim_pfaffian_witness.dat
+# Reject corrupted copies of the validated single-row map.
+for replacement in "3 0.49" "4 -0.001" "4 NaN" "4 Inf" "1 NaN" "2 Inf"; do
+  read -r column value <<< "$replacement"
+  awk -v col="$column" -v val="$value" '!/^#/ && NF { $col = val } {print}' \
+    output/z2_phase_diagram.dat > invalid.dat
+  if python3 "$HERE/../integration/verify_bdg_u13_strict_phase.py" \
+      invalid.dat "$CONFIG" output/wire_slim_pfaffian_witness.dat > invalid.log 2>&1 ||
+      ! grep -q '^FAIL: invalid.dat:' invalid.log; then
+    echo "FAIL: expected a validation error for column $column = $value"
+    cat invalid.log
+    exit 1
+  fi
+done
+
 python3 - <<'PY'
 from math import isclose
 from pathlib import Path
