@@ -373,6 +373,8 @@ program opticalProperties
           qw_cfg%m0 = OPTICS_FEAST_CANDIDATE_CAPACITY
           qw_cfg%emin = OPTICS_FEAST_CANDIDATE_EMIN
           qw_cfg%emax = OPTICS_FEAST_CANDIDATE_EMAX
+          ! Resolve weak TM transitions near 1e-12 in the QW certificate.
+          qw_cfg%tol = 1.0e-14_dp
         else
           ! Other FEAST QW consumers retain the complete-spectrum contract;
           ! the generic selector still extracts the requested [il:iu] range.
