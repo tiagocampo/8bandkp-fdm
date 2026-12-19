@@ -30,6 +30,28 @@ def _read_rows(path):
     return rows
 
 
+def _read_witness(path):
+    pattern = re.compile(r"B=([\d.eE+-]+)\s+\|Pf\|=([\d.eE+-]+)\s+reason=([0-3])")
+    rows = []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = pattern.fullmatch(line)
+        if not match:
+            raise ValueError(f"{path}:{number}: malformed witness row: {line}")
+        try:
+            field, magnitude = map(float, match.group(1, 2))
+        except ValueError as exc:
+            raise ValueError(f"{path}:{number}: malformed witness number: {line}") from exc
+        if not math.isfinite(field) or not math.isfinite(magnitude) or magnitude < 0:
+            raise ValueError(f"{path}:{number}: invalid field or Pfaffian magnitude: {line}")
+        rows.append((field, magnitude, int(match[3])))
+    if not rows:
+        raise ValueError(f"{path}: no witness rows")
+    return rows
+
+
 def main():
     if len(sys.argv) != 4:
         print("usage: verify_bdg_u13_strict_phase.py PHASE CONFIG WITNESS")
@@ -55,23 +77,12 @@ def main():
     if len(rows) > 1 and (-1 not in z2_values or not ({0, 1} & z2_values)):
         print(f"WARN: strict z2 column has values: {sorted(z2_values)}")
 
-    pattern = re.compile(
-        r"^B=([\d.eE+-]+)\s+\|Pf\|=([\d.eE+-]+)\s+reason=(\d+)\s*$",
-        flags=re.MULTILINE,
-    )
     try:
-        witness_text = witness_path.read_text()
-    except OSError as exc:
-        print(f"FAIL: cannot read {witness_path}: {exc}")
+        witness_rows = _read_witness(witness_path)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL: {exc}")
         return 1
-    witness_rows = pattern.findall(witness_text)
-    if not witness_rows:
-        print(f"FAIL: {witness_path} has no strict witness rows with reason=...")
-        return 1
-    reasons = {int(reason) for _, _, reason in witness_rows}
-    if not reasons <= {0, 1, 2, 3}:
-        print(f"FAIL: disagreement_reason contains unknown values {sorted(reasons)}")
-        return 1
+    reasons = {reason for _, _, reason in witness_rows}
     print(
         f"PASS: strict U13 phase rows={len(rows)} z2={sorted(z2_values)} "
         f"witness_rows={len(witness_rows)} reasons={sorted(reasons)}"

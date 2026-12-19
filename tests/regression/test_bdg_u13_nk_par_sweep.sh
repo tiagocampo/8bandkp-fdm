@@ -56,6 +56,19 @@ for replacement in "3 0.49" "4 -0.001" "4 NaN" "4 Inf" "1 NaN" "2 Inf"; do
   fi
 done
 
+# One valid witness must not hide a corrupt row.
+for row in "truncated" "B=1 |Pf|=-1 reason=0" "B=1 |Pf|=1e999 reason=0" \
+           "B=1e999 |Pf|=0 reason=1" "B=1 |Pf|=1e reason=0" "B=1 |Pf|=0 reason=4"; do
+  { cat output/wire_slim_pfaffian_witness.dat; echo "$row"; } > bad-witness.dat
+  if python3 "$HERE/../integration/verify_bdg_u13_strict_phase.py" \
+      output/z2_phase_diagram.dat "$CONFIG" bad-witness.dat > invalid.log 2>&1 ||
+      ! grep -q '^FAIL: bad-witness.dat:' invalid.log; then
+    echo "FAIL: expected a validation error for witness row $row"
+    cat invalid.log
+    exit 1
+  fi
+done
+
 python3 - <<'PY'
 from math import isclose
 from pathlib import Path
