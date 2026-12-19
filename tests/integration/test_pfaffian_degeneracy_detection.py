@@ -75,7 +75,12 @@ class WireReferenceTest(unittest.TestCase):
             path = Path(tmp) / "reference.dat"
             path.write_text("\n".join(rows))
             self.assertEqual(L13._wire_reference_minimum(path), 2.5)
-            for bad in (rows[:-1], rows + rows[:1], rows[:-1] + ["5 0.6493 -1 nan"],
+            # Keep all ten samples so a row-count check alone cannot pass.
+            split_minima = rows.copy()
+            split_minima[7] = "3.75 0.6493 -1 0.5"
+            for bad in (split_minima, ["0.25 0.6491 -1 4"] + rows[1:],
+                        ["0 0.6492 -1 4"] + rows[1:], ["0 0.6491 -1 0"] + rows[1:],
+                        rows[:-1], rows + rows[:1], rows[:-1] + ["5 0.6493 -1 nan"],
                         rows[:-1] + ["5 0.6493 -1 0"], rows[:-1] + ["5 0.6493 -1 1"]):
                 path.write_text("\n".join(bad))
                 with self.assertRaises(ValueError):
