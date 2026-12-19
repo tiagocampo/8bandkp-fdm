@@ -140,10 +140,16 @@ Wire cross-section parameters. Only used when `confinement = "wire"`.
 | Key | Type | Default | Valid range | Modes | Description |
 |---|---|---|---|---|---|
 | `shape` | string | (required) | `"rectangle"`, `"circle"`, `"hexagon"`, `"polygon"` | W | Cross-section shape. Determines which dimensional parameters are needed. |
-| `width` | float | -- | > 0 (A) | W | Full width in x for `"rectangle"` shape. |
-| `height` | float | -- | > 0 (A) | W | Full height in y for `"rectangle"` shape. |
+| `width` | float | -- | > 0 (A) | W | Nominal width in x for `"rectangle"` shape. |
+| `height` | float | -- | > 0 (A) | W | Nominal height in y for `"rectangle"` shape. |
 | `radius` | float | -- | > 0 (A) | W | Radius for `"circle"` and `"hexagon"` shapes. |
 | `vertices` | array of [x,y] pairs | -- | >= 3 vertices, nonzero signed area | W | Polygon vertices for `"polygon"` shape. Each vertex is `[x, y]` in Angstroms. |
+
+For rectangular eight-band wires, all grid cells are active. The grid spans
+`nx * dx` by `ny * dy`. Changing only `width` or `height` does not trim the grid.
+To change the simulated cross section, adjust the grid counts or spacing
+and keep the nominal dimensions consistent. The BHZ model uses `width`
+directly for its thickness.
 
 ### `[[region]]` material regions
 

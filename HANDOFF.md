@@ -249,7 +249,11 @@ These results cannot be combined into a release verdict.
   2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,
   g = 2). Calibration commit `7c7e9af` attributes μ to the InAs
   conduction ground state from `bandStructure`. The current fixture
-  retains the 21 × 21 grid, 3 Å spacing and 50 × 50 Å rectangle.
+  retains the 21 × 21 grid, 3 Å spacing and nominal 50 × 50 Å dimensions.
+  Both revisions use the same `grid_init_rect` with all 441 cells active
+  (63 × 63 Å grid, centers from 1.5 to 61.5 Å). Setting only width and
+  height to 63 Å in the normal Γ control below produced byte-identical
+  `potential_profile.dat` and `eigenvalues.dat` in the current build.
   At `7c7e9af`, the wire BdG calls in `main_topology.f90` passed kz = 0
   explicitly. The normal-state fixture requested 21 points from 0 to
   0.1 Å⁻¹ (`main.f90`, step 0.005 Å⁻¹). Repeating the normal FEAST
