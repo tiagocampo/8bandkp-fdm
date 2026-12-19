@@ -473,12 +473,12 @@ Optional. Bogoliubov-de Gennes parameters for topological superconductor / Major
 
 | Key | Type | Default | Valid range | Modes | Description |
 |---|---|---|---|---|---|
-| `mu` | float | `0.0` | any (eV) | W | Chemical potential in eV. |
-| `delta_0` | float | `0.0` | >= 0 (eV) | W | s-wave superconducting gap amplitude in eV. |
-| `g_factor` | float | `2.0` | > 0 | W | Lande g-factor for Zeeman splitting. |
-| `B_vec` | 3 floats | `[0.0, 0.0, 0.0]` | any (T) | W | Magnetic field `[Bx, By, Bz]` for Zeeman splitting in Tesla. |
+| `mu` | float | `0.0` | any (eV) | Q W | Chemical potential in eV. |
+| `delta_0` | float | `0.0` | >= 0 (eV) | Q W | s-wave superconducting gap amplitude in eV. |
+| `g_factor` | float | `2.0` | > 0 | Q W | Lande g-factor for Zeeman splitting. |
+| `B_vec` | 3 floats | `[0.0, 0.0, 0.0]` | any (T) | Q W | Magnetic field `[Bx, By, Bz]` for Zeeman splitting in Tesla. |
 | `gauge` | string | `"landau_x"` | `"landau_x"`, `"landau_z"`, `"zeeman"` | W | Gauge choice for magnetic field coupling. |
-| `kz` | float | `0.0` | any (1/A) | W | Out-of-plane wave vector. |
+| `kz` | float | `0.0` | any (1/A) | Q W | Wire momentum along z. In the dense QW BdG calculation this sets in-plane kx, with ky = 0. The electron and hole blocks use opposite momenta. |
 | `nk_par` | integer | `1` | >= 1 | W | Number of uniform free-direction Bloch wave-vector points used by the wire BdG Pfaffian sweep. `1` preserves the fixed-`kz` path; values > 1 enable the strict S1xS2 product. |
 | `k_par_min` | float | `0.0` | any (1/A) | W | Lower endpoint of the uniform free-direction Bloch grid when `nk_par > 1`. |
 | `k_par_max` | float | `0.0` | any (1/A) | W | Upper endpoint of the uniform free-direction Bloch grid when `nk_par > 1`; it must exceed `k_par_min`. |

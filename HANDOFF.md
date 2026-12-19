@@ -244,6 +244,11 @@ These results cannot be combined into a release verdict.
   spectral pairing and gap recovery. The QW matrix symmetry and polarization
   tests do not measure a Rashba phase boundary either. The explicit Rashba
   Schur export in `src/core/full_bdg_schur_export.f90` requires a wire.
+  In the dense QW path, `run_bdg_qw` passes `[bdg].kz` as in-plane kx
+  to `build_bdg_hamiltonian_qw`. Both QW BdG fixtures set it to zero,
+  use a single symmetric layer and omit `[external_field]`. They cannot
+  probe a term linear in kx at that point. A finite-k control with a
+  tilted profile can test spin splitting before any phase comparison.
   Keep the QW cell uncovered pending a QW-specific phase comparison.
 - `regression_topology_rashba_phase` reported four eigenvalues and a
   2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,
