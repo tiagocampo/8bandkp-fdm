@@ -64,6 +64,12 @@ respectively). These estimates use twice the lowest positive energy
 from separate zero-field driver runs divided by g μB. The Γ checks
 supply no independent second momentum or global invariant.
 
+At 3.883 T, `regression_qw_field_splitting` finds a smaller sampled
+minimum |E| away from Γ. At |kx| = (3.00, 3.36, 4.00) × 10⁻⁵ Å⁻¹
+the minima over both momentum signs are (0.063228, 0.049089, 0.095737)
+µeV. At 3.879 T the same samples all exceed the Γ value. The samples
+do not establish a positive lower bound between momenta.
+
 ### InAsW pairing convention at Γ
 
 The open question is whether `delta_0` represents uniform pairing of

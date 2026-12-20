@@ -61,10 +61,28 @@ def check_zeeman_response(exe, template):
         # Same suppression and recovery ratios as the dense QW rung.
         if (bx == estimate and gap > 0.1 * gap0) or (bx == 6 and gap < 0.5 * gap0):
             raise ValueError(f"Unexpected Γ gap {gap} eV at {bx} T, zero-field gap {gap0}")
-        # Particle-hole symmetry relates opposite momenta at finite field.
-        plus = spectrum(exe, template, 0.003, field, bx)
-        minus = spectrum(exe, template, -0.003, field, bx)
-        np.testing.assert_allclose(plus, -minus[::-1], atol=1e-8, rtol=0)
+        paired_minimum(exe, template, 0.003, field, bx)
+
+
+def paired_minimum(exe, template, k, field, bx):
+    # Particle-hole symmetry relates opposite momenta at finite field.
+    plus = spectrum(exe, template, k, field, bx)
+    minus = spectrum(exe, template, -k, field, bx)
+    np.testing.assert_allclose(plus, -minus[::-1], atol=1e-8, rtol=0)
+    return min(np.min(np.abs(plus)), np.min(np.abs(minus)))
+
+
+def check_finite_k_bracket(exe, template):
+    # Dense InAsW driver (ccc2359), min |E| in µeV around the Gamma
+    # sign change. These discrete samples cannot certify a global gap.
+    momenta = (3.0e-5, 3.36e-5, 4.0e-5)
+    for bx, reference in (
+        (3.879, (0.649634, 0.689827, 0.772438)),
+        (3.883, (0.063228, 0.049089, 0.095737)),
+    ):
+        minima = [paired_minimum(exe, template, k, 0.0001, bx) for k in momenta]
+        np.testing.assert_allclose(minima, np.array(reference) * 1e-6,
+                                   atol=1e-10, rtol=0, err_msg=f"{bx=} T")
 
 
 def main(exe, template):
@@ -91,6 +109,7 @@ def main(exe, template):
             np.testing.assert_allclose(plus[65] - plus[64], expected, atol=tol, rtol=0)
 
     check_zeeman_response(exe, template)
+    check_finite_k_bracket(exe, template)
 
 
 if __name__ == "__main__":
