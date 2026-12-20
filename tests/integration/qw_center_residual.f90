@@ -1,5 +1,5 @@
 ! Local invertibility of the quadratic through three stored matrices.
-! Assembly roundoff and momenta outside the three cells are outside this check.
+! The perturbation budget is conditional. Actual assembly errors are unknown.
 program qw_center_residual
   use definitions, only: dp, simulation_config, validate_semantic, external_field_config
   use input_parser, only: read_config
@@ -45,6 +45,7 @@ program qw_center_residual
   if (st /= interval_success) error stop 'Radius ratio failed'
   call interval_multiply(ratio,ratio,scale,st)
   if (st /= interval_success) error stop 'Squared radius ratio failed'
+  if (3*radius > center) error stop 'Cells outside interpolation nodes'
   do shift = -2,2,2
     print *, 'QW cell offset in radii', shift
     do j = 1,n
@@ -82,9 +83,35 @@ program qw_center_residual
     if (st /= interval_success) error stop 'Total bound failed'
     print *, 'QW quadratic and total upper bounds', curvature%hi, bound%hi
     if (bound%hi >= 1._dp) error stop 'QW interpolant invertibility unresolved'
+    call check_node_budget(bound)
   end do
 
 contains
+  subroutine check_node_budget(total)
+    type(interval), intent(in) :: total
+    type(interval) :: norm_sq, tmp, unused, margin, penalty, budget
+    integer :: j, st
+
+    ! Sum squared column norms of the fixed, rounded W with outward rounding.
+    norm_sq = zero
+    do j = 1,n
+      call interval_complex_dot_bounded(wr(:,j),wc(:,j),wr(:,j),wi(:,j),norm_sq,zero,tmp,unused,st)
+      if (st /= interval_success) error stop 'Transform norm enclosure failed'
+      norm_sq = tmp
+    end do
+    ! For x=(k-center)/center in [-1,1], the absolute Lagrange weights
+    ! sum to 1+abs(x)-x^2 <= 5/4. Entrywise errors <= e give
+    ! ||W^dagger deltaH W||_F <= ||W||_F^2 * n * (5/4) * e.
+    call interval_multiply(interval(1.25_dp*n,1.25_dp*n),norm_sq,penalty,st)
+    if (st /= interval_success) error stop 'Node error amplification failed'
+    call interval_subtract(interval(1._dp,1._dp),total,margin,st)
+    if (st /= interval_success) error stop 'Node error margin failed'
+    call interval_divide(margin,penalty,budget,st)
+    if (st /= interval_success) error stop 'Node error budget failed'
+    print *, 'QW strict node error budget (eV per complex entry)', budget%lo
+    if (budget%lo <= 1.e-11_dp) error stop 'Insufficient node error margin'
+  end subroutine
+
   subroutine translate(a,b,c,offset,constant,slope,curve)
     real(dp), intent(in) :: a,b,c
     integer, intent(in) :: offset

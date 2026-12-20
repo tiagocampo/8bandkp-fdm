@@ -95,6 +95,16 @@ The Debug upper bounds on the sum, rounded up, were
 All six bounds are below one, excluding zero for each interpolant over
 [3, 4] × 10⁻⁵ Å⁻¹. This check does not cover matrix assembly errors,
 fields between the two endpoints or the full momentum domain.
+For a uniform error ε in each complex entry at all three nodes, the
+absolute Lagrange weights sum to at most 5/4. The additional weighted
+Frobenius norm is at most `(5/4) × 128 × ||W||_F² × ε`. Dividing the
+remaining margin by this factor with outward rounding gave minimum
+budgets above 1.968 × 10⁻⁹ eV at 3.879 T and 6.754 × 10⁻¹¹ eV at
+3.883 T. The test requires more than 10⁻¹¹ eV of headroom per entry.
+The earlier 9 × 10⁻¹⁶ eV reconstruction discrepancy is about 75,000
+times smaller than the tighter budget. Shared assembly errors could
+cancel in that comparison. An independent assembly bound is still needed.
+
 Run both cases with `ctest --test-dir build -R '^verification_qw_center_residual' --no-tests=error`.
 
 ### InAsW pairing convention at Γ
