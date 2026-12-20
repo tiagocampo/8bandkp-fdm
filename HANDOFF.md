@@ -70,6 +70,20 @@ the minima over both momentum signs are (0.063228, 0.049089, 0.095737)
 µeV. At 3.879 T the same samples all exceed the Γ value. The samples
 do not establish a positive lower bound between momenta.
 
+For this fixed profile, `ZB8bandQW` uses only constant, linear and
+quadratic kx terms. The BdG hole block reverses kx. Reconstructing
+H(k) = A + kB + k²C from 0 and ±0.001 Å⁻¹ reproduced the sampled
+matrices to 9 × 10⁻¹⁶ eV per entry. A local feasibility check split
+[3, 4] × 10⁻⁵ Å⁻¹ into three equal cells with radius r = 1.667 × 10⁻⁶ Å⁻¹.
+At each center m use eigenvectors V and eigenvalues D to form
+W = V |D|⁻¹ᐟ². The Frobenius norm sum
+`||W†H(m)W − sign(D)|| + r ||W†(B + 2mC)W|| + r² ||W†CW||`
+stayed below 0.057 at 3.879 T and 0.584 at 3.883 T. A verified
+upper bound below one would exclude zero throughout those cells by
+invertibility of the transformed matrix. These are floating-point
+estimates. Coefficient reconstruction and transformed products still
+need outward rounding before claiming an interval certificate.
+
 ### InAsW pairing convention at Γ
 
 The open question is whether `delta_0` represents uniform pairing of
