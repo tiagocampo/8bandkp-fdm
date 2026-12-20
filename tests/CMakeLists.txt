@@ -2886,3 +2886,11 @@ add_test(NAME test_qw_gamma_reuse
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/regression/test_qw_gamma_reuse.py
         $<TARGET_FILE:bandStructure>)
 set_tests_properties(test_qw_gamma_reuse PROPERTIES LABELS "regression" TIMEOUT 180)
+
+add_executable(qw_gamma_pfaffian integration/qw_gamma_pfaffian.f90)
+target_link_libraries(qw_gamma_pfaffian PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+configure_file(regression/configs/topology_dense_qw_bdg.toml qw_gamma_case/input.toml COPYONLY)
+add_test(NAME regression_qw_gamma_pfaffian COMMAND qw_gamma_pfaffian)
+set_tests_properties(regression_qw_gamma_pfaffian PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qw_gamma_case"
+    LABELS "regression" TIMEOUT 30 ENVIRONMENT "OMP_NUM_THREADS=1")

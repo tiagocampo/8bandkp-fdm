@@ -48,16 +48,13 @@ tests use chain fixtures. Keep the QW cell open until a specified
 in-plane model and momentum domain support an independent invariant
 comparison on the actual InAsW Hamiltonian.
 
-A local 20 December probe found a Γ Pfaffian sign change on the
-November build and reproduced it on the 19 December Debug build
-(source revision `ccc2359`). The driver normally exports only spectral
-and state diagnostics. In a temporary copy of its preprocessed source,
-call `lattice_trim_log_candidate` before diagonalization with the
-grouped Nambu matrix as A and zero hopping. Both endpoints then
-represent Γ. Compare the first sign across fields only. With the dense
+[regression_qw_gamma_pfaffian](tests/integration/qw_gamma_pfaffian.f90)
+checks the Γ sign bracket using the QW builder. With zero hopping
+both endpoints represent Γ, so the test compares the first sign across
+fields and ignores the endpoint product. With the dense
 InAsW fixture, EF = 0.0001 V/Å and μ = 0.054 eV, the sign was +1 at
 Bx = 3.879 T and −1 at 3.883 T. Both matrix PHS residuals were zero.
-Both eigenvalue files matched the unmodified executable byte for byte.
+The original probe matched the unmodified driver's eigenvalue files byte for byte.
 On the Debug build, the minimum absolute eigenvalues were 0.491273
 and 0.202841 µeV, respectively. Both agreed with the probe gaps
 within 1.1 × 10⁻¹⁵ eV. The sign bracket is a local regression target.
