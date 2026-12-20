@@ -213,6 +213,18 @@ two entries (0.174908 versus 0.174905 eV, relative error 1.72e-5).
 Tightening the stopping criterion alone did not recover the full
 spectrum. Keep the original fixture, reference and comparison limit.
 
+For both converged runs, `self_consistent_loop` retains the potential
+used for the charge calculation when the proposed update is below
+tolerance. The final dense QW sweep rebuilds the Hamiltonian from that
+profile. At all 101 sites, all three exported band edges equal the
+initial edges minus the exported potential at double precision.
+As a separate check, weight the difference `phi_40 − phi_61` by the
+normalized sum of squared amplitudes over the eight components at
+each site for each state. Using either run's wavefunctions, these
+first-order estimates match all 12 energy shifts within 0.003 neV.
+This accounts for the change between stopping criteria without
+establishing the provenance of the historical potential.
+
 ```bash
 ctest --test-dir build -j3 --timeout 900 --output-on-failure \
   -R '^regression_sc_(mod_doped_gaas_algaas|gaas_alas_qw|qw_inas_alsb)$'
