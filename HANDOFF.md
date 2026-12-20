@@ -58,7 +58,11 @@ The original probe matched the unmodified driver's eigenvalue files byte for byt
 On the Debug build, the minimum absolute eigenvalues were 0.491273
 and 0.202841 µeV, respectively. Both agreed with the probe gaps
 within 1.1 × 10⁻¹⁵ eV. The sign bracket is a local regression target.
-It supplies no independent second momentum or global invariant.
+At μ = 53.9 and 54.1 meV, the regression also checks opposite signs
+at 99% and 101% of the bare Zeeman estimates (4.29535 and 3.50825 T,
+respectively). These estimates use twice the lowest positive energy
+from separate zero-field driver runs divided by g μB. The Γ checks
+supply no independent second momentum or global invariant.
 
 ### InAsW pairing convention at Γ
 
