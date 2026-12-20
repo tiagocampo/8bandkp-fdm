@@ -81,15 +81,21 @@ W = V |D|⁻¹ᐟ². The Frobenius norm sum
 stayed below 0.057 at 3.879 T and 0.584 at 3.883 T. A verified
 upper bound below one would exclude zero throughout those cells by
 invertibility of the transformed matrix. These are floating-point
-estimates. At 3.883 T and m = 3.5 × 10⁻⁵ Å⁻¹,
-[verification_qw_center_residual](tests/integration/qw_center_residual.f90)
-uses one quadratic through the stored matrices at 0, m and 2m.
-It translates the coefficients with outward rounding to three adjacent
-cells of radius r = 1.667 × 10⁻⁶ Å⁻¹ centered at m − 2r, m and m + 2r.
-The Debug upper bounds on the sum were 0.515182, 0.583817 and
-0.432511 respectively. All three are below one, excluding zero for
-this interpolant over [3, 4] × 10⁻⁵ Å⁻¹ at 3.883 T. This check does
-not cover matrix assembly errors, other fields or the full momentum domain.
+estimates. The [QW interval tests](tests/integration/qw_center_residual.f90)
+use one quadratic per field through the stored matrices at 0, m and 2m
+with m = 3.5 × 10⁻⁵ Å⁻¹. They translate the coefficients with outward
+rounding to three adjacent cells of radius r = 1.667 × 10⁻⁶ Å⁻¹.
+The Debug upper bounds on the sum, rounded up, were
+
+| Bx (T) | m − 2r | m | m + 2r |
+| --- | ---: | ---: | ---: |
+| 3.879 | 0.056059 | 0.056485 | 0.056679 |
+| 3.883 | 0.515182 | 0.583817 | 0.432511 |
+
+All six bounds are below one, excluding zero for each interpolant over
+[3, 4] × 10⁻⁵ Å⁻¹. This check does not cover matrix assembly errors,
+fields between the two endpoints or the full momentum domain.
+Run both cases with `ctest --test-dir build -R '^verification_qw_center_residual' --no-tests=error`.
 
 ### InAsW pairing convention at Γ
 

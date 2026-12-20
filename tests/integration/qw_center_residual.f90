@@ -18,14 +18,21 @@ program qw_center_residual
   complex(dp) :: w(n,n), work(64*n)
   real(dp) :: eig(n), rw(3*n)
   integer :: i, j, st, shift
+  character(len=5) :: field
   type(interval) :: wr(n,n), wi(n,n), wc(n,n), hr(n,n), hi(n,n)
   type(interval) :: lr(n,n), li(n,n), qr(n,n), qi(n,n)
   type(interval) :: residual, linear, ratio, scale, curvature, partial, bound
 
+  if (command_argument_count() /= 1) error stop 'Expected one QW field in tesla'
+  call get_command_argument(1,field,status=st)
+  if (st /= 0 .or. (field /= '3.879' .and. field /= '3.883')) error stop 'Expected 3.879 or 3.883 T'
+
   call read_config(cfg)
   cfg%external_field = external_field_config(.true., 'EF', 0.0001_dp)
   cfg%bdg%mu = cfg%bdg%mu - 30._dp * cfg%external_field%value
-  cfg%bdg%B_vec = [3.883_dp, 0._dp, 0._dp]
+  cfg%bdg%B_vec = 0._dp
+  read(field,*) cfg%bdg%B_vec(1)
+  print *, 'QW Bx (T)', cfg%bdg%B_vec(1)
   call validate_semantic(cfg, 'topologicalAnalysis')
   call simulation_setup_init(cfg, setup, skip_sc=.true.)
   call assemble(center,h)
