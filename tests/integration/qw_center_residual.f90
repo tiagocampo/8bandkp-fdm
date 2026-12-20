@@ -158,6 +158,30 @@ contains
         k, cfg%bdg%mu, cfg%bdg%delta_0, cfg%bdg%B_vec, cfg%bdg%g_factor)
     if (any(shape(matrix) /= n)) error stop 'Unexpected QW dimension'
     call check_conduction(k,matrix)
+    call check_pairing(matrix)
+  end subroutine
+
+  ! ADR 0008 section 2. Construct the antisymmetric tensor from four
+  ! oriented pairs independently of the builder's partner and sign tables.
+  subroutine check_pairing(matrix)
+    complex(dp), intent(in) :: matrix(n,n)
+    integer, parameter :: sites = n/16, half = n/2
+    integer, parameter :: pairs(2,4) = reshape([1,4, 2,3, 5,6, 7,8], [2,4])
+    real(dp) :: delta(half,half)
+    integer :: pair, site, a, b
+
+    delta = 0._dp
+    do pair = 1,size(pairs,2)
+      do site = 1,sites
+        a = (pairs(1,pair)-1)*sites + site
+        b = (pairs(2,pair)-1)*sites + site
+        delta(a,b) = cfg%bdg%delta_0
+        delta(b,a) = -cfg%bdg%delta_0
+      end do
+    end do
+    ! Only copies and sign flips are required, so zeros and phases are exact.
+    if (any(matrix(:half,half+1:) /= delta)) error stop 'QW pairing block (1,2) mismatch'
+    if (any(matrix(half+1:,:half) /= transpose(delta))) error stop 'QW pairing block (2,1) mismatch'
   end subroutine
 
   ! Both conduction bands in each Nambu sector. For pure Bx the Zeeman
