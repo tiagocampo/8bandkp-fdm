@@ -93,7 +93,7 @@ The Debug upper bounds on the sum, rounded up, were
 | 3.883 | 0.515182 | 0.583817 | 0.432511 |
 
 All six bounds are below one, excluding zero for each interpolant over
-[3, 4] × 10⁻⁵ Å⁻¹. This check does not cover matrix assembly errors,
+[3, 4] × 10⁻⁵ Å⁻¹. This interpolant bound alone does not cover assembly errors,
 fields between the two endpoints or the full momentum domain.
 For a uniform error ε in each complex entry at all three nodes, the
 absolute Lagrange weights sum to at most 5/4. The additional weighted
@@ -103,7 +103,14 @@ budgets above 1.968 × 10⁻⁹ eV at 3.879 T and 6.754 × 10⁻¹¹ eV at
 3.883 T. The test requires more than 10⁻¹¹ eV of headroom per entry.
 The earlier 9 × 10⁻¹⁶ eV reconstruction discrepancy is about 75,000
 times smaller than the tighter budget. Shared assembly errors could
-cancel in that comparison. An independent assembly bound is still needed.
+cancel in that comparison.
+
+A separate interval check holds the stored profile, kpterms and μ fixed.
+It reconstructs the two conduction A blocks in each Nambu sector at
+all three nodes, including the diagonal profile and μ shifts. Across
+both fields the Debug upper bound was 2.665 × 10⁻¹⁵ eV per entry.
+This covers 256 of 16,384 entries per matrix. Interband terms, spin
+mixing, valence and pairing blocks still need independent checks.
 
 Run both cases with `ctest --test-dir build -R '^verification_qw_center_residual' --no-tests=error`.
 

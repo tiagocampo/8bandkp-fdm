@@ -10,6 +10,7 @@ program qw_center_residual
       interval_sqrt, interval_success, interval_subtract, interval_divide, interval_multiply, interval_add
   implicit none
   integer, parameter :: n = 128
+  real(dp), parameter :: entry_budget = 1.e-11_dp
   type(interval), parameter :: zero = interval(0._dp, 0._dp)
   real(dp), parameter :: center = 3.5e-5_dp, radius = 1.667e-6_dp
   type(simulation_config) :: cfg
@@ -109,7 +110,7 @@ contains
     call interval_divide(margin,penalty,budget,st)
     if (st /= interval_success) error stop 'Node error budget failed'
     print *, 'QW strict node error budget (eV per complex entry)', budget%lo
-    if (budget%lo <= 1.e-11_dp) error stop 'Insufficient node error margin'
+    if (budget%lo <= entry_budget) error stop 'Insufficient node error margin'
   end subroutine
 
   subroutine translate(a,b,c,offset,constant,slope,curve)
@@ -156,6 +157,64 @@ contains
     call build_bdg_hamiltonian_qw(matrix, cfg, setup%profile, setup%kpterms, &
         k, cfg%bdg%mu, cfg%bdg%delta_0, cfg%bdg%B_vec, cfg%bdg%g_factor)
     if (any(shape(matrix) /= n)) error stop 'Unexpected QW dimension'
+    call check_conduction(k,matrix)
+  end subroutine
+
+  ! Both conduction bands in each Nambu sector. For pure Bx the Zeeman
+  ! term vanishes within each band. Treat profile, kpterms and mu as fixed.
+  subroutine check_conduction(k,matrix)
+    real(dp), intent(in) :: k
+    complex(dp), intent(in) :: matrix(n,n)
+    integer, parameter :: sites = n/16
+    integer :: row,col,band,base,st
+    type(interval) :: k2,kinetic,expected,tmp
+    real(dp) :: worst
+
+    if (allocated(cfg%strain_blocks%delta_Ec) .or. any(cfg%bdg%B_vec(2:3) /= 0._dp)) &
+        error stop 'Expected unstrained QW with field along x'
+    call interval_multiply(point(k),point(k),k2,st)
+    if (st /= interval_success) error stop 'Squared momentum failed'
+    worst = 0._dp
+    do col = 1,sites
+      do row = 1,sites
+        call interval_multiply(k2,point(setup%kpterms(row,col,10)),kinetic,st)
+        if (st /= interval_success) error stop 'Conduction dispersion failed'
+        call interval_add(point(setup%kpterms(row,col,5)),kinetic,expected,st)
+        if (st /= interval_success) error stop 'Conduction kinetic term failed'
+        if (row == col) then
+          call interval_add(expected,point(setup%profile(row,3)),tmp,st)
+          if (st /= interval_success) error stop 'Conduction profile failed'
+          call interval_subtract(tmp,point(cfg%bdg%mu),expected,st)
+          if (st /= interval_success) error stop 'Conduction chemical potential failed'
+        end if
+        do band = 6,7
+          base = band*sites
+          call compare_real_entry(matrix(base+row,base+col),expected,worst)
+          base = base + n/2
+          call compare_real_entry(-matrix(base+row,base+col),expected,worst)
+        end do
+      end do
+    end do
+    print *, 'QW kx and conduction assembly error bound (eV)', k, worst
+    if (worst >= entry_budget) error stop 'Conduction assembly exceeds node budget'
+  end subroutine
+
+  function point(x) result(value)
+    real(dp), intent(in) :: x
+    type(interval) :: value
+    value = interval(x,x)
+  end function
+
+  subroutine compare_real_entry(actual,expected,worst)
+    complex(dp), intent(in) :: actual
+    type(interval), intent(in) :: expected
+    real(dp), intent(inout) :: worst
+    type(interval) :: error
+    integer :: st
+    if (aimag(actual) /= 0._dp) error stop 'Unexpected imaginary conduction term'
+    call interval_subtract(point(real(actual,dp)),expected,error,st)
+    if (st /= interval_success) error stop 'Conduction error enclosure failed'
+    worst = max(worst,abs(error%lo),abs(error%hi))
   end subroutine
 
   subroutine weighted_norm(xr,xi,subtract_sign,root)
