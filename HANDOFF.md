@@ -49,7 +49,8 @@ in-plane model and momentum domain support an independent invariant
 comparison on the actual InAsW Hamiltonian.
 
 A local 20 December probe found a Γ Pfaffian sign change on the
-existing November build. The driver normally exports only spectral
+November build and reproduced it on the 19 December Debug build
+(source revision `ccc2359`). The driver normally exports only spectral
 and state diagnostics. In a temporary copy of its preprocessed source,
 call `lattice_trim_log_candidate` before diagonalization with the
 grouped Nambu matrix as A and zero hopping. Both endpoints then
@@ -57,7 +58,9 @@ represent Γ. Compare the first sign across fields only. With the dense
 InAsW fixture, EF = 0.0001 V/Å and μ = 0.054 eV, the sign was +1 at
 Bx = 3.879 T and −1 at 3.883 T. Both matrix PHS residuals were zero.
 Both eigenvalue files matched the unmodified executable byte for byte.
-Repeat on a current build before using this bracket for regression.
+On the Debug build, the minimum absolute eigenvalues were 0.491273
+and 0.202841 µeV, respectively. Both agreed with the probe gaps
+within 1.1 × 10⁻¹⁵ eV. The sign bracket is a local regression target.
 It supplies no independent second momentum or global invariant.
 
 ### InAsW pairing convention at Γ
