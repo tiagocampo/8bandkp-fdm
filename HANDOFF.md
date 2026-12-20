@@ -1,10 +1,36 @@
-# Release handoff · 18 December 2026
+# Release handoff · 20 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
 criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
+
+## Release review · 20 December 2026
+
+**Hold the full release.** At `97012ea` the full six-case application
+baseline passed in the incremental Debug build, including the 201-node
+GaAs/AlGaAs well. The last five commits improved the QW assembly checks
+without closing any required coverage gap. Park further entry-by-entry
+work until it can resolve a named acceptance failure.
+
+1. **Prepare one executable test inventory.** In that Debug build,
+   `ctest -N` reported 91 of 310 registrations missing 88 distinct
+   executables. All 88 are Ninja targets. Build those targets in bounded
+   batches. Verify zero missing commands before interpreting suite results.
+   These are missing build artifacts, not 91 observed test failures.
+2. **Resolve the InAs/AlSb self-consistent regression.** The 19 December
+   JUnit run failed `regression_sc_qw_inas_alsb`. Recover the original
+   reference generation conditions before changing any data. The parallel
+   SC section records the checks already exhausted.
+3. **Close scientific acceptance.** Reassess the four open historical
+   regressions below, the inconclusive InAs spectral checks and the three
+   unmapped requirements. A narrower release would need an explicit scope
+   decision and documented limitations. Keep all current gates intact.
+4. **Verify the candidate end to end.** On the same proposed revision,
+   verify a clean build and the [direct simulations](docs/reference/real-simulation-checklist.md).
+   Run the full CTest inventory with JUnit and the post-CTest matrix via
+   `make coverage`. Require both exit codes to pass before merging.
 
 ## Verification order
 
@@ -24,11 +50,11 @@ ctest --test-dir build -j3 -L '^regression$' --output-on-failure
 ctest --test-dir build -j2 -L '^verification$' --output-on-failure
 ```
 
-## Coverage inventory · 15 December 2026
+## Coverage inventory · 20 December 2026
 
-At `4f1da8f`, the local CTest inventory listed 306 tests, including
-`regression_dense_qw_zeeman_scale` and `regression_rashba_detuning`.
-The coverage matrix linked 112 of 122 declared cells to runnable tests.
+At `97012ea` the Debug CTest inventory listed 310 tests. The matrix
+linked 112 of 122 declared cells to registered, enabled tests. Registration
+does not check whether the binary exists or the test passed.
 Seven of the ten unmapped cells are aspirational. Three are required:
 
 - GaAs hexagonal wire conduction ground state (`CB_ground_state`)
