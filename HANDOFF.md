@@ -204,6 +204,15 @@ the closest possible original value for either entry is bounded by
 cannot account for the failure under this assumption. The original
 unrounded values and the cause of the shift remain unknown.
 
+Changing only `sc.tolerance` from 1e-6 to 1e-8 in a temporary copy
+reproduced the first 40 printed iteration records and converged at
+iteration 61 (|dPhi| = 8.1049e-9). Columns 4 and 5 shifted by +54.02 neV
+and rounded to the reference. However, columns 10 and 11 shifted by
++2.67006 µeV. At six significant digits the comparator rejected those
+two entries (0.174908 versus 0.174905 eV, relative error 1.72e-5).
+Tightening the stopping criterion alone did not recover the full
+spectrum. Keep the original fixture, reference and comparison limit.
+
 ```bash
 ctest --test-dir build -j3 --timeout 900 --output-on-failure \
   -R '^regression_sc_(mod_doped_gaas_algaas|gaas_alas_qw|qw_inas_alsb)$'
