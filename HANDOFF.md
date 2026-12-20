@@ -168,8 +168,17 @@ With zero Dirichlet values on clipped faces, the archived
 as n doubles from 13 to 104. The anisotropic `scalar-hybrid-tensor`
 case needs its own extrapolated P1 reference (0.003121653 Å⁻²).
 Its absolute relative error falls from 1.161% to 0.0212% over the
-same meshes. Check the coupled face blocks before adopting this
-boundary treatment in the eight-band operator.
+same meshes. The coupled face tests give a different result.
+
+At Γ the normalized valence face block is indefinite despite the
+negative directional valence bound in `hybrid-symbol-review`. The
+dense n = 7 control counts 40 positive and 368 negative levels.
+At n = 52 the Kramers-reduced solve has relative residual 6.00 × 10⁻¹⁴,
+yet a recovered level lies just 2.78 × 10⁻⁴ from zero in normalized
+units. The interior probe residual also drops from 0.250 to 0.064
+between n = 13 and 52. These results leave stability under refinement
+unresolved. They establish neither exact singularity nor a safe basis
+for eliminating face variables across meshes.
 
 A direct replay of the original 4 December matrices through `certify_sparse_eigenpairs` at −0.01, 0 and
 +0.01 Å⁻¹ confirmed strict column ordering in all six archived matrices.
