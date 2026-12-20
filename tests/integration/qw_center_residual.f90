@@ -1,5 +1,5 @@
-! Center and linear terms for the quadratic through three stored matrices.
-! Assembly roundoff and quadratic variation are outside this check.
+! Local invertibility of the quadratic through three stored matrices.
+! Assembly roundoff and other cells are outside this check.
 program qw_center_residual
   use definitions, only: dp, simulation_config, validate_semantic, external_field_config
   use input_parser, only: read_config
@@ -7,7 +7,7 @@ program qw_center_residual
   use bdg_hamiltonian, only: build_bdg_hamiltonian_qw
   use linalg, only: zheev
   use outward_intervals, only: interval => real_interval_t, interval_complex_dot_bounded, &
-      interval_sqrt, interval_success, interval_subtract, interval_divide, interval_multiply
+      interval_sqrt, interval_success, interval_subtract, interval_divide, interval_multiply, interval_add
   implicit none
   integer, parameter :: n = 128
   type(interval), parameter :: zero = interval(0._dp, 0._dp)
@@ -19,7 +19,7 @@ program qw_center_residual
   real(dp) :: eig(n), rw(3*n)
   integer :: i, j, st
   type(interval) :: wr(n,n), wi(n,n), wc(n,n), hr(n,n), hi(n,n)
-  type(interval) :: residual, slope, linear
+  type(interval) :: residual, slope, linear, ratio, scale, curvature, partial, bound
 
   call read_config(cfg)
   cfg%external_field = external_field_config(.true., 'EF', 0.0001_dp)
@@ -64,7 +64,40 @@ program qw_center_residual
   ! The entire estimated variation budget includes curvature (see HANDOFF).
   if (linear%hi >= 0.584_dp) error stop 'Linear term exhausted variation budget'
 
+  ! Scale the second difference by (radius/center)^2 / 2 before weighting.
+  call interval_divide(interval(radius,radius),interval(center,center),ratio,st)
+  if (st /= interval_success) error stop 'Radius ratio failed'
+  call interval_multiply(ratio,ratio,scale,st)
+  if (st /= interval_success) error stop 'Squared radius ratio failed'
+  do j = 1,n
+    do i = 1,n
+      hr(i,j) = quadratic(real(left(i,j),dp),real(h(i,j),dp),real(right(i,j),dp))
+      hi(i,j) = quadratic(aimag(left(i,j)),aimag(h(i,j)),aimag(right(i,j)))
+    end do
+  end do
+  call weighted_norm(hr,hi,.false.,curvature)
+  call interval_add(residual,linear,partial,st)
+  if (st /= interval_success) error stop 'Partial bound failed'
+  call interval_add(partial,curvature,bound,st)
+  if (st /= interval_success) error stop 'Total bound failed'
+  print *, 'QW quadratic and total upper bounds', curvature%hi, bound%hi
+  if (bound%hi >= 1._dp) error stop 'QW interpolant invertibility unresolved'
+
 contains
+  function quadratic(a,b,c) result(value)
+    real(dp), intent(in) :: a,b,c
+    type(interval) :: value,ends,mean,delta
+    integer :: st
+    call interval_add(interval(a,a),interval(c,c),ends,st)
+    if (st /= interval_success) error stop 'Endpoint sum failed'
+    call interval_multiply(ends,interval(0.5_dp,0.5_dp),mean,st)
+    if (st /= interval_success) error stop 'Endpoint mean failed'
+    call interval_subtract(mean,interval(b,b),delta,st)
+    if (st /= interval_success) error stop 'Quadratic difference failed'
+    call interval_multiply(delta,scale,value,st)
+    if (st /= interval_success) error stop 'Quadratic scaling failed'
+  end function
+
   subroutine assemble(k,matrix)
     real(dp), intent(in) :: k
     complex(dp), allocatable, intent(out) :: matrix(:,:)
