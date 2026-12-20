@@ -1,4 +1,4 @@
-"""Dense QW spectral regression at zero magnetic field. No phase claim."""
+"""Dense QW spectral regression with electric and magnetic fields. No phase claim."""
 import re
 import sys
 import tempfile
@@ -10,7 +10,7 @@ import numpy as np
 from star_helpers import run_executable_capture
 
 
-def spectrum(exe, template, k, field):
+def spectrum(exe, template, k, field, bx=0.0):
     cfg = tomllib.loads(template)
     layer, = cfg["material"]
     if cfg["bdg"]["B_vec"] != [0, 0, 0] or layer["z_min"] != -layer["z_max"]:
@@ -21,6 +21,10 @@ def spectrum(exe, template, k, field):
         template, count = re.subn(rf"(?m)^{key}\s*=.*$", f"{key} = {value}", template)
         if count != 1:
             raise ValueError(f"Expected one {key} assignment")
+    if bx:
+        template, count = re.subn(r"(?m)^B_vec\s*=.*$", f"B_vec = [{bx}, 0.0, 0.0]", template)
+        if count != 1:
+            raise ValueError("Expected one B_vec assignment")
     if field:
         template += f'\n[external_field]\ntype = "EF"\nvalue = {field}\n'
     with tempfile.TemporaryDirectory() as work:
@@ -38,8 +42,29 @@ def spectrum(exe, template, k, field):
         levels = np.sort(np.loadtxt(data, usecols=1))
     if levels.shape != (128,) or not np.isfinite(levels).all() or levels[64] <= 0:
         raise ValueError(f"Invalid spectrum for {k=} {field=}")
-    np.testing.assert_allclose(levels, -levels[::-1], atol=1e-8, rtol=0)
+    if not bx or not k:
+        np.testing.assert_allclose(levels, -levels[::-1], atol=1e-8, rtol=0)
     return levels
+
+
+def check_zeeman_response(exe, template):
+    # Estimate the Γ minimum from the full zero-field gap and bare spin slope.
+    # Use the same asymmetric well that resolves the 11.68 µeV splitting.
+    field = 0.0001
+    gap0 = 2 * spectrum(exe, template, 0.0, field)[64]
+    slope = tomllib.loads(template)["bdg"]["g_factor"] * 5.7883818012e-5
+    estimate = gap0 / slope
+    if not 0 < estimate < 6:
+        raise ValueError(f"Expected an interior field estimate, got {estimate} T")
+    for bx in (estimate, 6.0):
+        gap = 2 * spectrum(exe, template, 0.0, field, bx)[64]
+        # Same suppression and recovery ratios as the dense QW rung.
+        if (bx == estimate and gap > 0.1 * gap0) or (bx == 6 and gap < 0.5 * gap0):
+            raise ValueError(f"Unexpected Γ gap {gap} eV at {bx} T, zero-field gap {gap0}")
+        # Particle-hole symmetry relates opposite momenta at finite field.
+        plus = spectrum(exe, template, 0.003, field, bx)
+        minus = spectrum(exe, template, -0.003, field, bx)
+        np.testing.assert_allclose(plus, -minus[::-1], atol=1e-8, rtol=0)
 
 
 def main(exe, template):
@@ -64,6 +89,8 @@ def main(exe, template):
                 reversed_k = spectrum(exe, template, -k, f)
                 np.testing.assert_allclose(levels, reversed_k, atol=1e-9, rtol=0)
             np.testing.assert_allclose(plus[65] - plus[64], expected, atol=tol, rtol=0)
+
+    check_zeeman_response(exe, template)
 
 
 if __name__ == "__main__":

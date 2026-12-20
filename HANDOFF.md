@@ -343,7 +343,11 @@ ctest --test-dir build -j3 --timeout 900 --output-on-failure \
   temporary copies of the dense fixture. With the mean potential offset
   removed, the first positive doublet splits by 11.68008 µeV at
   |kx| = 0.003 Å⁻¹ and |E| = 0.0001 V/Å. The test checks both signs of
-  each input at zero magnetic field. It does not locate a phase boundary.
+  each input at zero magnetic field. At E = 0.0001 V/Å it also checks
+  suppression of the Γ gap near the bare Zeeman estimate (3.879 T),
+  recovery at 6 T and particle-hole pairing across opposite momenta
+  at both fields. The sampled Γ gap remains finite (0.954 µeV at the
+  estimate). This does not establish a phase boundary.
   Keep the QW cell uncovered pending a QW-specific phase comparison.
 - `regression_topology_rashba_phase` reported four eigenvalues and a
   2.993 meV gap at Bx = 6 T, kz = 0 (μ = 637.928 meV, Δ = 0.2 meV,
