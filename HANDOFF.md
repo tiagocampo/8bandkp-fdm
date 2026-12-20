@@ -163,6 +163,14 @@ by at most 5.065 µeV. The differences vary nonmonotonically. These
 comparisons establish diagnostic targets only. Native finite-difference
 coverage remains open.
 
+With zero Dirichlet values on clipped faces, the archived
+`scalar-hybrid-face` kinetic error falls from −1.890 to −0.035 meV
+as n doubles from 13 to 104. The anisotropic `scalar-hybrid-tensor`
+case needs its own extrapolated P1 reference (0.003121653 Å⁻²).
+Its absolute relative error falls from 1.161% to 0.0212% over the
+same meshes. Check the coupled face blocks before adopting this
+boundary treatment in the eight-band operator.
+
 A direct replay of the original 4 December matrices through `certify_sparse_eigenpairs` at −0.01, 0 and
 +0.01 Å⁻¹ confirmed strict column ordering in all six archived matrices.
 The Hermiticity check rejected all three full hexagons. All three interior
