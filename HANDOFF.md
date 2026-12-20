@@ -118,9 +118,14 @@ The same tests reconstruct the real pairing tensor from the oriented
 band pairs (1,4), (2,3), (5,6) and (7,8) at each site. Both pairing
 blocks match exactly, including all zeros, for the stored Δ. This
 checks the implementation of ADR 0008. The physical choice of tensor
-remains open below. Together these checks cover 512 conduction and
-8,192 pairing entries out of 16,384 per matrix. The conduction–valence
-couplings and valence blocks still need independent checks.
+remains open below.
+
+At ky = 0 the conduction–valence check uses phases times square roots
+of rational weights. It checks both directions and both Nambu sectors,
+with the in-plane terms odd in kx and the confinement term even.
+The Debug error bound was 2.221 × 10⁻¹⁶ eV per entry. Together the
+checks cover 512 conduction, 8,192 pairing and 3,072 conduction–valence
+entries per matrix. The remaining 4,608 entries are in the valence blocks.
 
 Run both cases with `ctest --test-dir build -R '^verification_qw_center_residual' --no-tests=error`.
 

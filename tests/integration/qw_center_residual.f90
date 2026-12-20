@@ -159,6 +159,7 @@ contains
     if (any(shape(matrix) /= n)) error stop 'Unexpected QW dimension'
     call check_conduction(k,matrix)
     call check_conduction_spin(matrix)
+    call check_interband(k,matrix)
     call check_pairing(matrix)
   end subroutine
 
@@ -254,6 +255,58 @@ contains
     end do
     print *, 'QW conduction spin error bound (eV)', worst
     if (worst >= entry_budget) error stop 'Conduction spin mixing exceeds node budget'
+  end subroutine
+
+  ! At ky=0 the in-plane terms coincide. Reduce the Kane coefficients
+  ! independently to phases times sqrt(weight/6), including the -i in PZ.
+  subroutine check_interband(k,matrix)
+    real(dp), intent(in) :: k
+    complex(dp), intent(in) :: matrix(n,n)
+    integer, parameter :: sites = n/16, half = n/2
+    complex(dp), parameter :: iu = (0._dp,1._dp)
+    integer, parameter :: weight(6,2) = reshape([3,4,1,0,2,2, 0,1,4,3,2,2],[6,2])
+    complex(dp), parameter :: phase(6,2) = reshape([complex(dp) :: iu,-iu,iu,1._dp,1._dp,1._dp, &
+        1._dp,-1._dp,1._dp,-1._dp,iu,iu],[6,2])
+    integer :: v,c,row,col,a,b,st
+    logical :: transverse
+    real(dp) :: worst,parity
+    type(interval) :: ratio_sq,factor,term,expected
+    complex(dp) :: undo
+
+    worst = 0._dp
+    do c = 1,2
+      do v = 1,6
+        transverse = (c == 1 .and. (v == 2 .or. v == 5)) .or. (c == 2 .and. (v == 3 .or. v == 6))
+        parity = merge(1._dp,-1._dp,transverse)
+        undo = conjg(phase(v,c))
+        call interval_divide(point(real(weight(v,c),dp)),point(6._dp),ratio_sq,st)
+        if (st /= interval_success) error stop 'Kane weight failed'
+        call interval_sqrt(ratio_sq,factor,st)
+        if (st /= interval_success) error stop 'Kane coefficient failed'
+        do col = 1,sites
+          do row = 1,sites
+            a = (v-1)*sites + row
+            b = (5+c)*sites + col
+            term = zero
+            if (transverse) then
+              term = point(setup%kpterms(row,col,6))
+            else if (row == col) then
+              call interval_multiply(point(k),point(setup%kpterms(row,col,4)),term,st)
+              if (st /= interval_success) error stop 'In-plane Kane term failed'
+            end if
+            call interval_multiply(factor,term,expected,st)
+            if (st /= interval_success) error stop 'Kane product failed'
+            ! Hermitian transpose for the reverse direction, -conjg(H(-k)) for holes.
+            call compare_real_entry(undo*matrix(a,b),expected,worst)
+            call compare_real_entry(undo*conjg(matrix(b,a)),expected,worst)
+            call compare_real_entry(-parity*undo*conjg(matrix(half+a,half+b)),expected,worst)
+            call compare_real_entry(-parity*undo*matrix(half+b,half+a),expected,worst)
+          end do
+        end do
+      end do
+    end do
+    print *, 'QW interband error bound (eV)', worst
+    if (worst >= entry_budget) error stop 'Interband assembly exceeds node budget'
   end subroutine
 
   function point(x) result(value)
