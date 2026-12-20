@@ -83,10 +83,13 @@ upper bound below one would exclude zero throughout those cells by
 invertibility of the transformed matrix. These are floating-point
 estimates. At 3.883 T and m = 3.5 × 10⁻⁵ Å⁻¹,
 [verification_qw_center_residual](tests/integration/qw_center_residual.f90)
-encloses the first term for the stored H(m) and rounded W. The Debug
-upper bound was 1.084 × 10⁻⁵ (rounded up). The 0.416 budget uses an
-estimated variation. Coefficient reconstruction, the two variation
-terms and the other centers still need interval checks.
+bounds the center residual and linear term for the quadratic through
+the stored matrices at 0, m and 2m. The centered difference
+`(H(2m) − H(0))/(2m)` gives the derivative at m for that interpolant.
+With rounded W and outward rounding from the subtraction onward,
+the Debug upper bounds were 1.084 × 10⁻⁵ and 0.57536 respectively.
+The variation budget of 0.584 is an estimate. Curvature, errors in
+matrix assembly and the other centers remain unchecked.
 
 ### InAsW pairing convention at Γ
 
