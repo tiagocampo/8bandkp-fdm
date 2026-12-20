@@ -83,12 +83,13 @@ upper bound below one would exclude zero throughout those cells by
 invertibility of the transformed matrix. These are floating-point
 estimates. At 3.883 T and m = 3.5 × 10⁻⁵ Å⁻¹,
 [verification_qw_center_residual](tests/integration/qw_center_residual.f90)
-bounds all three terms for the quadratic through the stored matrices
-at 0, m and 2m. With rounded W and outward interval arithmetic the
-Debug upper bounds were 1.082 × 10⁻⁵, 0.575356 and 0.008451.
-The total upper bound of 0.583817 excludes zero for this interpolant
-within radius 1.667 × 10⁻⁶ Å⁻¹ of m. Matrix assembly errors and the
-other centers remain unchecked.
+uses one quadratic through the stored matrices at 0, m and 2m.
+It translates the coefficients with outward rounding to three adjacent
+cells of radius r = 1.667 × 10⁻⁶ Å⁻¹ centered at m − 2r, m and m + 2r.
+The Debug upper bounds on the sum were 0.515182, 0.583817 and
+0.432511 respectively. All three are below one, excluding zero for
+this interpolant over [3, 4] × 10⁻⁵ Å⁻¹ at 3.883 T. This check does
+not cover matrix assembly errors, other fields or the full momentum domain.
 
 ### InAsW pairing convention at Γ
 

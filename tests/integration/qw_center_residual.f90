@@ -1,5 +1,5 @@
 ! Local invertibility of the quadratic through three stored matrices.
-! Assembly roundoff and other cells are outside this check.
+! Assembly roundoff and momenta outside the three cells are outside this check.
 program qw_center_residual
   use definitions, only: dp, simulation_config, validate_semantic, external_field_config
   use input_parser, only: read_config
@@ -17,9 +17,10 @@ program qw_center_residual
   complex(dp), allocatable :: h(:,:), left(:,:), right(:,:)
   complex(dp) :: w(n,n), work(64*n)
   real(dp) :: eig(n), rw(3*n)
-  integer :: i, j, st
+  integer :: i, j, st, shift
   type(interval) :: wr(n,n), wi(n,n), wc(n,n), hr(n,n), hi(n,n)
-  type(interval) :: residual, slope, linear, ratio, scale, curvature, partial, bound
+  type(interval) :: lr(n,n), li(n,n), qr(n,n), qi(n,n)
+  type(interval) :: residual, linear, ratio, scale, curvature, partial, bound
 
   call read_config(cfg)
   cfg%external_field = external_field_config(.true., 'EF', 0.0001_dp)
@@ -31,62 +32,57 @@ program qw_center_residual
   call assemble(0._dp,left)
   call assemble(2*center,right)
   call simulation_setup_free(setup)
-  w = h
-  call zheev('V','U',n,w,n,eig,work,size(work),rw,st)
-  if (st /= 0) error stop 'QW eigensolver failed'
-  if (minval(abs(eig)) <= 0._dp) error stop 'Singular QW center'
-  do j = 1,n
-    w(:,j) = w(:,j) / sqrt(abs(eig(j)))
-  end do
 
-  ! Treat the rounded transform as a fixed matrix.
-  wr%lo = real(w,dp); wr%hi = wr%lo
-  wi%lo = aimag(w); wi%hi = wi%lo
-  wc%lo = -wi%lo; wc%hi = wc%lo
-  hr%lo = real(h,dp); hr%hi = hr%lo
-  hi%lo = aimag(h); hi%hi = hi%lo
-  call weighted_norm(hr,hi,.true.,residual)
-  print *, 'QW center residual upper bound', residual%hi
-  if (residual%hi >= 0.416_dp) error stop 'Center residual exceeds remaining budget'
-
-  ! For a quadratic the centered difference is its exact derivative at m.
-  ! Enclose the subtraction and division before applying the weights.
-  do j = 1,n
-    do i = 1,n
-      hr(i,j) = derivative(real(left(i,j),dp),real(right(i,j),dp))
-      hi(i,j) = derivative(aimag(left(i,j)),aimag(right(i,j)))
-    end do
-  end do
-  call weighted_norm(hr,hi,.false.,slope)
-  call interval_multiply(interval(radius,radius),slope,linear,st)
-  if (st /= interval_success) error stop 'Linear scaling failed'
-  print *, 'QW linear variation upper bound', linear%hi
-  ! The entire estimated variation budget includes curvature (see HANDOFF).
-  if (linear%hi >= 0.584_dp) error stop 'Linear term exhausted variation budget'
-
-  ! Scale the second difference by (radius/center)^2 / 2 before weighting.
+  ! Use t = (k-center)/radius. The closed cells in t touch at -1 and +1.
   call interval_divide(interval(radius,radius),interval(center,center),ratio,st)
   if (st /= interval_success) error stop 'Radius ratio failed'
   call interval_multiply(ratio,ratio,scale,st)
   if (st /= interval_success) error stop 'Squared radius ratio failed'
-  do j = 1,n
-    do i = 1,n
-      hr(i,j) = quadratic(real(left(i,j),dp),real(h(i,j),dp),real(right(i,j),dp))
-      hi(i,j) = quadratic(aimag(left(i,j)),aimag(h(i,j)),aimag(right(i,j)))
+  do shift = -2,2,2
+    print *, 'QW cell offset in radii', shift
+    do j = 1,n
+      do i = 1,n
+        call translate(real(left(i,j),dp),real(h(i,j),dp),real(right(i,j),dp), &
+                       shift,hr(i,j),lr(i,j),qr(i,j))
+        call translate(aimag(left(i,j)),aimag(h(i,j)),aimag(right(i,j)), &
+                       shift,hi(i,j),li(i,j),qi(i,j))
+      end do
     end do
+    ! The midpoint only selects W. All three norms use interval inputs.
+    w = cmplx((hr%lo+hr%hi)/2, (hi%lo+hi%hi)/2, dp)
+    call zheev('V','U',n,w,n,eig,work,size(work),rw,st)
+    if (st /= 0) error stop 'QW eigensolver failed'
+    if (minval(abs(eig)) <= 0._dp) error stop 'Singular QW center'
+    do j = 1,n
+      w(:,j) = w(:,j) / sqrt(abs(eig(j)))
+    end do
+
+    ! Treat the rounded transform as a fixed matrix.
+    wr%lo = real(w,dp); wr%hi = wr%lo
+    wi%lo = aimag(w); wi%hi = wi%lo
+    wc%lo = -wi%lo; wc%hi = wc%lo
+    call weighted_norm(hr,hi,.true.,residual)
+    print *, 'QW center residual upper bound', residual%hi
+    if (residual%hi >= 0.416_dp) error stop 'Center residual exceeds remaining budget'
+
+    call weighted_norm(lr,li,.false.,linear)
+    print *, 'QW linear variation upper bound', linear%hi
+    if (linear%hi >= 0.584_dp) error stop 'Linear term exhausted variation budget'
+    call weighted_norm(qr,qi,.false.,curvature)
+    call interval_add(residual,linear,partial,st)
+    if (st /= interval_success) error stop 'Partial bound failed'
+    call interval_add(partial,curvature,bound,st)
+    if (st /= interval_success) error stop 'Total bound failed'
+    print *, 'QW quadratic and total upper bounds', curvature%hi, bound%hi
+    if (bound%hi >= 1._dp) error stop 'QW interpolant invertibility unresolved'
   end do
-  call weighted_norm(hr,hi,.false.,curvature)
-  call interval_add(residual,linear,partial,st)
-  if (st /= interval_success) error stop 'Partial bound failed'
-  call interval_add(partial,curvature,bound,st)
-  if (st /= interval_success) error stop 'Total bound failed'
-  print *, 'QW quadratic and total upper bounds', curvature%hi, bound%hi
-  if (bound%hi >= 1._dp) error stop 'QW interpolant invertibility unresolved'
 
 contains
-  function quadratic(a,b,c) result(value)
+  subroutine translate(a,b,c,offset,constant,slope,curve)
     real(dp), intent(in) :: a,b,c
-    type(interval) :: value,ends,mean,delta
+    integer, intent(in) :: offset
+    type(interval), intent(out) :: constant,slope,curve
+    type(interval) :: ends,mean,delta,difference,half_difference,first,tmp
     integer :: st
     call interval_add(interval(a,a),interval(c,c),ends,st)
     if (st /= interval_success) error stop 'Endpoint sum failed'
@@ -94,8 +90,30 @@ contains
     if (st /= interval_success) error stop 'Endpoint mean failed'
     call interval_subtract(mean,interval(b,b),delta,st)
     if (st /= interval_success) error stop 'Quadratic difference failed'
-    call interval_multiply(delta,scale,value,st)
+    call interval_multiply(delta,scale,curve,st)
     if (st /= interval_success) error stop 'Quadratic scaling failed'
+    call interval_subtract(interval(c,c),interval(a,a),difference,st)
+    if (st /= interval_success) error stop 'Difference failed'
+    call interval_multiply(difference,interval(0.5_dp,0.5_dp),half_difference,st)
+    if (st /= interval_success) error stop 'Half difference failed'
+    call interval_multiply(half_difference,ratio,first,st)
+    if (st /= interval_success) error stop 'Linear scaling failed'
+
+    ! b + first*t + curve*t^2 at t = offset + u, |u| <= 1.
+    tmp = shifted_sum(first,curve,offset)
+    constant = shifted_sum(interval(b,b),tmp,offset)
+    slope = shifted_sum(first,curve,2*offset)
+  end subroutine
+
+  function shifted_sum(base,coefficient,factor) result(value)
+    type(interval), intent(in) :: base,coefficient
+    integer, intent(in) :: factor
+    type(interval) :: value,product
+    integer :: st
+    call interval_multiply(coefficient,interval(real(factor,dp),real(factor,dp)),product,st)
+    if (st /= interval_success) error stop 'Translation scaling failed'
+    call interval_add(base,product,value,st)
+    if (st /= interval_success) error stop 'Translation sum failed'
   end function
 
   subroutine assemble(k,matrix)
@@ -105,16 +123,6 @@ contains
         k, cfg%bdg%mu, cfg%bdg%delta_0, cfg%bdg%B_vec, cfg%bdg%g_factor)
     if (any(shape(matrix) /= n)) error stop 'Unexpected QW dimension'
   end subroutine
-
-  function derivative(lo,hi_value) result(value)
-    real(dp), intent(in) :: lo,hi_value
-    type(interval) :: value,difference
-    integer :: st
-    call interval_subtract(interval(hi_value,hi_value),interval(lo,lo),difference,st)
-    if (st /= interval_success) error stop 'Difference failed'
-    call interval_divide(difference,interval(2*center,2*center),value,st)
-    if (st /= interval_success) error stop 'Derivative failed'
-  end function
 
   subroutine weighted_norm(xr,xi,subtract_sign,root)
     type(interval), intent(in) :: xr(n,n),xi(n,n)
