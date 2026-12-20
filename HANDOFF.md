@@ -225,6 +225,13 @@ first-order estimates match all 12 energy shifts within 0.003 neV.
 This accounts for the change between stopping criteria without
 establishing the provenance of the historical potential.
 
+A linear interpolation of the two measured spectra cannot reproduce
+the stored row. For `E(t) = E40 + t (E61 − E40)`, the six-digit rounding
+intervals (±0.5 µeV for these entries) require at least 71.39% of the
+shift in column 4 but at most 24.30% in column 10. This rules out a
+common interpolation fraction only. Intermediate SC iterations can
+follow a different path, so retain the historical input and reference.
+
 ```bash
 ctest --test-dir build -j3 --timeout 900 --output-on-failure \
   -R '^regression_sc_(mod_doped_gaas_algaas|gaas_alas_qw|qw_inas_alsb)$'
