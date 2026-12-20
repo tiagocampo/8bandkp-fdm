@@ -153,6 +153,16 @@ For both CB1 states, 99.18% of the conduction weight projects onto
 spatially constant spin components in the Euclidean norm. This does
 not isolate the contribution of interband terms to the energy error.
 
+The 4 December archive provides two separate checks for the 50 Å hexagon.
+The extrapolated scalar Dirichlet ground eigenvalue in `scalar-dirichlet`
+is 0.002862138 Å⁻². Multiplying by 56.865403 eV Å² gives a kinetic
+shift of 162.757 meV for the isolated scalar operator. For the coupled
+eight-band problem at Γ, all archived `cut-cell-conforming` P2 meshes
+with n ≥ 12 differ from the `p2-wire` CB1 reference (0.987286143 eV)
+by at most 5.065 µeV. The differences vary nonmonotonically. These
+comparisons establish diagnostic targets only. Native finite-difference
+coverage remains open.
+
 A direct replay of the original 4 December matrices through `certify_sparse_eigenpairs` at −0.01, 0 and
 +0.01 Å⁻¹ confirmed strict column ordering in all six archived matrices.
 The Hermiticity check rejected all three full hexagons. All three interior
