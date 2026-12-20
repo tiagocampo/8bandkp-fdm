@@ -358,6 +358,18 @@ def main() -> int:
             _assert(result.returncode == 1 and f"executed={executed}, passed=0" in result.stderr,
                     f"unsafe JUnit evidence accepted: {records}", result)
 
+        # Preserve the explicit JUnit outcome even across retries.
+        for outcome, label in (
+            ('<failure message="Failed"/>', 'failure'),
+            ('<failure message="Timeout"/>', 'timeout'),
+            ('<error/>', 'error'),
+        ):
+            record = f'<testcase name="fixture_test">{outcome}</testcase>'
+            results_file.write_text(f"<testsuite>{record}{passed}</testsuite>")
+            result = _run(root, build, results_file)
+            _assert(result.returncode == 1 and f"JUnit {label}: fixture_test" in result.stderr,
+                    f"missing JUnit {label} diagnostic", result)
+
         missing_results = root / "missing-results.xml"
         result = _run(root, build, missing_results)
         _assert(result.returncode != 0, "missing results file must fail", result)

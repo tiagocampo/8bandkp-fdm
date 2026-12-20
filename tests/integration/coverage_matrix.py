@@ -162,11 +162,21 @@ def load_ctest_results(results_file: str | None) -> dict[str, dict[str, bool]]:
         executed = status in {"run", "passed", "pass", "fail", "failed", "error"} and testcase.find("skipped") is None
         passed = (executed and status in {"run", "passed", "pass"}
                   and testcase.find("failure") is None and testcase.find("error") is None)
+        # Report only explicit JUnit outcomes. A failure alone does not
+        # distinguish a numerical mismatch from a crashed executable.
+        timeout = status == "timeout" or any(
+            node.get("message", "").strip().lower() == "timeout"
+            for node in testcase.findall("failure")
+        )
+        error = status == "error" or testcase.find("error") is not None
         # Report any execution, but require every recorded attempt to pass.
         prior = results.get(name, {"executed": False, "passed": True})
         results[name] = {
             "executed": prior["executed"] or executed,
             "passed": prior["passed"] and passed,
+            "timeout": prior.get("timeout", False) or timeout,
+            "error": prior.get("error", False) or error,
+            "failure": prior.get("failure", False) or (executed and not passed and not timeout and not error),
         }
     return results
 
@@ -496,6 +506,10 @@ def main() -> None:
         f"aspirational={n_aspirational}, "
         f"green={n_green}, yellow={n_yellow}, red={n_red}, orphan={n_orphan}",
     ]
+    for name, evidence in sorted(test_results.items()):
+        for outcome in ("timeout", "error", "failure"):
+            if evidence[outcome]:
+                summary_lines.append(f"JUnit {outcome}: {name}")
     if vocabulary_errors:
         summary_lines.append("UNKNOWN VOCABULARY:")
         summary_lines.extend(f"  - {error}" for error in vocabulary_errors)
