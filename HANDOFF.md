@@ -81,8 +81,12 @@ W = V |D|⁻¹ᐟ². The Frobenius norm sum
 stayed below 0.057 at 3.879 T and 0.584 at 3.883 T. A verified
 upper bound below one would exclude zero throughout those cells by
 invertibility of the transformed matrix. These are floating-point
-estimates. Coefficient reconstruction and transformed products still
-need outward rounding before claiming an interval certificate.
+estimates. At 3.883 T and m = 3.5 × 10⁻⁵ Å⁻¹,
+[verification_qw_center_residual](tests/integration/qw_center_residual.f90)
+encloses the first term for the stored H(m) and rounded W. The Debug
+upper bound was 1.084 × 10⁻⁵ (rounded up). The 0.416 budget uses an
+estimated variation. Coefficient reconstruction, the two variation
+terms and the other centers still need interval checks.
 
 ### InAsW pairing convention at Γ
 

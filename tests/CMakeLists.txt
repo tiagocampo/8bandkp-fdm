@@ -2894,3 +2894,11 @@ add_test(NAME regression_qw_gamma_pfaffian COMMAND qw_gamma_pfaffian)
 set_tests_properties(regression_qw_gamma_pfaffian PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qw_gamma_case"
     LABELS "regression" TIMEOUT 30 ENVIRONMENT "OMP_NUM_THREADS=1")
+
+add_executable(qw_center_residual integration/qw_center_residual.f90)
+target_link_libraries(qw_center_residual PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
+configure_file(regression/configs/topology_dense_qw_bdg.toml qw_center_case/input.toml COPYONLY)
+add_test(NAME verification_qw_center_residual COMMAND qw_center_residual)
+set_tests_properties(verification_qw_center_residual PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/qw_center_case"
+    LABELS "verification;numerical" TIMEOUT 30 ENVIRONMENT "OMP_NUM_THREADS=1")
