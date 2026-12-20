@@ -186,6 +186,16 @@ The InAs/AlSb control converged but failed its eigenvalue comparison in
 (relative error 2.20e-6, limit 1e-8). This additional failure remains open.
 The run does not isolate the cause or establish full-suite performance.
 
+The two observed values match the parent of recovery commit `7c374a9`.
+That commit changed only those two numeric entries in the reference.
+The current file matches the SHA-256 in the [recovery inventory](docs/recovery/2026-10-04-snapshot-recovery.md).
+The TOML fixture and test script are unchanged since that parent.
+The QW writer uses `G14.6`, a step of 1 µeV here. The comparison allows
+about 0.00455 µeV at this energy. Two values on opposite sides of
+−0.4548355 eV can therefore fail after formatting even if their unrounded
+difference passes. Capture unrounded energies before attributing the
+failure to rounding or changing the reference.
+
 ```bash
 ctest --test-dir build -j3 --timeout 900 --output-on-failure \
   -R '^regression_sc_(mod_doped_gaas_algaas|gaas_alas_qw|qw_inas_alsb)$'
