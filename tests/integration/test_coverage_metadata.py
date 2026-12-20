@@ -349,6 +349,7 @@ def main() -> int:
         failed = '<testcase name="fixture_test" status="fail"/>'
         for records, executed in (
             (failed, 1), (failed + passed, 1), (passed + failed, 1),
+            (passed + '<testcase name="fixture_test" status="timeout"/>', 1),
             (passed + '<testcase name="fixture_test"><error/></testcase>', 1),
             ('<testcase name="fixture_test" status="notrun"/>', 0),
             ('<testcase name="fixture_test" status="unknown"/>', 0),
@@ -382,6 +383,19 @@ def main() -> int:
         _assert(result.returncode != 0, "malformed results file must fail", result)
         _assert("results file" in result.stderr.lower(),
                 "malformed results failure is not reported", result)
+
+        # A passing test must not mask a different failure in the same cell.
+        for shared in (False, True):
+            annotation = "observable=Eg geometry=bulk material=GaAs"
+            root, build, _ = _fixture(stack, annotation=annotation, cell="Eg bulk GaAs")
+            _add_annotation(root, filename="verify_fixture.py" if shared else "verify_second.py",
+                            annotation=annotation, test_name="second_test")
+            results_file = root / "results.xml"
+            results_file.write_text(f'<testsuite>{passed}<testcase name="second_test" '
+                                    'status="fail"/></testsuite>')
+            result = _run(root, build, results_file)
+            _assert(result.returncode == 1 and "executed=1, passed=0" in result.stderr,
+                    f"mixed evidence accepted (shared={shared})", result)
 
         # Unknown annotation vocabulary is a hard error.
         root, build, _ = _fixture(

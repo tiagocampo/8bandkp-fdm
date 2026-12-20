@@ -159,7 +159,7 @@ def load_ctest_results(results_file: str | None) -> dict[str, dict[str, bool]]:
             raise RuntimeError(f"invalid results file {path}: testcase missing name")
         # CTest emits status="run" on success. Plain JUnit may omit status.
         status = testcase.get("status", "run").strip().lower()
-        executed = status in {"run", "passed", "pass", "fail", "failed", "error"} and testcase.find("skipped") is None
+        executed = status in {"run", "passed", "pass", "fail", "failed", "error", "timeout"} and testcase.find("skipped") is None
         passed = (executed and status in {"run", "passed", "pass"}
                   and testcase.find("failure") is None and testcase.find("error") is None)
         # Report only explicit JUnit outcomes. A failure alone does not
@@ -327,7 +327,9 @@ def cross_reference(
         enabled_results = [test_results.get(t["name"], {}) for t in registered
                            if not t["disabled"]]
         ann["executed"] = any(r.get("executed", False) for r in enabled_results)
-        ann["passed"] = any(r.get("passed", False) for r in enabled_results)
+        ann["passed"] = ann["executed"] and all(
+            r["passed"] for r in enabled_results if r.get("executed")
+        )
         k = cell_key(ann["observable"], ann["geometry"], ann["material"])
         if k not in coverage:
             coverage[k] = []
@@ -339,11 +341,12 @@ def cross_reference(
         covering = coverage.get(k, [])
         runnable = [a for a in covering if a["runnable"]]
         disabled = [a for a in covering if a["disabled"]]
-        passed = [a for a in runnable if a["executed"] and a["passed"]]
+        executed = [a for a in runnable if a["executed"]]
+        passed = bool(executed) and all(a["passed"] for a in executed)
         if passed:
-            has_ref = any(a.get("ref") for a in passed)
+            has_ref = any(a.get("ref") for a in executed)
             status = "green" if has_ref else "yellow"
-        elif disabled:
+        elif disabled and not executed:
             status = "disabled"
         else:
             status = "red"
@@ -354,7 +357,7 @@ def cross_reference(
             "runnable": bool(runnable),
             "disabled": bool(disabled),
             "executed": any(a["executed"] for a in covering),
-            "passed": any(a["passed"] for a in covering),
+            "passed": passed,
         })
 
     orphans = []
