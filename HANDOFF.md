@@ -48,6 +48,18 @@ tests use chain fixtures. Keep the QW cell open until a specified
 in-plane model and momentum domain support an independent invariant
 comparison on the actual InAsW Hamiltonian.
 
+A local 20 December probe found a Γ Pfaffian sign change on the
+existing November build. The driver normally exports only spectral
+and state diagnostics. In a temporary copy of its preprocessed source,
+call `lattice_trim_log_candidate` before diagonalization with the
+grouped Nambu matrix as A and zero hopping. Both endpoints then
+represent Γ. Compare the first sign across fields only. With the dense
+InAsW fixture, EF = 0.0001 V/Å and μ = 0.054 eV, the sign was +1 at
+Bx = 3.879 T and −1 at 3.883 T. Both matrix PHS residuals were zero.
+Both eigenvalue files matched the unmodified executable byte for byte.
+Repeat on a current build before using this bracket for regression.
+It supplies no independent second momentum or global invariant.
+
 ### InAsW pairing convention at Γ
 
 The open question is whether `delta_0` represents uniform pairing of
