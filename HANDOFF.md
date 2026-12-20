@@ -109,13 +109,18 @@ A separate interval check holds the stored profile, kpterms and μ fixed.
 It reconstructs the two conduction A blocks in each Nambu sector at
 all three nodes, including the diagonal profile and μ shifts. Across
 both fields the Debug upper bound was 2.665 × 10⁻¹⁵ eV per entry.
+For conduction spin mixing, bands 7 and 8 have equal QW phases.
+The electron on-site coupling is −g μB Bx/2 and the hole coupling
+has the opposite sign. With the stored parameters the error bound
+was 2.169 × 10⁻¹⁹ eV per entry. All off-site couplings were zero.
+
 The same tests reconstruct the real pairing tensor from the oriented
 band pairs (1,4), (2,3), (5,6) and (7,8) at each site. Both pairing
 blocks match exactly, including all zeros, for the stored Δ. This
 checks the implementation of ADR 0008. The physical choice of tensor
-remains open below. Together these checks cover 256 conduction and
-8,192 pairing entries out of 16,384 per matrix. Interband terms, spin
-mixing and valence blocks still need independent checks.
+remains open below. Together these checks cover 512 conduction and
+8,192 pairing entries out of 16,384 per matrix. The conduction–valence
+couplings and valence blocks still need independent checks.
 
 Run both cases with `ctest --test-dir build -R '^verification_qw_center_residual' --no-tests=error`.
 

@@ -1,7 +1,7 @@
 ! Local invertibility of the quadratic through three stored matrices.
 ! The perturbation budget is conditional. Actual assembly errors are unknown.
 program qw_center_residual
-  use definitions, only: dp, simulation_config, validate_semantic, external_field_config
+  use definitions, only: dp, mu_B, simulation_config, validate_semantic, external_field_config
   use input_parser, only: read_config
   use simulation_setup_mod, only: simulation_setup, simulation_setup_init, simulation_setup_free
   use bdg_hamiltonian, only: build_bdg_hamiltonian_qw
@@ -158,6 +158,7 @@ contains
         k, cfg%bdg%mu, cfg%bdg%delta_0, cfg%bdg%B_vec, cfg%bdg%g_factor)
     if (any(shape(matrix) /= n)) error stop 'Unexpected QW dimension'
     call check_conduction(k,matrix)
+    call check_conduction_spin(matrix)
     call check_pairing(matrix)
   end subroutine
 
@@ -221,6 +222,38 @@ contains
     end do
     print *, 'QW kx and conduction assembly error bound (eV)', k, worst
     if (worst >= entry_budget) error stop 'Conduction assembly exceeds node budget'
+  end subroutine
+
+  ! Bands 7 and 8 have the same QW phase, so the two sigma_x entries
+  ! remain +1. The real Zeeman term changes sign in the hole block.
+  subroutine check_conduction_spin(matrix)
+    complex(dp), intent(in) :: matrix(n,n)
+    integer, parameter :: sites = n/16
+    integer :: row,col,band,a,b,st
+    type(interval) :: magnetic,zeeman
+    real(dp) :: worst
+
+    call interval_multiply(point(mu_B),point(cfg%bdg%B_vec(1)),magnetic,st)
+    if (st /= interval_success) error stop 'Magnetic energy enclosure failed'
+    call interval_multiply(point(-0.5_dp*cfg%bdg%g_factor),magnetic,zeeman,st)
+    if (st /= interval_success) error stop 'Zeeman enclosure failed'
+    worst = 0._dp
+    do band = 6,7
+      do col = 1,sites
+        do row = 1,sites
+          a = band*sites + row
+          b = (13-band)*sites + col
+          if (row == col) then
+            call compare_real_entry(matrix(a,b),zeeman,worst)
+            call compare_real_entry(-matrix(n/2+a,n/2+b),zeeman,worst)
+          else if (matrix(a,b) /= 0._dp .or. matrix(n/2+a,n/2+b) /= 0._dp) then
+            error stop 'Unexpected off-site conduction spin mixing'
+          end if
+        end do
+      end do
+    end do
+    print *, 'QW conduction spin error bound (eV)', worst
+    if (worst >= entry_budget) error stop 'Conduction spin mixing exceeds node budget'
   end subroutine
 
   function point(x) result(value)
