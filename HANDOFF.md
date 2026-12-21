@@ -29,13 +29,18 @@ were unchanged across the run.
    remaining. At `fb5e866`, all seven regressions from
    `regression_gfactor_qw_vb` through `regression_landau_analytical`
    passed in 6.82 s. JUnit matched the selection with no skips.
-   The two batches cover 18 of 71 cases across revisions. Next run
-   `regression_sc_gaas_alas_qw` and `regression_sc_qw_inas_alsb`
-   by name, keeping the revision, exit status, log and JUnit.
-2. **Resolve the InAs/AlSb self-consistent regression.** The 19 December
-   JUnit run failed `regression_sc_qw_inas_alsb`. Recover the original
-   reference generation conditions before changing any data. The parallel
-   SC section records the checks already exhausted.
+   Three batches now cover 20 of 71 cases across revisions. Resume
+   with the group starting at `regression_qw_optical_matrix_selection`
+   after checking the direct quick-start simulation.
+2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
+   Debug replay at `33b4ce6` reproduced the 19 December failure. Both
+   loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
+   9.4280e-7). InAs/AlSb (iteration 40, |dPhi| 8.4552e-7) passed the
+   benchmark checks but failed the eigenvalue comparison at row 1,
+   column 4 (−0.454836 vs −0.454835 eV, relative error 2.20e-6,
+   limit 1e-8). Reopen the investigation when independent information
+   about reference generation becomes available. See the parallel SC
+   section for prior checks.
 3. **Close scientific acceptance.** Reassess the four open historical
    regressions below, the inconclusive InAs spectral checks and the three
    unmapped requirements. A narrower release would need an explicit scope
