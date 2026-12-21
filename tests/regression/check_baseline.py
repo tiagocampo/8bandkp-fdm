@@ -52,6 +52,24 @@ def check(name, output):
         spacing = 1000 * (gamma[11] - gamma[9])
         require(gamma[0] == 0 and abs(spacing - 144.36) < 0.2,
                 f"Unexpected QW spacing: {spacing} meV")
+        energies = gamma[1:]
+        require(energies == sorted(energies), "Unordered QW energies at Gamma")
+        profile = rows(output / "potential_profile.dat", 201, 4)
+        barrier, well = profile[0], profile[100]
+        for i, point in enumerate(profile):
+            z = -200 + 2 * i
+            expected = well if abs(z) <= 50 else barrier
+            require(point[0] == z and point[1:] == expected[1:],
+                    f"Unexpected GaAs/AlGaAs profile at z={z}")
+        for state, energy in enumerate(energies, 1):
+            low, high = (barrier[1], well[1]) if state <= 8 else (well[3], barrier[3])
+            require(low < energy < high, f"Unbound QW state {state} at Gamma")
+            wave = rows(output / f"eigenfunctions_k_00001_ev_{state:05d}.dat", 201, 9)
+            require(all(w[0] == p[0] for w, p in zip(wave, profile)),
+                    f"QW grid mismatch for state {state}")
+            weights = [sum(x*x for x in w[1:]) for w in wave]
+            inside = sum(weight for w, weight in zip(wave, weights) if abs(w[0]) <= 50)
+            require(inside > sum(weights) / 2, f"QW state {state} not localized in GaAs")
     else:
         raise ValueError(name)
 

@@ -28,10 +28,17 @@ The modulation-doped GaAs/AlGaAs well converged at iteration 63
 (|dPhi| 7.2056e-7), both below 1e-6. Maximum relative eigenvalue
 errors were 7.60e-6 and 1.31e-6 respectively (limit 1e-5).
 
-1. **Verify the direct quantum-well example.** Run `bandStructure`
-   with `qw_gaas_algaas.toml` in isolation. Check the potential profile,
-   confined subbands and ordering at k=0 against the direct checklist.
-   Then resume regression testing with `regression_wire_gaas_rectangle`.
+At `840ad16`, direct `bandStructure` with `qw_gaas_algaas.toml` ran
+without warnings (dense LAPACK, indices 1199–1210, 201 sites, 21 kx
+points from 0 to 0.1 Å⁻¹). At Γ, the 12 ordered energies in
+`eigenvalues.dat` fell inside the respective confinement windows in
+`potential_profile.dat`. The two conduction doublets were 144.364 meV
+apart. The saved eigenfunctions placed 75.1–99.3% of each state's
+weight inside GaAs (|z| ≤ 50 Å). The strengthened six-case baseline
+passed, including a majority-weight check specific to this fixture.
+
+1. **Continue with the wire regressions.** Start at
+   `regression_wire_gaas_rectangle` (122) and verify JUnit by name.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
