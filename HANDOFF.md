@@ -16,8 +16,8 @@ six-case baseline that passed at `928bc93`. These checks used an
 existing build. A new user still needs a verified clean checkout,
 submodule initialization, build and first run on the release revision.
 
-The 310 registered CTest names are unchanged. JUnit from five batches
-covers 27 distinct regressions across revisions. The other 44 remain
+The 310 registered CTest names are unchanged. JUnit from six batches
+covers 33 distinct regressions across revisions. The other 38 remain
 outside these batches. At `41ea8ec`, the two QW optical tests, both
 GaAs/AlGaAs QCSE tests and the Stark shift test passed in 91.08 s.
 The five JUnit names matched the selection with no skips.
@@ -37,8 +37,16 @@ apart. The saved eigenfunctions placed 75.1–99.3% of each state's
 weight inside GaAs (|z| ≤ 50 Å). The strengthened six-case baseline
 passed, including a majority-weight check specific to this fixture.
 
-1. **Continue with the wire regressions.** Start at
-   `regression_wire_gaas_rectangle` (122) and verify JUnit by name.
+At `5061e99`, the three-point wire sweep in test 127 read past the
+last sample while checking for branch crossings. After guarding the
+neighbor lookup, all six wire regressions (122–127) passed in 39.26 s
+and the six application baselines passed. The dense sweep now checks
+24 distinct branches at each of three kz points in `wire_kz_identity.dat`.
+The InSb test verifies rejection of an incomplete spectrum. It does
+not certify a numerical g-factor.
+
+1. **Continue with the wire regressions.** Resume at
+   `regression_wire_dense_sparse_consistency` (128) and verify JUnit by name.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the

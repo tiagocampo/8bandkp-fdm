@@ -54,6 +54,23 @@ if ! grep -Eq 'Found[[:space:]]+24[[:space:]]+certified eigenvalues[[:space:]]+\
     exit 1
 fi
 
+# The three-point sweep must report every branch, including the final sample.
+awk '
+    /^#/ || !NF { next }
+    NF != 12 || $3 < 1 || $3 > 24 || seen[$1, $3]++ { exit 1 }
+    { count[$1]++ }
+    END {
+        for (k in count) {
+            if (count[k] != 24) exit 1
+            points++
+        }
+        if (points != 3) exit 1
+    }
+' "$WORKDIR_DENSE/output/wire_kz_identity.dat" || {
+    echo "FAIL: expected 24 distinct wire branches at each of three kz points"
+    exit 1
+}
+
 WORKDIR_STRAIN=$(run_case "$STRAIN_CFG")
 
 # Verify strain computation ran by checking for strain.dat output

@@ -1439,6 +1439,7 @@ contains
     real(kind=dp) :: score, best_score, second_score, gap_left, gap_right
     real(kind=dp), allocatable :: overlap_sq(:,:), parts(:)
     integer, allocatable :: partner(:), inverse_partner(:)
+    logical :: next_sample_ok
     logical, allocatable :: branch_unresolved(:,:)
     character(len=32), allocatable :: branch_reason(:,:)
     complex(kind=dp), allocatable :: tr_state(:)
@@ -1473,6 +1474,9 @@ contains
     ! branch crossing between adjacent samples.
     do left = 1, nsteps
       if (.not. sample_ok(left)) cycle
+      ! Fortran does not guarantee short-circuit evaluation at the last sample.
+      next_sample_ok = .false.
+      if (left < nsteps) next_sample_ok = sample_ok(left + 1)
       do i = 1, nbranches - 1
         do q = i + 1, nbranches
           if (abs(energies(i, left) - energies(q, left)) <= energy_tol) then
@@ -1481,7 +1485,7 @@ contains
             if (branch_reason(i, left) == 'none') branch_reason(i, left) = 'unresolved_degeneracy'
             if (branch_reason(q, left) == 'none') branch_reason(q, left) = 'unresolved_degeneracy'
           end if
-          if (left < nsteps .and. sample_ok(left + 1)) then
+          if (next_sample_ok) then
             gap_left = energies(i, left) - energies(q, left)
             gap_right = energies(i, left + 1) - energies(q, left + 1)
             if (gap_left * gap_right <= 0.0_dp .and. &
