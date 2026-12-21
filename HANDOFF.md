@@ -30,8 +30,7 @@ were unchanged across the run.
    `regression_gfactor_qw_vb` through `regression_landau_analytical`
    passed in 6.82 s. JUnit matched the selection with no skips.
    Three batches now cover 20 of 71 cases across revisions. Resume
-   with the group starting at `regression_qw_optical_matrix_selection`
-   after checking the direct quick-start simulation.
+   with the group starting at `regression_qw_optical_matrix_selection`.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
@@ -47,6 +46,14 @@ were unchanged across the run.
    decision and documented limitations. Keep all current gates intact.
 4. **Verify the candidate end to end.** On the same proposed revision,
    verify a clean build and the [direct simulations](docs/reference/real-simulation-checklist.md).
+   At `5dccc24` the README quick start passed with the existing Debug
+   build. Direct `bandStructure` and `scripts/run_case.py --bands-csv`
+   produced identical eigenvalue files for `bulk_gaas_kx.toml` (dense
+   LAPACK, kx). The CSV preserved all eight finite energies at each of
+   11 points. At k=0 the levels were −0.341, 0 and 1.519 eV with
+   multiplicities 2, 4 and 2. Both recorded exits were zero, the input
+   and executable hashes matched, and neither log showed warnings.
+   This checks the first calculation only. A clean build remains open.
    Run the full CTest inventory with JUnit and the post-CTest matrix via
    `make coverage`. Require both exit codes to pass before merging.
 
