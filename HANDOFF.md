@@ -19,13 +19,14 @@ The previous review's missing helper targets were built. The first
 `regression_scattering_transition_sanity` exposed an index-zero read
 when grouping Kramers partners. After the fix in `293c2d6`, the focused
 replay and five quick application cases passed. The full batch and
-unit results predate that fix. The last full six-case application
-baseline passed at `97012ea`.
+unit results predate that fix. At `928bc93`, the refreshed Debug candidate passed
+all six application baseline cases. The four application checksums
+were unchanged across the run.
 
-1. **Refresh the binaries and continue regression testing.** All 310
-   tests have commands, but the common library changed. A dry run at
-   `293c2d6` found 121 pending links among the 122 referenced targets.
-   Refresh incrementally and confirm no pending links. Next run the
+1. **Continue regression testing.** All 310 tests have commands.
+   The incremental build completed the 121 pending links. All 122
+   referenced targets were executable and Ninja reported no work
+   remaining. Next run the
    seven cases from `regression_gfactor_qw_vb` through
    `regression_landau_analytical` (IDs 103–109 in this inventory).
    Select by name with `--tests-from-file` and verify the selection
