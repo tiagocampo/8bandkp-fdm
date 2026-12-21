@@ -2317,8 +2317,10 @@ contains
           do status=1,m
             if(result%global_indices(status)/=result%returned_il+status-1) &
               error stop 'solve_finite_wire_feast: FEAST returned noncontiguous energy indices'
-            if(status>1.and.result%eigenvalues(status)<result%eigenvalues(status-1)) &
-              error stop 'solve_finite_wire_feast: FEAST eigenvalues are not sorted'
+            if(status>1) then
+              if(result%eigenvalues(status)<result%eigenvalues(status-1)) &
+                error stop 'solve_finite_wire_feast: FEAST eigenvalues are not sorted'
+            end if
             if(abs(result%eigenvalues(status)+result%eigenvalues(m+1-status))> &
                EIGEN_NUMERICAL_TOL*max(1.0_dp,abs(result%eigenvalues(status)), &
                abs(result%eigenvalues(m+1-status)))) &
