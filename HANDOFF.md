@@ -14,16 +14,23 @@ inventory with no failures, skips or disabled cases. The run covered
 the SC clustering and optical ordering fixes in `44d8b30` and the
 finite-wire FEAST ordering fix in `bf261cf`.
 
-The incremental build now has all 310 primary commands and all 122
-referenced build targets, including helpers passed as arguments to
-wrappers. After library changes, refresh the targets and check for
-pending links before testing. The five quick application cases passed
-after the fixes. The last full six-case pass was at `97012ea`.
+The previous review's missing helper targets were built. The first
+11 of 71 registered regression cases ran at `aa4c732`. Ten passed and
+`regression_scattering_transition_sanity` exposed an index-zero read
+when grouping Kramers partners. After the fix in `293c2d6`, the focused
+replay and five quick application cases passed. The full batch and
+unit results predate that fix. The last full six-case application
+baseline passed at `97012ea`.
 
-1. **Run bounded regression groups.** Save the selected CTest inventory,
-   revision, exit status, log and JUnit for each group. Check the names
-   and outcomes against the selection before reporting a pass. Keep
-   results from different revisions separate.
+1. **Refresh the binaries and continue regression testing.** All 310
+   tests have commands, but the common library changed. A dry run at
+   `293c2d6` found 121 pending links among the 122 referenced targets.
+   Refresh incrementally and confirm no pending links. Next run the
+   seven cases from `regression_gfactor_qw_vb` through
+   `regression_landau_analytical` (IDs 103–109 in this inventory).
+   Select by name with `--tests-from-file` and verify the selection
+   before running. Keep the revision, exit status, log and JUnit for
+   each batch. Sixty regression cases remain outside the first batch.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 19 December
    JUnit run failed `regression_sc_qw_inas_alsb`. Recover the original
    reference generation conditions before changing any data. The parallel
