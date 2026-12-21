@@ -14,11 +14,12 @@ GaAs/AlGaAs well. The last five commits improved the QW assembly checks
 without closing any required coverage gap. Park further entry-by-entry
 work until it can resolve a named acceptance failure.
 
-1. **Prepare one executable test inventory.** In that Debug build,
-   `ctest -N` reported 91 of 310 registrations missing 88 distinct
-   executables. All 88 are Ninja targets. Build those targets in bounded
-   batches. Verify zero missing commands before interpreting suite results.
-   These are missing build artifacts, not 91 observed test failures.
+1. **Test inventory ready for execution.** At `04b9dfb`, building the
+   88 missing Ninja targets in the same Debug tree reduced the number of
+   missing commands from 91 to zero. All 310 CTest JSON entries had an
+   executable command. The five quick baseline cases passed. Run the
+   unit group first with JUnit output and retain failures by revision.
+   Command availability alone does not establish a passing suite.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 19 December
    JUnit run failed `regression_sc_qw_inas_alsb`. Recover the original
    reference generation conditions before changing any data. The parallel
