@@ -8,17 +8,24 @@ build dependency. The supported build and first calculation are in the
 
 ## Release review · 21 December 2026
 
-**Hold the full release.** Since the previous review, the Debug
-candidate cleared its 121 pending links and passed the README first
-calculation. At `a312447`, all 122 targets were executable, Ninja had
-no work pending and the four application hashes still matched the
-six-case baseline that passed at `928bc93`. These checks used an
-existing build. A new user still needs a verified clean checkout,
-submodule initialization, build and first run on the release revision.
+**Hold the full release.** Since the previous review the direct QW
+example passed and the wire sweep endpoint crash was found and fixed.
+The Debug build passed all six application baselines after the fix.
+The InAs/AlSb mismatch persists. A clean checkout, build and first
+run on the proposed release revision remain unverified.
 
-The 310 registered CTest names are unchanged. JUnit from six batches
-covers 33 distinct regressions across revisions. The other 38 remain
-outside these batches. At `41ea8ec`, the two QW optical tests, both
+The 310 registered CTest names are unchanged. Seven JUnit batches cover
+37 of 71 distinct regressions across revisions, up from 20. The wire
+replay counts only once. The remaining 34 need batch coverage.
+
+At `d56f9ed`, wire tests 128–130 and 134 passed in 15.47 s with no
+skips. Dense and FEAST sweeps matched exactly. Block selection passed
+its source check. Optics, SC and g-factor rejected invalid inputs or
+inexact results as expected. The GaAs interior box matched its reference
+with zero reported relative error. It contains no cut cells, so full
+hexagonal confinement remains unverified.
+
+At `41ea8ec`, the two QW optical tests, both
 GaAs/AlGaAs QCSE tests and the Stark shift test passed in 91.08 s.
 The five JUnit names matched the selection with no skips.
 
@@ -45,8 +52,8 @@ and the six application baselines passed. The dense sweep now checks
 The InSb test verifies rejection of an incomplete spectrum. It does
 not certify a numerical g-factor.
 
-1. **Continue with the wire regressions.** Resume at
-   `regression_wire_dense_sparse_consistency` (128) and verify JUnit by name.
+1. **Check wire self-consistency.** Run `regression_sc_wire_gaas`
+   (135) and preserve the convergence log and JUnit result.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
