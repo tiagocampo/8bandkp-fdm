@@ -16,16 +16,22 @@ six-case baseline that passed at `928bc93`. These checks used an
 existing build. A new user still needs a verified clean checkout,
 submodule initialization, build and first run on the release revision.
 
-The 310 registered CTest names are unchanged. JUnit from four batches
-covers 25 distinct regressions across revisions. The other 46 remain
+The 310 registered CTest names are unchanged. JUnit from five batches
+covers 27 distinct regressions across revisions. The other 44 remain
 outside these batches. At `41ea8ec`, the two QW optical tests, both
 GaAs/AlGaAs QCSE tests and the Stark shift test passed in 91.08 s.
 The five JUnit names matched the selection with no skips.
 
-1. **Check the two remaining doped SC regressions in this group.**
-   Run `regression_sc_mod_doped_gaas_algaas` and
-   `regression_sc_bulk_gaas_doped` (120–121). Check JUnit against the
-   selection and retain logs for both convergence and output checks.
+At `262e74b`, both doped SC regressions passed in 340.42 s.
+The modulation-doped GaAs/AlGaAs well converged at iteration 63
+(|dPhi| 9.9626e-7) and uniformly doped GaAs at iteration 26
+(|dPhi| 7.2056e-7), both below 1e-6. Maximum relative eigenvalue
+errors were 7.60e-6 and 1.31e-6 respectively (limit 1e-5).
+
+1. **Verify the direct quantum-well example.** Run `bandStructure`
+   with `qw_gaas_algaas.toml` in isolation. Check the potential profile,
+   confined subbands and ordering at k=0 against the direct checklist.
+   Then resume regression testing with `regression_wire_gaas_rectangle`.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
