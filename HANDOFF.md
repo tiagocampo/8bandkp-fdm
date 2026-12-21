@@ -26,12 +26,12 @@ were unchanged across the run.
 1. **Continue regression testing.** All 310 tests have commands.
    The incremental build completed the 121 pending links. All 122
    referenced targets were executable and Ninja reported no work
-   remaining. Next run the
-   seven cases from `regression_gfactor_qw_vb` through
-   `regression_landau_analytical` (IDs 103–109 in this inventory).
-   Select by name with `--tests-from-file` and verify the selection
-   before running. Keep the revision, exit status, log and JUnit for
-   each batch. Sixty regression cases remain outside the first batch.
+   remaining. At `fb5e866`, all seven regressions from
+   `regression_gfactor_qw_vb` through `regression_landau_analytical`
+   passed in 6.82 s. JUnit matched the selection with no skips.
+   The two batches cover 18 of 71 cases across revisions. Next run
+   `regression_sc_gaas_alas_qw` and `regression_sc_qw_inas_alsb`
+   by name, keeping the revision, exit status, log and JUnit.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 19 December
    JUnit run failed `regression_sc_qw_inas_alsb`. Recover the original
    reference generation conditions before changing any data. The parallel
