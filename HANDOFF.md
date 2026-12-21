@@ -1,4 +1,4 @@
-# Release handoff · 20 December 2026
+# Release handoff · 21 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -6,20 +6,28 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Release review · 20 December 2026
+## Release review · 21 December 2026
 
-**Hold the full release.** At `97012ea` the full six-case application
-baseline passed in the incremental Debug build, including the 201-node
-GaAs/AlGaAs well. The last five commits improved the QW assembly checks
-without closing any required coverage gap. Park further entry-by-entry
-work until it can resolve a named acceptance failure.
+**Hold the full release.** The previous review found 91 missing commands
+in the incremental Debug tree. Building 88 targets resolved all 310
+primary commands. The first unit run then exposed dependencies passed
+as arguments to wrappers. At `a933d7f`, 78 of 94 unit tests passed,
+13 could not start and three failed. Building 12 helpers allowed all
+13 to pass on replay. The remaining failures were out-of-bounds reads
+in SC clustering and optical ordering (fixed in `44d8b30`) and finite
+wire FEAST ordering (fixed in `bf261cf`). All three focused reruns
+passed. The JUnit records span revisions. A single green run of the
+94 unit tests is still required.
 
-1. **Test inventory ready for execution.** At `04b9dfb`, building the
-   88 missing Ninja targets in the same Debug tree reduced the number of
-   missing commands from 91 to zero. All 310 CTest JSON entries had an
-   executable command. The five quick baseline cases passed. Run the
-   unit group first with JUnit output and retain failures by revision.
-   Command availability alone does not establish a passing suite.
+1. **Refresh the candidate before testing.** At `bf261cf`, a Ninja dry
+   run scheduled 78 unit executable links after the common library
+   changed. A separate check found 15 missing helper targets referenced
+   by 23 non-unit tests. Inspect CTest JSON commands including arguments
+   and required files against Ninja targets. Build the referenced targets
+   incrementally and check for missing helpers and pending links. Then
+   rerun the unit group together with JUnit, followed by bounded regression
+   groups. Keep results by revision. The quick application baseline passed
+   after the fixes. The last full six-case pass was at `97012ea`.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 19 December
    JUnit run failed `regression_sc_qw_inas_alsb`. Recover the original
    reference generation conditions before changing any data. The parallel
