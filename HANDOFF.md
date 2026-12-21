@@ -8,29 +8,29 @@ build dependency. The supported build and first calculation are in the
 
 ## Release review · 21 December 2026
 
-**Hold the full release.** At `a298373`, all 94 unit tests passed
-in one Debug run (410.98 s). The JUnit names matched the full unit
-inventory with no failures, skips or disabled cases. The run covered
-the SC clustering and optical ordering fixes in `44d8b30` and the
-finite-wire FEAST ordering fix in `bf261cf`.
+**Hold the full release.** Since the previous review, the Debug
+candidate cleared its 121 pending links and passed the README first
+calculation. At `a312447`, all 122 targets were executable, Ninja had
+no work pending and the four application hashes still matched the
+six-case baseline that passed at `928bc93`. These checks used an
+existing build. A new user still needs a verified clean checkout,
+submodule initialization, build and first run on the release revision.
 
-The previous review's missing helper targets were built. The first
-11 of 71 registered regression cases ran at `aa4c732`. Ten passed and
-`regression_scattering_transition_sanity` exposed an index-zero read
-when grouping Kramers partners. After the fix in `293c2d6`, the focused
-replay and five quick application cases passed. The full batch and
-unit results predate that fix. At `928bc93`, the refreshed Debug candidate passed
-all six application baseline cases. The four application checksums
-were unchanged across the run.
+No new failure surfaced in the nine additional regression cases.
+Eight passed and one reproduced the known InAs/AlSb mismatch.
+The 310 registered CTest names are unchanged. JUnit from three batches
+covers 20 distinct regressions across revisions, up from 11 of 71.
+The other 51 remain outside these batches.
 
-1. **Continue regression testing.** All 310 tests have commands.
-   The incremental build completed the 121 pending links. All 122
-   referenced targets were executable and Ninja reported no work
-   remaining. At `fb5e866`, all seven regressions from
-   `regression_gfactor_qw_vb` through `regression_landau_analytical`
-   passed in 6.82 s. JUnit matched the selection with no skips.
-   Three batches now cover 20 of 71 cases across revisions. Resume
-   with the group starting at `regression_qw_optical_matrix_selection`.
+1. **Run the next five regressions.** Select the two QW optical tests
+   (`regression_qw_optical_matrix_selection`, `regression_qw_optics_commutator`),
+   both GaAs/AlGaAs QCSE tests and `regression_stark_shift` (112–116).
+   Check JUnit against the selection and retain logs for any failures.
+   The first batch at `aa4c732` had ten passes and one index-zero
+   failure in `regression_scattering_transition_sanity`. Its focused
+   replay passed after `293c2d6`. Both the original batch and the
+   94/94 unit run at `a298373` predate that fix. The seven cases
+   at `fb5e866` passed. A single-revision suite run remains open.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
