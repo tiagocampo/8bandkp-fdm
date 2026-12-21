@@ -8,26 +8,22 @@ build dependency. The supported build and first calculation are in the
 
 ## Release review · 21 December 2026
 
-**Hold the full release.** The previous review found 91 missing commands
-in the incremental Debug tree. Building 88 targets resolved all 310
-primary commands. The first unit run then exposed dependencies passed
-as arguments to wrappers. At `a933d7f`, 78 of 94 unit tests passed,
-13 could not start and three failed. Building 12 helpers allowed all
-13 to pass on replay. The remaining failures were out-of-bounds reads
-in SC clustering and optical ordering (fixed in `44d8b30`) and finite
-wire FEAST ordering (fixed in `bf261cf`). All three focused reruns
-passed. The JUnit records span revisions. A single green run of the
-94 unit tests is still required.
+**Hold the full release.** At `a298373`, all 94 unit tests passed
+in one Debug run (410.98 s). The JUnit names matched the full unit
+inventory with no failures, skips or disabled cases. The run covered
+the SC clustering and optical ordering fixes in `44d8b30` and the
+finite-wire FEAST ordering fix in `bf261cf`.
 
-1. **Refresh the candidate before testing.** At `bf261cf`, a Ninja dry
-   run scheduled 78 unit executable links after the common library
-   changed. A separate check found 15 missing helper targets referenced
-   by 23 non-unit tests. Inspect CTest JSON commands including arguments
-   and required files against Ninja targets. Build the referenced targets
-   incrementally and check for missing helpers and pending links. Then
-   rerun the unit group together with JUnit, followed by bounded regression
-   groups. Keep results by revision. The quick application baseline passed
-   after the fixes. The last full six-case pass was at `97012ea`.
+The incremental build now has all 310 primary commands and all 122
+referenced build targets, including helpers passed as arguments to
+wrappers. After library changes, refresh the targets and check for
+pending links before testing. The five quick application cases passed
+after the fixes. The last full six-case pass was at `97012ea`.
+
+1. **Run bounded regression groups.** Save the selected CTest inventory,
+   revision, exit status, log and JUnit for each group. Check the names
+   and outcomes against the selection before reporting a pass. Keep
+   results from different revisions separate.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 19 December
    JUnit run failed `regression_sc_qw_inas_alsb`. Recover the original
    reference generation conditions before changing any data. The parallel
