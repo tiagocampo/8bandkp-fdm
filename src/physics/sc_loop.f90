@@ -743,8 +743,8 @@ contains
     i = 1
     do while (i <= m)
       j = i
-      do while (j < m .and. abs(eigenvalues(order(j+1)) - eigenvalues(order(i))) <= &
-          SC_WIRE_DEGENERACY_TOL)
+      do while (j < m)
+        if (abs(eigenvalues(order(j+1)) - eigenvalues(order(i))) > SC_WIRE_DEGENERACY_TOL) exit
         j = j + 1
       end do
       if (j > i) then

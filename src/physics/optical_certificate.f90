@@ -150,7 +150,8 @@ contains
         diagnostic = trim(diagnostic) // trim(reason)
         return
       end if
-      if (i > 1 .and. result%eigenvalues(i) < result%eigenvalues(i - 1) - &
+      if (i == 1) cycle
+      if (result%eigenvalues(i) < result%eigenvalues(i - 1) - &
           OPTICAL_CERTIFICATE_ENERGY_TOL) then
         reason = 'candidate eigenvalues are not ordered'
         diagnostic = trim(diagnostic) // trim(reason)
