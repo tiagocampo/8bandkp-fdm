@@ -87,9 +87,10 @@ contains
     ! subband representative so intersubband scattering does not include
     ! zero-energy spin-partner transitions.
     allocate(cb_state_idx(ncb_raw))
-    ncb = 0
-    do i = cb_lo, cb_hi
-      if (ncb == 0 .or. abs(eigvals(i) - eigvals(cb_state_idx(ncb))) > KRAMERS_TOL_EV) then
+    ncb = 1
+    cb_state_idx(1) = cb_lo
+    do i = cb_lo + 1, cb_hi
+      if (abs(eigvals(i) - eigvals(cb_state_idx(ncb))) > KRAMERS_TOL_EV) then
         ncb = ncb + 1
         cb_state_idx(ncb) = i
       end if
