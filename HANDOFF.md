@@ -16,16 +16,16 @@ six-case baseline that passed at `928bc93`. These checks used an
 existing build. A new user still needs a verified clean checkout,
 submodule initialization, build and first run on the release revision.
 
-No new failure surfaced in the nine additional regression cases.
-Eight passed and one reproduced the known InAs/AlSb mismatch.
-The 310 registered CTest names are unchanged. JUnit from three batches
-covers 20 distinct regressions across revisions, up from 11 of 71.
-The other 51 remain outside these batches.
+The 310 registered CTest names are unchanged. JUnit from four batches
+covers 25 distinct regressions across revisions. The other 46 remain
+outside these batches. At `41ea8ec`, the two QW optical tests, both
+GaAs/AlGaAs QCSE tests and the Stark shift test passed in 91.08 s.
+The five JUnit names matched the selection with no skips.
 
-1. **Run the next five regressions.** Select the two QW optical tests
-   (`regression_qw_optical_matrix_selection`, `regression_qw_optics_commutator`),
-   both GaAs/AlGaAs QCSE tests and `regression_stark_shift` (112–116).
-   Check JUnit against the selection and retain logs for any failures.
+1. **Check the two remaining doped SC regressions in this group.**
+   Run `regression_sc_mod_doped_gaas_algaas` and
+   `regression_sc_bulk_gaas_doped` (120–121). Check JUnit against the
+   selection and retain logs for both convergence and output checks.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
