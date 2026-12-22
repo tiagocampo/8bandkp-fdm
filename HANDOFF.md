@@ -15,9 +15,9 @@ still fails and the spectral checks do not certify Majorana physics.
 
 At `28acb1a`, Ninja reported no pending work for 122 executable
 targets and the four application hashes matched the post-fix baseline.
-All 310 CTest names were unchanged. Eleven JUnit batches covered
-49 of 71 distinct regressions across revisions, up from 37. Replays
-count only once. The remaining 22 need batch coverage.
+All 310 CTest names were unchanged. Twelve JUnit batches covered
+52 of 71 distinct regressions across revisions, up from 37. Replays
+count only once. The remaining 19 need batch coverage.
 
 The review reproduced a false pass in the wire parity test when both
 files contained only headers. The comparator now requires nine rows
@@ -92,9 +92,16 @@ for bulk and QW. The wire log had no warnings.
 | `gfactor_qw_gaas_algaas_20nm_81.toml` | 81 | 99.49% | −0.206584 | −0.242169 |
 | `wire_gaas_k0_complete.toml` | 7×7 | 95.95% | 1.681559 | 1.737487 |
 
-1. **Resume wire BdG regressions.** Select
-   `regression_wire_bdg_strain_shift`, `regression_wire_bdg_topological`
-   and `regression_wire_bdg_topological_2d` (149–151) by name.
+At `4148229`, the wire BdG batch (149–151) reproduced the historical
+1D gap recovery failure. The gaps at 0, 2.8 and 5 T were 4.762, 2.332
+and 0.423 meV. The gap decreased at both steps. Keep the original
+recovery criterion open. The strain shift passed and all ten fixed-kz
+2D gaps matched the reference, with Z2 undetermined. Revisit the 1D
+case only with independent evidence or a scope decision.
+
+1. **Check parallel BdG execution.** Select
+   `regression_bdg_u13_nk_par_equiv` and `regression_bdg_u13_nk_par_sweep`
+   (152–153) by name and check the JUnit results.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
