@@ -78,10 +78,21 @@ BdG wire checks validated one spectral slice and three InAsW slices,
 each with 21 energies and 144 Nambu rows. Both checks explicitly
 reported inconclusive evidence for a Majorana certificate.
 
-1. **Verify direct g-factor output before the next batch.** Follow the
-   [direct checklist](docs/reference/real-simulation-checklist.md) for
-   bulk, well and complete-spectrum GaAs wire inputs. Require a certified
-   target doublet and the numerical output for each. Then select
+At `a925a43`, direct `gfactorCalculation` runs at Γ certified the
+leading conduction doublet for all three [checklist](docs/reference/real-simulation-checklist.md)
+inputs. Each dense LAPACK FULL solve certified a complete complement.
+All three signed spin-projection coefficients in `gfactor.dat` agreed
+with `gfactor_certificate.dat` and the x and y values agreed within
+1e-10. Debug reported array temporaries in `gfactor_certification.f90`
+for bulk and QW. The wire log had no warnings.
+
+| Input | Grid | CB weight | g_x, g_y | g_z |
+|---|---|---:|---:|---:|
+| `gfactor_bulk_gaas_cb.toml` | bulk | 100% | −0.315004 | −0.315004 |
+| `gfactor_qw_gaas_algaas_20nm_81.toml` | 81 | 99.49% | −0.206584 | −0.242169 |
+| `wire_gaas_k0_complete.toml` | 7×7 | 95.95% | 1.681559 | 1.737487 |
+
+1. **Resume wire BdG regressions.** Select
    `regression_wire_bdg_strain_shift`, `regression_wire_bdg_topological`
    and `regression_wire_bdg_topological_2d` (149–151) by name.
    The first batch at `aa4c732` had ten passes and one index-zero
