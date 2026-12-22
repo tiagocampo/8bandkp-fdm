@@ -16,16 +16,16 @@ The InAs/AlSb mismatch and scientific acceptance requirements remain open.
 
 At `c7fa664`, all 122 targets were executable, Ninja had no pending
 work and the four application hashes matched the post-fix baseline.
-All 310 CTest names were unchanged. Fifteen JUnit batches covered
-60 of 71 distinct regressions across revisions, up from 49. Replays
-count only once. The remaining 11 need batch coverage.
+All 310 CTest names were unchanged. Sixteen JUnit batches covered
+65 of 71 distinct regressions across revisions, up from 49. Replays
+count only once. The remaining six need batch coverage.
 
 ## Release priorities
 
-1. **Check the BHZ sweep and lecture evidence.** Run
-   `regression_topology_sweep_bhz`, `lecture_13_acceptance_gate`,
-   `lecture_05_certification_gate`, `lecture_foundational_evidence_audit`
-   and `lecture_applied_evidence_audit` (160–164). Verify JUnit by name.
+1. **Review the remaining release gates.** After the review, select
+   `regression_topology_sweep_qw`, `regression_topology_rashba_phase`
+   and `regression_rashba_detuning` (165–167) by name. Keep the
+   original scientific checks and verify JUnit against the selection.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
@@ -53,6 +53,13 @@ count only once. The remaining 11 need batch coverage.
    `make coverage`. Require both exit codes to pass before merging.
 
 ## Candidate evidence across revisions
+
+At `e596577`, the BHZ sweep, Lecture 05 certification gate and both
+lecture evidence audits passed. Lecture 13 (161) reproduced the
+QW and wire gap failures from tests 157 and 150. The spectral check
+remained inconclusive and the lecture lacked critical fields for
+comparison. The script exited before the independent field-spread
+check. Keep this gate open pending new physical evidence.
 
 At `c525156`, the Zeeman scale and QW field splitting checks passed.
 The historical dense QW BdG test reproduced its endpoint failure.
