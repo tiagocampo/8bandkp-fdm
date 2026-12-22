@@ -8,18 +8,62 @@ build dependency. The supported build and first calculation are in the
 
 ## Release review · 22 December 2026
 
-**Hold the full release.** Since the previous review, 12 additional
-regressions passed. No release blocker closed. The clean checkout,
-build and first run on one revision remain unverified. InAs/AlSb
-still fails and the spectral checks do not certify Majorana physics.
+**Hold the full release.** Direct checks of the GaAs g-factor in
+three geometries and Landau levels in GaAs and InAs passed. No new
+blocker surfaced. The five additional regressions produced four passes
+and reproduced the historical wire gap recovery failure at 5 T.
+The InAs/AlSb mismatch and scientific acceptance requirements remain open.
 
-At `28acb1a`, Ninja reported no pending work for 122 executable
-targets and the four application hashes matched the post-fix baseline.
+At `c7fa664`, all 122 targets were executable, Ninja had no pending
+work and the four application hashes matched the post-fix baseline.
 All 310 CTest names were unchanged. Thirteen JUnit batches covered
-54 of 71 distinct regressions across revisions, up from 37. Replays
+54 of 71 distinct regressions across revisions, up from 49. Replays
 count only once. The remaining 17 need batch coverage.
 
-The review reproduced a false pass in the wire parity test when both
+## Release priorities
+
+1. **Check wire phase and Pfaffian results.** Run
+   `regression_wire_slim_pfaffian_witness`,
+   `regression_wire_bdg_topological_phase` and
+   `regression_slim_pfaffian_witness_projection` (154–156) by name.
+   Compare JUnit with the selection. Then run `opticalProperties`
+   directly with `qw_gaas_algaas_optics_full.toml` and verify TE/TM
+   absorption, gain and exciton binding against the checklist.
+2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
+   Debug replay at `33b4ce6` reproduced the 19 December failure. Both
+   loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
+   9.4280e-7). InAs/AlSb (iteration 40, |dPhi| 8.4552e-7) passed the
+   benchmark checks but failed the eigenvalue comparison at row 1,
+   column 4 (−0.454836 vs −0.454835 eV, relative error 2.20e-6,
+   limit 1e-8). Reopen the investigation when independent information
+   about reference generation becomes available. See the parallel SC
+   section for prior checks.
+3. **Close scientific acceptance.** Reassess the four open historical
+   regressions below, the inconclusive InAs spectral checks and the three
+   unmapped requirements. A narrower release would need an explicit scope
+   decision and documented limitations. Keep all current gates intact.
+4. **Verify the candidate end to end.** On the same proposed revision,
+   verify a clean build and the [direct simulations](docs/reference/real-simulation-checklist.md).
+   At `5dccc24` the README quick start passed with the existing Debug
+   build. Direct `bandStructure` and `scripts/run_case.py --bands-csv`
+   produced identical eigenvalue files for `bulk_gaas_kx.toml` (dense
+   LAPACK, kx). The CSV preserved all eight finite energies at each of
+   11 points. At k=0 the levels were −0.341, 0 and 1.519 eV with
+   multiplicities 2, 4 and 2. Both recorded exits were zero, the input
+   and executable hashes matched, and neither log showed warnings.
+   This checks the first calculation only. A clean build remains open.
+   Run the full CTest inventory with JUnit and the post-CTest matrix via
+   `make coverage`. Require both exit codes to pass before merging.
+
+## Candidate evidence across revisions
+
+The first batch at `aa4c732` had ten passes and one index-zero
+failure in `regression_scattering_transition_sanity`. Its focused
+replay passed after `293c2d6`. Both the original batch and the
+94/94 unit run at `a298373` predate that fix. The seven cases
+at `fb5e866` passed. A single-revision suite run remains open.
+
+The previous review reproduced a false pass in the wire parity test when both
 files contained only headers. The comparator now requires nine rows
 from each fixture. It rejected matching empty and eight-row inputs.
 The real sweep passed at all nine points with the original 1e-8 limit.
@@ -114,39 +158,6 @@ pair splittings were 0.870 and 0.842 meV. For
 `landau_bulk_InAs_Bsweep.toml`, `landau_fan.dat` matched both Γ
 anchors (0.5 and 5 T). The lowest conduction energy rose monotonically
 from −0.170883 to −0.133597 eV over 20 fields from 0.5 to 10 T.
-
-1. **Resume regression batches after the release review.** Start at
-   `regression_wire_slim_pfaffian_witness` (154).
-   The first batch at `aa4c732` had ten passes and one index-zero
-   failure in `regression_scattering_transition_sanity`. Its focused
-   replay passed after `293c2d6`. Both the original batch and the
-   94/94 unit run at `a298373` predate that fix. The seven cases
-   at `fb5e866` passed. A single-revision suite run remains open.
-2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
-   Debug replay at `33b4ce6` reproduced the 19 December failure. Both
-   loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
-   9.4280e-7). InAs/AlSb (iteration 40, |dPhi| 8.4552e-7) passed the
-   benchmark checks but failed the eigenvalue comparison at row 1,
-   column 4 (−0.454836 vs −0.454835 eV, relative error 2.20e-6,
-   limit 1e-8). Reopen the investigation when independent information
-   about reference generation becomes available. See the parallel SC
-   section for prior checks.
-3. **Close scientific acceptance.** Reassess the four open historical
-   regressions below, the inconclusive InAs spectral checks and the three
-   unmapped requirements. A narrower release would need an explicit scope
-   decision and documented limitations. Keep all current gates intact.
-4. **Verify the candidate end to end.** On the same proposed revision,
-   verify a clean build and the [direct simulations](docs/reference/real-simulation-checklist.md).
-   At `5dccc24` the README quick start passed with the existing Debug
-   build. Direct `bandStructure` and `scripts/run_case.py --bands-csv`
-   produced identical eigenvalue files for `bulk_gaas_kx.toml` (dense
-   LAPACK, kx). The CSV preserved all eight finite energies at each of
-   11 points. At k=0 the levels were −0.341, 0 and 1.519 eV with
-   multiplicities 2, 4 and 2. Both recorded exits were zero, the input
-   and executable hashes matched, and neither log showed warnings.
-   This checks the first calculation only. A clean build remains open.
-   Run the full CTest inventory with JUnit and the post-CTest matrix via
-   `make coverage`. Require both exit codes to pass before merging.
 
 ## Verification order
 
