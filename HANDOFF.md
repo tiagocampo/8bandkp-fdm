@@ -8,24 +8,30 @@ build dependency. The supported build and first calculation are in the
 
 ## Release review · 22 December 2026
 
-**Hold the full release.** Direct checks of the GaAs g-factor in
-three geometries and Landau levels in GaAs and InAs passed. No new
-blocker surfaced. The five additional regressions produced four passes
-and reproduced the historical wire gap recovery failure at 5 T.
-The InAs/AlSb mismatch and scientific acceptance requirements remain open.
+**Hold the full release.** Since the previous review, direct QW
+absorption, gain and exciton checks passed. Absolute normalization
+remains uncertified. Nine of the eleven additional regressions passed.
+The dense QW endpoint and Lecture 13 failures reproduced known limits.
+No release blocker closed and no new one surfaced.
 
-At `c7fa664`, all 122 targets were executable, Ninja had no pending
+At `bd685b9`, all 122 targets were executable, Ninja had no pending
 work and the four application hashes matched the post-fix baseline.
 All 310 CTest names were unchanged. Sixteen JUnit batches covered
-65 of 71 distinct regressions across revisions, up from 49. Replays
-count only once. The remaining six need batch coverage.
+65 of 71 distinct regressions across revisions, up from 54. Replays
+count only once. The scattering failure passed on focused replay.
+Four failures in these batches remain open (111, 150, 157 and 161).
+Lecture 13 depends on the two gap checks and on spectral evidence.
 
 ## Release priorities
 
-1. **Review the remaining release gates.** After the review, select
-   `regression_topology_sweep_qw`, `regression_topology_rashba_phase`
-   and `regression_rashba_detuning` (165–167) by name. Keep the
-   original scientific checks and verify JUnit against the selection.
+1. **Finish the six outstanding regressions in one batch.** Select
+   `regression_topology_sweep_qw`, `regression_topology_rashba_phase`,
+   `regression_rashba_detuning`, `test_optical_certificate_guard_bounds`,
+   `test_qw_gamma_reuse` and `regression_qw_gamma_pfaffian` by name.
+   Verify JUnit against the selection. Then check whether a fresh
+   checkout with the pinned toml-f submodule can configure using the
+   README instructions without local recovery files. Configuration
+   alone leaves the clean build and first calculation outstanding.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
