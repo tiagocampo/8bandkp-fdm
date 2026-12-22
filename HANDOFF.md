@@ -16,17 +16,13 @@ The InAs/AlSb mismatch and scientific acceptance requirements remain open.
 
 At `c7fa664`, all 122 targets were executable, Ninja had no pending
 work and the four application hashes matched the post-fix baseline.
-All 310 CTest names were unchanged. Thirteen JUnit batches covered
-54 of 71 distinct regressions across revisions, up from 49. Replays
-count only once. The remaining 17 need batch coverage.
+All 310 CTest names were unchanged. Fourteen JUnit batches covered
+57 of 71 distinct regressions across revisions, up from 49. Replays
+count only once. The remaining 14 need batch coverage.
 
 ## Release priorities
 
-1. **Check wire phase and Pfaffian results.** Run
-   `regression_wire_slim_pfaffian_witness`,
-   `regression_wire_bdg_topological_phase` and
-   `regression_slim_pfaffian_witness_projection` (154–156) by name.
-   Compare JUnit with the selection. Then run `opticalProperties`
+1. **Verify optical output directly.** Run `opticalProperties`
    directly with `qw_gaas_algaas_optics_full.toml` and verify TE/TM
    absorption, gain and exciton binding against the checklist.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
@@ -56,6 +52,12 @@ count only once. The remaining 17 need batch coverage.
    `make coverage`. Require both exit codes to pass before merging.
 
 ## Candidate evidence across revisions
+
+At `409d753`, all three wire phase and Pfaffian regressions (154–156)
+passed in 528.30 s. The two sweeps produced five and six finite
+witness rows respectively. All 18 phase rows in the second run had
+Z2 = −1. Both solver logs explicitly left transitions undetermined
+for the fixed-kz projection. These checks do not certify a phase.
 
 The first batch at `aa4c732` had ten passes and one index-zero
 failure in `regression_scattering_transition_sanity`. Its focused
