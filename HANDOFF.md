@@ -105,11 +105,18 @@ The four-slice check verified complete spectra, a sampled minimum at
 Γ and explicit rejection of the unsupported FEAST case. These checks
 leave the separate field-dependent gap recovery failure open.
 
-1. **Check Landau levels directly.** Stage `landau_bulk_GaAs.toml`
-   for `bandStructure` and use `landau_bulk_InAs_Bsweep.toml` for the
-   field dependence check. Inspect finite levels and degeneracies
-   following the direct checklist. Resume regressions at
-   `regression_wire_slim_pfaffian_witness` (154) afterward.
+At `2f23625`, direct `bandStructure` runs (Landau, DENSE/INDEX,
+100 sites) returned zero without warnings. Both `eigenvalues.dat`
+files matched the references with zero reported relative error.
+For `landau_bulk_GaAs.toml` at 5 T, all ten ky points had finite,
+ordered levels with two separated conduction pairs. At ky=0 the
+pair splittings were 0.870 and 0.842 meV. For
+`landau_bulk_InAs_Bsweep.toml`, `landau_fan.dat` matched both Γ
+anchors (0.5 and 5 T). The lowest conduction energy rose monotonically
+from −0.170883 to −0.133597 eV over 20 fields from 0.5 to 10 T.
+
+1. **Resume regression batches after the release review.** Start at
+   `regression_wire_slim_pfaffian_witness` (154).
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
