@@ -14,9 +14,9 @@ The Debug build passed all six application baselines after the fix.
 The InAs/AlSb mismatch persists. A clean checkout, build and first
 run on the proposed release revision remain unverified.
 
-The 310 registered CTest names are unchanged. Seven JUnit batches cover
-37 of 71 distinct regressions across revisions, up from 20. The wire
-replay counts only once. The remaining 34 need batch coverage.
+The 310 registered CTest names are unchanged. Eight JUnit batches cover
+38 of 71 distinct regressions across revisions, up from 20. The wire
+replay counts only once. The remaining 33 need batch coverage.
 
 At `d56f9ed`, wire tests 128–130 and 134 passed in 15.47 s with no
 skips. Dense and FEAST sweeps matched exactly. Block selection passed
@@ -52,8 +52,15 @@ and the six application baselines passed. The dense sweep now checks
 The InSb test verifies rejection of an incomplete spectrum. It does
 not certify a numerical g-factor.
 
-1. **Check wire self-consistency.** Run `regression_sc_wire_gaas`
-   (135) and preserve the convergence log and JUnit result.
+At `e7cefc9`, `regression_sc_wire_gaas` passed (DENSE/INDEX).
+The undoped 11×11 control converged in one iteration with |dPhi|
+3.77e-17 below 0.001. All 121 potential magnitudes were below 1e-12
+and the reported maximum relative eigenvalue error was zero. Debug
+logged array temporary warnings. This control covers zero doping only.
+
+1. **Check topology regressions.** Run the five tests from
+   `regression_topology_qhe` to `regression_topology_conductance_qwz`
+   (136–140) and verify JUnit against the selected names.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
