@@ -14,9 +14,9 @@ The Debug build passed all six application baselines after the fix.
 The InAs/AlSb mismatch persists. A clean checkout, build and first
 run on the proposed release revision remain unverified.
 
-The 310 registered CTest names are unchanged. Nine JUnit batches cover
-43 of 71 distinct regressions across revisions, up from 20. The wire
-replay counts only once. The remaining 28 need batch coverage.
+The 310 registered CTest names are unchanged. Ten JUnit batches cover
+46 of 71 distinct regressions across revisions, up from 20. The wire
+replay counts only once. The remaining 25 need batch coverage.
 
 At `d56f9ed`, wire tests 128–130 and 134 passed in 15.47 s with no
 skips. Dense and FEAST sweeps matched exactly. Block selection passed
@@ -62,9 +62,13 @@ At `557f16c`, all five topology regressions (136–140) passed in
 0.56 s, covering QHE, QWZ Chern number and conductance, BHZ Z2 and
 QW Fu–Kane Z2. JUnit matched the selection with no skipped cases.
 
-1. **Check spectral regressions.** Run `regression_topology_spectral_bulk`,
-   `regression_topology_spectral_qw` and `regression_topology_spectral_wire`
-   (141–143) and verify the JUnit results against the selected names.
+At `b65a3ee`, the bulk, QW and wire topology spectral regressions
+(141–143) passed in 3.07 s without skips. The independent InAs
+spectral acceptance checks remain open.
+
+1. **Check input rejection and BdG spectra.** Run
+   `test_unknown_material_rejected`, `regression_bdq_spectral_wire`
+   and `regression_bdq_spectral_wire_inasw` (144–146) by name.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
