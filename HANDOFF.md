@@ -16,15 +16,16 @@ The InAs/AlSb mismatch and scientific acceptance requirements remain open.
 
 At `c7fa664`, all 122 targets were executable, Ninja had no pending
 work and the four application hashes matched the post-fix baseline.
-All 310 CTest names were unchanged. Fourteen JUnit batches covered
-57 of 71 distinct regressions across revisions, up from 49. Replays
-count only once. The remaining 14 need batch coverage.
+All 310 CTest names were unchanged. Fifteen JUnit batches covered
+60 of 71 distinct regressions across revisions, up from 49. Replays
+count only once. The remaining 11 need batch coverage.
 
 ## Release priorities
 
-1. **Check QW field response.** Run `regression_dense_qw_bdg_rung`,
-   `regression_dense_qw_zeeman_scale` and `regression_qw_field_splitting`
-   (157–159) by name and compare JUnit with the selection.
+1. **Check the BHZ sweep and lecture evidence.** Run
+   `regression_topology_sweep_bhz`, `lecture_13_acceptance_gate`,
+   `lecture_05_certification_gate`, `lecture_foundational_evidence_audit`
+   and `lecture_applied_evidence_audit` (160–164). Verify JUnit by name.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
@@ -52,6 +53,13 @@ count only once. The remaining 14 need batch coverage.
    `make coverage`. Require both exit codes to pass before merging.
 
 ## Candidate evidence across revisions
+
+At `c525156`, the Zeeman scale and QW field splitting checks passed.
+The historical dense QW BdG test reproduced its endpoint failure.
+All nine samples passed particle-hole pairing (maximum residual
+1e-12 eV), but the smallest sampled gap was 0.036 meV at the last
+field, 4 T. The separate Zeeman control includes a 6 T point and
+cannot establish reopening on the original grid. Keep test 157 open.
 
 At `4ffb39f`, direct `opticalProperties` with
 `qw_gaas_algaas_optics_full.toml` exited successfully without warnings
