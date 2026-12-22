@@ -30,10 +30,12 @@ Keep the original fixture and acceptance interval.
 
 ## Release priorities
 
-1. **Verify clean configuration.** Check whether a fresh
-   checkout with the pinned toml-f submodule can configure using the
-   README instructions without local recovery files. Configuration
-   alone leaves the clean build and first calculation outstanding.
+1. **Verify the first build and calculation.** At `e87c8a3` the README
+   CMake command configured a clean local clone using the pinned toml-f
+   commit from a local mirror. Ninja listed all four application targets.
+   A dry run could not load the Fortran dependency file before generation.
+   Next build only `bandStructure` in that checkout and check the README
+   GaAs CSV example. Remote fetching and the full build remain unverified.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
