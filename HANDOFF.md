@@ -30,12 +30,13 @@ Keep the original fixture and acceptance interval.
 
 ## Release priorities
 
-1. **Verify the first build and calculation.** At `e87c8a3` the README
-   CMake command configured a clean local clone using the pinned toml-f
-   commit from a local mirror. Ninja listed all four application targets.
-   A dry run could not load the Fortran dependency file before generation.
-   Next build only `bandStructure` in that checkout and check the README
-   GaAs CSV example. Remote fetching and the full build remain unverified.
+1. **Verify the remaining applications.** At `e87c8a3` the README
+   CMake command configured a clean local clone with pinned toml-f
+   from a local mirror. The RelWithDebInfo `bandStructure` build and
+   GaAs quick start passed. All 11 CSV rows matched the native output
+   and the gap at zero momentum was 1.519 eV. Next build the other
+   three targets incrementally and run the six-case baseline. Remote
+   fetching remains unverified.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
