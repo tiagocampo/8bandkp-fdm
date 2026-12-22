@@ -14,9 +14,9 @@ The Debug build passed all six application baselines after the fix.
 The InAs/AlSb mismatch persists. A clean checkout, build and first
 run on the proposed release revision remain unverified.
 
-The 310 registered CTest names are unchanged. Ten JUnit batches cover
-46 of 71 distinct regressions across revisions, up from 20. The wire
-replay counts only once. The remaining 25 need batch coverage.
+The 310 registered CTest names are unchanged. Eleven JUnit batches cover
+49 of 71 distinct regressions across revisions, up from 20. The wire
+replay counts only once. The remaining 22 need batch coverage.
 
 At `d56f9ed`, wire tests 128–130 and 134 passed in 15.47 s with no
 skips. Dense and FEAST sweeps matched exactly. Block selection passed
@@ -66,9 +66,15 @@ At `b65a3ee`, the bulk, QW and wire topology spectral regressions
 (141–143) passed in 3.07 s without skips. The independent InAs
 spectral acceptance checks remain open.
 
-1. **Check input rejection and BdG spectra.** Run
-   `test_unknown_material_rejected`, `regression_bdq_spectral_wire`
-   and `regression_bdq_spectral_wire_inasw` (144–146) by name.
+At `982456f`, tests 144–146 passed in 0.68 s. An unknown material
+produced the expected error and left unrelated output intact. The
+BdG wire checks validated one spectral slice and three InAsW slices,
+each with 21 energies and 144 Nambu rows. Both checks explicitly
+reported inconclusive evidence for a Majorana certificate.
+
+1. **Continue with the wire BdG regressions.** Select
+   `regression_wire_bdg_strain_shift`, `regression_wire_bdg_topological`
+   and `regression_wire_bdg_topological_2d` (149–151) by name.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
