@@ -22,9 +22,9 @@ count only once. The remaining 14 need batch coverage.
 
 ## Release priorities
 
-1. **Verify optical output directly.** Run `opticalProperties`
-   directly with `qw_gaas_algaas_optics_full.toml` and verify TE/TM
-   absorption, gain and exciton binding against the checklist.
+1. **Check QW field response.** Run `regression_dense_qw_bdg_rung`,
+   `regression_dense_qw_zeeman_scale` and `regression_qw_field_splitting`
+   (157–159) by name and compare JUnit with the selection.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
@@ -52,6 +52,15 @@ count only once. The remaining 14 need batch coverage.
    `make coverage`. Require both exit codes to pass before merging.
 
 ## Candidate evidence across revisions
+
+At `4ffb39f`, direct `opticalProperties` with
+`qw_gaas_algaas_optics_full.toml` exited successfully without warnings
+(QW, 201 sites, 51 kx points, DENSE/INDEX 1199–1210). Legacy and
+represented TE/TM absorption and gain files each contained 300 finite
+samples from 1.3 to 2.0 eV. Absorption stayed positive and both gain
+polarizations changed sign. The variational binding energy in
+`exciton.dat` was 9.179011 meV. Absolute normalization and continuum
+response remain uncertified.
 
 At `409d753`, all three wire phase and Pfaffian regressions (154–156)
 passed in 528.30 s. The two sweeps produced five and six finite
