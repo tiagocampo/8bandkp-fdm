@@ -16,19 +16,21 @@ No release blocker closed and no new one surfaced.
 
 At `bd685b9`, all 122 targets were executable, Ninja had no pending
 work and the four application hashes matched the post-fix baseline.
-All 310 CTest names were unchanged. Sixteen JUnit batches covered
-65 of 71 distinct regressions across revisions, up from 54. Replays
-count only once. The scattering failure passed on focused replay.
-Four failures in these batches remain open (111, 150, 157 and 161).
+All 310 CTest names were unchanged. Seventeen JUnit batches covered
+all 71 distinct regressions across revisions. The selected batch
+results include 65 passes and six failures. Scattering passed on
+focused replay. Five failures remain open (111, 150, 157, 161, 166).
 Lecture 13 depends on the two gap checks and on spectral evidence.
+A full run on a single revision is still required.
+
+At `e8260bc`, five of the last six tests passed. The Rashba wire
+returned four eigenvalues and a full gap of 2.993131118 meV, outside
+the required 0.05–2.0 meV range. The detuning control passed separately.
+Keep the original fixture and acceptance interval.
 
 ## Release priorities
 
-1. **Finish the six outstanding regressions in one batch.** Select
-   `regression_topology_sweep_qw`, `regression_topology_rashba_phase`,
-   `regression_rashba_detuning`, `test_optical_certificate_guard_bounds`,
-   `test_qw_gamma_reuse` and `regression_qw_gamma_pfaffian` by name.
-   Verify JUnit against the selection. Then check whether a fresh
+1. **Verify clean configuration.** Check whether a fresh
    checkout with the pinned toml-f submodule can configure using the
    README instructions without local recovery files. Configuration
    alone leaves the clean build and first calculation outstanding.
