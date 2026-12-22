@@ -36,8 +36,11 @@ def parse(path):
 
 dense = parse(sys.argv[1])
 sparse = parse(sys.argv[2])
-if len(dense) != len(sparse):
-    raise SystemExit(f"row count mismatch: dense={len(dense)} sparse={len(sparse)}")
+expected_points = 9  # nsteps in both wire_gaas_dense_sparse fixtures
+if len(dense) != expected_points or len(sparse) != expected_points:
+    raise SystemExit(
+        f"row count mismatch: dense={len(dense)} sparse={len(sparse)} expected={expected_points}"
+    )
 
 tol = 1.0e-8
 expected_eigenvalues = 24  # 8 CB + 16 VB; row column zero is k
@@ -60,5 +63,5 @@ for i, (drow, srow) in enumerate(zip(dense, sparse), start=1):
                 f"eigenvalue mismatch at row {i}, col {j}: dense={dv:.12g} sparse={sv:.12g}"
             )
 
-print("PASS: dense and FEAST wire sweeps match exactly")
+print(f"PASS: dense and FEAST wire sweeps agree at {expected_points} points within {tol:g}")
 PY

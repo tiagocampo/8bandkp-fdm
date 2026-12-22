@@ -1,4 +1,4 @@
-# Release handoff · 21 December 2026
+# Release handoff · 22 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -6,20 +6,26 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Release review · 21 December 2026
+## Release review · 22 December 2026
 
-**Hold the full release.** Since the previous review the direct QW
-example passed and the wire sweep endpoint crash was found and fixed.
-The Debug build passed all six application baselines after the fix.
-The InAs/AlSb mismatch persists. A clean checkout, build and first
-run on the proposed release revision remain unverified.
+**Hold the full release.** Since the previous review, 12 additional
+regressions passed. No release blocker closed. The clean checkout,
+build and first run on one revision remain unverified. InAs/AlSb
+still fails and the spectral checks do not certify Majorana physics.
 
-The 310 registered CTest names are unchanged. Eleven JUnit batches cover
-49 of 71 distinct regressions across revisions, up from 20. The wire
-replay counts only once. The remaining 22 need batch coverage.
+At `28acb1a`, Ninja reported no pending work for 122 executable
+targets and the four application hashes matched the post-fix baseline.
+All 310 CTest names were unchanged. Eleven JUnit batches covered
+49 of 71 distinct regressions across revisions, up from 37. Replays
+count only once. The remaining 22 need batch coverage.
+
+The review reproduced a false pass in the wire parity test when both
+files contained only headers. The comparator now requires nine rows
+from each fixture. It rejected matching empty and eight-row inputs.
+The real sweep passed at all nine points with the original 1e-8 limit.
 
 At `d56f9ed`, wire tests 128–130 and 134 passed in 15.47 s with no
-skips. Dense and FEAST sweeps matched exactly. Block selection passed
+skips. Dense and FEAST sweeps agreed within 1e-8. Block selection passed
 its source check. Optics, SC and g-factor rejected invalid inputs or
 inexact results as expected. The GaAs interior box matched its reference
 with zero reported relative error. It contains no cut cells, so full
@@ -72,7 +78,10 @@ BdG wire checks validated one spectral slice and three InAsW slices,
 each with 21 energies and 144 Nambu rows. Both checks explicitly
 reported inconclusive evidence for a Majorana certificate.
 
-1. **Continue with the wire BdG regressions.** Select
+1. **Verify direct g-factor output before the next batch.** Follow the
+   [direct checklist](docs/reference/real-simulation-checklist.md) for
+   bulk, well and complete-spectrum GaAs wire inputs. Require a certified
+   target doublet and the numerical output for each. Then select
    `regression_wire_bdg_strain_shift`, `regression_wire_bdg_topological`
    and `regression_wire_bdg_topological_2d` (149–151) by name.
    The first batch at `aa4c732` had ten passes and one index-zero
