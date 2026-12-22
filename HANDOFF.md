@@ -15,9 +15,9 @@ still fails and the spectral checks do not certify Majorana physics.
 
 At `28acb1a`, Ninja reported no pending work for 122 executable
 targets and the four application hashes matched the post-fix baseline.
-All 310 CTest names were unchanged. Twelve JUnit batches covered
-52 of 71 distinct regressions across revisions, up from 37. Replays
-count only once. The remaining 19 need batch coverage.
+All 310 CTest names were unchanged. Thirteen JUnit batches covered
+54 of 71 distinct regressions across revisions, up from 37. Replays
+count only once. The remaining 17 need batch coverage.
 
 The review reproduced a false pass in the wire parity test when both
 files contained only headers. The comparator now requires nine rows
@@ -99,9 +99,17 @@ recovery criterion open. The strain shift passed and all ten fixed-kz
 2D gaps matched the reference, with Z2 undetermined. Revisit the 1D
 case only with independent evidence or a scope decision.
 
-1. **Check parallel BdG execution.** Select
-   `regression_bdg_u13_nk_par_equiv` and `regression_bdg_u13_nk_par_sweep`
-   (152–153) by name and check the JUnit results.
+At `daa3223`, both BdG sampling tests (152–153) passed in 445.84 s.
+Omitting `nk_par` produced byte-identical output to setting it to 1.
+The four-slice check verified complete spectra, a sampled minimum at
+Γ and explicit rejection of the unsupported FEAST case. These checks
+leave the separate field-dependent gap recovery failure open.
+
+1. **Check Landau levels directly.** Stage `landau_bulk_GaAs.toml`
+   for `bandStructure` and use `landau_bulk_InAs_Bsweep.toml` for the
+   field dependence check. Inspect finite levels and degeneracies
+   following the direct checklist. Resume regressions at
+   `regression_wire_slim_pfaffian_witness` (154) afterward.
    The first batch at `aa4c732` had ten passes and one index-zero
    failure in `regression_scattering_transition_sanity`. Its focused
    replay passed after `293c2d6`. Both the original batch and the
