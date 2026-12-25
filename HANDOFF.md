@@ -1,4 +1,4 @@
-# Release handoff · 22 December 2026
+# Release handoff · 25 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -30,13 +30,16 @@ Keep the original fixture and acceptance interval.
 
 ## Release priorities
 
-1. **Verify the remaining applications.** At `e87c8a3` the README
-   CMake command configured a clean local clone with pinned toml-f
-   from a local mirror. The RelWithDebInfo `bandStructure` build and
-   GaAs quick start passed. All 11 CSV rows matched the native output
-   and the gap at zero momentum was 1.519 eV. Next build the other
-   three targets incrementally and run the six-case baseline. Remote
-   fetching remains unverified.
+1. **Verify all four applications together.** The earlier temporary
+   build at `e87c8a3` passed the GaAs quick start (11 matching CSV rows,
+   1.519 eV gap at zero momentum). That build is no longer available.
+   On 25 December a clean local clone at `e7c240c` fetched toml-f
+   `889e68e9` from GitHub via the README submodule command. Both the
+   default configuration and the test configuration with pFUnit 4.16
+   succeeded. CTest listed 310 tests, including 71 with the exact label
+   `-L '^regression$'`. The wire source check (129) passed with JUnit.
+   Build the four application targets in this checkout and run the
+   six-case baseline before drawing numerical conclusions.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
