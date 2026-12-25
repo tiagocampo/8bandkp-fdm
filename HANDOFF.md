@@ -40,15 +40,21 @@ focused replay. Five failures remain open (111, 150, 157, 161, 166).
 Lecture 13 depends on the two gap checks and on spectral evidence.
 A full run on a single revision is still required.
 
-At `e8260bc`, five of the last six tests passed. The Rashba wire
-returned four eigenvalues and a full gap of 2.993131118 meV, outside
-the required 0.05–2.0 meV range. The detuning control passed separately.
-Keep the original fixture and acceptance interval.
+The clean candidate at `e7c240c` reproduced the Rashba result from
+`e8260bc`. Test 166 returned four eigenvalues and a full gap of
+2.993131118 meV, outside the required 0.05–2.0 meV range. The detuning
+control (167) passed in the same JUnit batch as 150 and 166.
+
+On the same four application hashes, all five Landau tests passed
+(`ctest --test-dir build -I 105,109 --output-junit landau.xml`).
+The InAs sweep covered 20 fields. The conduction ground state differed
+from the analytical value by 2.09% (limit 5%). The maximum deviation
+across ky was 8 µeV.
 
 ## Release priorities
 
 1. **Continue single-build validation outside the wire cases.** Run
-   the Landau regressions (105–109) with JUnit on the same binaries.
+   the g-factor and bulk InAs regressions (99–104) with JUnit on the same binaries.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
