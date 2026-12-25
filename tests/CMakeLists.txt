@@ -1403,10 +1403,8 @@ set_tests_properties(
     PROPERTIES LABELS "regression;strain-validation" TIMEOUT 900
 )
 
-# U8: wire BdG all-zero fix regression. mu at the conduction subband edge
-# (0.6601 eV, core/shell wire) + transverse B_vec=[Bx,0,0] gives the
-# topological open->close->reopen (B_crit~2.8T). Also asserts the auto-window
-# fallback is NOT used on the BdG path (U8 removes it).
+# U8: sampled gap suppression and recovery at the fixture chemical potential.
+# Independently require rejection of the empty FEAST window at mu=0.
 add_test(
     NAME regression_wire_bdg_topological
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_wire_bdg_topological.sh

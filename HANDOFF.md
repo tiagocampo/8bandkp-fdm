@@ -23,6 +23,14 @@ dispersion, conduction g-factor, bulk optics, GaAs 5×5 wire, BHZ Z2
 and GaAs/AlGaAs QW. The DENSE/FULL wire returned six ordered pairs
 at zero momentum. This baseline does not test BdG gap recovery.
 
+On this build, wire regressions 122–130 passed. Test 150 reproduced
+4.762, 2.332 and 0.423 meV at 0, 2.8 and 5 T. Its early return hid
+the independent zero-chemical-potential check. A separate run with
+μ=0 exited 1 with zero eigenvalues and FEAST info 1. Replaying the
+four captured results through the updated verifier reported both
+the failed recovery and the expected rejection. The combined test
+still fails. The original JUnit run predates the verifier change.
+
 At `bd685b9`, all 122 targets were executable, Ninja had no pending
 work and the four application hashes matched the post-fix baseline.
 All 310 CTest names were unchanged. Seventeen JUnit batches covered
@@ -39,11 +47,10 @@ Keep the original fixture and acceptance interval.
 
 ## Release priorities
 
-1. **Check the open wire failures on the clean candidate.** Preserve
-   the original inputs and limits for tests 150 and 166. Run the
-   detuning control (167) alongside the Rashba case. Save JUnit and
-   compare the measured gaps with the earlier results before deciding
-   whether a new scientific investigation is justified.
+1. **Continue single-build validation outside the wire cases.** Run
+   the Landau regressions (105–109) with JUnit on the same binaries.
+   Preserve the wire failures until independent evidence or an explicit
+   scope decision justifies reopening them.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|

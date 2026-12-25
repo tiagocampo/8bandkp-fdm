@@ -63,7 +63,7 @@ def cfg_with(bx, mu=None):
     return t
 
 
-def main():
+def check_sampled_gap():
     mu = tomllib.loads(CONFIG.read_text())["bdg"]["mu"]
     gaps = {}
     for bx in (0.0, 2.8, 5.0):
@@ -88,16 +88,27 @@ def main():
         return 1
     print(f"PASS: sampled gap suppression and recovery "
           f"(g0={g0*1000:.3f} >= gc={gc*1000:.3f} <= g5={g5*1000:.3f} meV)")
-
-    # --- Part 2: mu-in-gap must error-stop (CLAUDE.md 'no silent corrections').
-    # The auto-window retry path was removed by U8; a non-zero returncode is
-    # the assertion that fail-loud behavior is in effect.
-    p = run(cfg_with(0.0, mu=0.0), "mu_gap")
-    if p.returncode == 0:
-        print("FAIL: mu-in-gap should have error-stopped (CLAUDE.md no silent corrections)")
-        return 1
-    print(f"PASS: mu-in-gap error-stopped (rc={p.returncode}) without auto-window fallback")
     return 0
+
+
+def check_empty_window():
+    p = run(cfg_with(0.0, mu=0.0), "mu_gap")
+    if p.returncode <= 0 or not re.search(
+        r"run_bdg_wire: incomplete FEAST spectrum; nev_found=\s*0\s+m0=\s*\d+\s+info=\s*1\b",
+        p.stdout,
+    ):
+        print(f"FAIL: expected empty FEAST window rejection at mu=0 (rc={p.returncode})")
+        print(p.stdout, p.stderr)
+        return 1
+    print("PASS: mu=0 rejected with zero FEAST eigenvalues")
+    return 0
+
+
+def main():
+    # Both results matter even when the sampled gap does not reopen.
+    gap_status = check_sampled_gap()
+    window_status = check_empty_window()
+    return gap_status or window_status
 
 
 def plot_wire_minigap(gaps, mu, out_path):
