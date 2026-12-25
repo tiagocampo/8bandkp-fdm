@@ -9,10 +9,10 @@ build dependency. The supported build and first calculation are in the
 ## Release review · 25 December 2026
 
 **Hold the full release.** Compared with the earlier 25 December
-review, no scientific blocker closed and none surfaced. Seven JUnit
-batches on `e7c240c` cover 36 distinct names out of 71 with the exact
-`regression` label. There were 34 passes, two failures (150 and 166)
-and no skips. The remaining 35 include the other known failures
+review, no scientific blocker closed and none surfaced. Eight JUnit
+batches on `e7c240c` cover 42 distinct names out of 71 with the exact
+`regression` label. There were 40 passes, two failures (150 and 166)
+and no skips. The remaining 29 include the other known failures
 (111, 157 and 161). The older cross-revision results below cannot
 fill these gaps.
 
@@ -76,10 +76,16 @@ The five topology regressions (136–140) passed on the same binaries.
 The QWZ Chern numbers were +1, −1 and 0 at u = −0.8, 0.5 and 2.5.
 The Hall, BHZ, Fu–Kane and conductance checks also passed.
 
+Tests 141–146 passed on the same binaries, including rejection of an
+unknown material. The two BdG wire checks covered one and three slices
+respectively, each with 21 energies and 144 Nambu rows. Both explicitly
+reported inconclusive evidence for a Majorana certificate.
+
 ## Release priorities
 
-1. **Check spectral outputs on the same build.** Run cases 141–146
-   with JUnit, including the unknown-material rejection control.
+1. **Check self-consistent runs on the same build.** Capture JUnit for
+   tests 110, 111, 120 and 121. Separate convergence from reference
+   agreement and retain the original comparison limits.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
