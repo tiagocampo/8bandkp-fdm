@@ -9,10 +9,10 @@ build dependency. The supported build and first calculation are in the
 ## Release review · 25 December 2026
 
 **Hold the full release.** Compared with the earlier 25 December
-review, no scientific blocker closed and none surfaced. Six JUnit
-batches on `e7c240c` cover 31 distinct names out of 71 with the exact
-`regression` label. There were 29 passes, two failures (150 and 166)
-and no skips. The remaining 40 include the other known failures
+review, no scientific blocker closed and none surfaced. Seven JUnit
+batches on `e7c240c` cover 36 distinct names out of 71 with the exact
+`regression` label. There were 34 passes, two failures (150 and 166)
+and no skips. The remaining 35 include the other known failures
 (111, 157 and 161). The older cross-revision results below cannot
 fill these gaps.
 
@@ -72,10 +72,14 @@ at the original 1e-8 tolerance.
 Cases 93–98 passed together, including scattering and qualitative
 TE/TM ordering with and without strain.
 
+The five topology regressions (136–140) passed on the same binaries.
+The QWZ Chern numbers were +1, −1 and 0 at u = −0.8, 0.5 and 2.5.
+The Hall, BHZ, Fu–Kane and conductance checks also passed.
+
 ## Release priorities
 
-1. **Validate the topology application on the same build.** Run the
-   Hall, Chern, Z2 and conductance regressions (136–140) with JUnit.
+1. **Check spectral outputs on the same build.** Run cases 141–146
+   with JUnit, including the unknown-material rejection control.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
