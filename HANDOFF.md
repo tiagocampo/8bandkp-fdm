@@ -59,8 +59,10 @@ at the original 1e-8 tolerance.
 
 ## Release priorities
 
-1. **Continue single-build validation outside the wire cases.** Run
-   the bulk GaAs, QW and scattering cases (93–98) with JUnit on the same binaries.
+1. **Review the single-build results.** Cases 93–98 passed together on
+   `e7c240c`, including scattering and qualitative TE/TM ordering with
+   and without strain. Compare the JUnit batches with the exact regression
+   inventory and prioritize missing executable dependencies.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
