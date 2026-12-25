@@ -8,10 +8,22 @@ build dependency. The supported build and first calculation are in the
 
 ## Release review · 25 December 2026
 
-**Hold the full release.** Since 22 December the clean application
-build and six-case baseline passed together. No new scientific failure
-surfaced. The same five failures remain open. Absolute normalization
-and the full single-revision run are still unverified.
+**Hold the full release.** Compared with the earlier 25 December
+review, no scientific blocker closed and none surfaced. Six JUnit
+batches on `e7c240c` cover 31 distinct names out of 71 with the exact
+`regression` label. There were 29 passes, two failures (150 and 166)
+and no skips. The remaining 40 include the other known failures
+(111, 157 and 161). The older cross-revision results below cannot
+fill these gaps.
+
+CTest initially could not start 308 because the application-only build
+omitted its executable. After `cmake --build build --target qw_gamma_pfaffian`,
+both 307 and 308 passed and all four application hashes were unchanged.
+CTest now resolves the commands for all 71 regressions. This does not
+verify dependencies inside scripts or the rest of the 310-test suite.
+Users can build the four applications and run the README example with
+the listed prerequisites. Full testing additionally needs pFUnit and
+the test targets. Absolute normalization remains uncertified.
 
 A clean local clone at `e7c240c` fetched toml-f `889e68e9` from GitHub.
 Both README configurations worked, with pFUnit 4.16 for testing.
@@ -57,12 +69,14 @@ valence case correctly rejected an unresolved target, and disabling
 optics produced only g-factor outputs. Bulk InAs matched its reference
 at the original 1e-8 tolerance.
 
+Cases 93–98 passed together, including scattering and qualitative
+TE/TM ordering with and without strain.
+
 ## Release priorities
 
-1. **Review the single-build results.** Cases 93–98 passed together on
-   `e7c240c`, including scattering and qualitative TE/TM ordering with
-   and without strain. Compare the JUnit batches with the exact regression
-   inventory and prioritize missing executable dependencies.
+1. **Validate the topology application on the same build.** Run the
+   Hall, Chern, Z2 and conductance regressions (136–140) with JUnit.
+   Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
