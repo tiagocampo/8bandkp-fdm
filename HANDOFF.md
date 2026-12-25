@@ -51,10 +51,16 @@ The InAs sweep covered 20 fields. The conduction ground state differed
 from the analytical value by 2.09% (limit 5%). The maximum deviation
 across ky was 8 µeV.
 
+The same candidate passed all six g-factor and bulk InAs regressions
+(99–104). Both QW targets produced certified g-factors. The bulk GaAs
+valence case correctly rejected an unresolved target, and disabling
+optics produced only g-factor outputs. Bulk InAs matched its reference
+at the original 1e-8 tolerance.
+
 ## Release priorities
 
 1. **Continue single-build validation outside the wire cases.** Run
-   the g-factor and bulk InAs regressions (99–104) with JUnit on the same binaries.
+   the bulk GaAs, QW and scattering cases (93–98) with JUnit on the same binaries.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
