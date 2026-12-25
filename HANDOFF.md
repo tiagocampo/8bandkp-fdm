@@ -6,13 +6,22 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Release review · 22 December 2026
+## Release review · 25 December 2026
 
-**Hold the full release.** Since the previous review, direct QW
-absorption, gain and exciton checks passed. Absolute normalization
-remains uncertified. Nine of the eleven additional regressions passed.
-The dense QW endpoint and Lecture 13 failures reproduced known limits.
-No release blocker closed and no new one surfaced.
+**Hold the full release.** Since 22 December the clean application
+build and six-case baseline passed together. No new scientific failure
+surfaced. The same five failures remain open. Absolute normalization
+and the full single-revision run are still unverified.
+
+A clean local clone at `e7c240c` fetched toml-f `889e68e9` from GitHub.
+Both README configurations worked, with pFUnit 4.16 for testing.
+The RelWithDebInfo build completed with
+`cmake --build build --target bandStructure gfactorCalculation opticalProperties topologicalAnalysis -j4`.
+Ninja reported no pending work for those targets.
+`python3 -B tests/regression/check_baseline.py build` passed GaAs bulk
+dispersion, conduction g-factor, bulk optics, GaAs 5×5 wire, BHZ Z2
+and GaAs/AlGaAs QW. The DENSE/FULL wire returned six ordered pairs
+at zero momentum. This baseline does not test BdG gap recovery.
 
 At `bd685b9`, all 122 targets were executable, Ninja had no pending
 work and the four application hashes matched the post-fix baseline.
@@ -30,16 +39,11 @@ Keep the original fixture and acceptance interval.
 
 ## Release priorities
 
-1. **Verify all four applications together.** The earlier temporary
-   build at `e87c8a3` passed the GaAs quick start (11 matching CSV rows,
-   1.519 eV gap at zero momentum). That build is no longer available.
-   On 25 December a clean local clone at `e7c240c` fetched toml-f
-   `889e68e9` from GitHub via the README submodule command. Both the
-   default configuration and the test configuration with pFUnit 4.16
-   succeeded. CTest listed 310 tests, including 71 with the exact label
-   `-L '^regression$'`. The wire source check (129) passed with JUnit.
-   Build the four application targets in this checkout and run the
-   six-case baseline before drawing numerical conclusions.
+1. **Check the open wire failures on the clean candidate.** Preserve
+   the original inputs and limits for tests 150 and 166. Run the
+   detuning control (167) alongside the Rashba case. Save JUnit and
+   compare the measured gaps with the earlier results before deciding
+   whether a new scientific investigation is justified.
 2. **Resolve the InAs/AlSb self-consistent regression.** The 21 December
    Debug replay at `33b4ce6` reproduced the 19 December failure. Both
    loops converged below 1e-6. GaAs/AlAs passed (iteration 25, |dPhi|
@@ -62,7 +66,7 @@ Keep the original fixture and acceptance interval.
    11 points. At k=0 the levels were −0.341, 0 and 1.519 eV with
    multiplicities 2, 4 and 2. Both recorded exits were zero, the input
    and executable hashes matched, and neither log showed warnings.
-   This checks the first calculation only. A clean build remains open.
+   This checks the first calculation only. The full test build remains open.
    Run the full CTest inventory with JUnit and the post-CTest matrix via
    `make coverage`. Require both exit codes to pass before merging.
 
