@@ -6,6 +6,23 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
+## Candidate review at `14aa30f` · 26 December 2026
+
+The corrected RelWithDebInfo tree initially lacked the g-factor and
+optics applications. An incremental build completed all four README
+targets. All six cases in `tests/regression/check_baseline.py` passed,
+including the 201-node GaAs/AlGaAs well. Building `qw_gamma_pfaffian`
+resolved the last missing regression command. Test 308 passed and the
+four application hashes stayed unchanged. CTest resolves all 71 regression
+commands, which does not establish that their scripts or assertions pass.
+
+Four of the five previous failures passed focused reruns. Lecture 13
+still blocks release. Users can build and run the basic examples with
+the README dependencies. Full validation also requires pFUnit and the
+remaining test drivers. Next run the LDOS and spectral failure cases
+1–4 and 10–11 on this tree with JUnit output. Keep the older candidate's
+results separate from this build.
+
 ## Corrective runs · 26 December 2026
 
 **Release remains on hold.** These are focused reruns on a new
