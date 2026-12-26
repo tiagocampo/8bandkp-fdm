@@ -9,13 +9,13 @@ build dependency. The supported build and first calculation are in the
 ## Release review · 25 December 2026
 
 **Hold the full release.** Since the review at `67f06aa`, the same
-candidate went from 31 to 54 of 71 regressions executed. Twenty-one
+candidate went from 31 to 56 of 71 regressions executed. Twenty-three
 additional cases passed and 111 and 157 reproduced known failures.
 None of the five scientific failures closed and no new one appeared.
 
-Eleven JUnit batches on `e7c240c` match 54 distinct names with the exact
-`regression` label. There were 50 passes, four failures (111, 150, 157
-and 166) and no skips. The 17 remaining cases include 161. Earlier
+Twelve JUnit batches on `e7c240c` match 56 distinct names with the exact
+`regression` label. There were 52 passes, four failures (111, 150, 157
+and 166) and no skips. The 15 remaining cases include 161. Earlier
 cross-revision results cannot fill these gaps.
 
 The README quick start passed on this RelWithDebInfo candidate.
@@ -109,10 +109,16 @@ Tests 112–116 passed on 26 December, including QW optical matrix
 ordering at k=0, the commutator check, field conversion and Stark shift
 direction. Absolute optical normalization remains open.
 
+Both GaAs wire spectra (134–135) matched their references with zero
+reported relative error at a 1e-8 tolerance. Test 134 covers the
+interior box only. The grid never intersects the hexagon boundary.
+The undoped 11×11 wire (135) converged in one step with |dPhi| =
+3.7683e-17, below 0.001. All 121 potential magnitudes were below 1e-12.
+
 ## Release priorities
 
-1. **Check the remaining GaAs wire geometries.** Run 134 and 135 with
-   JUnit on the same binaries. Verify convergence separately for 135.
+1. **Check the remaining BdG wire controls.** Run 149 and 151–153
+   with JUnit on the same binaries. Retain the existing failure for 150.
    Keep the dense QW gap open pending independent evidence or a scope decision.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
