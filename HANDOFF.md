@@ -1,4 +1,4 @@
-# Release handoff · 25 December 2026
+# Release handoff · 26 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -9,13 +9,13 @@ build dependency. The supported build and first calculation are in the
 ## Release review · 25 December 2026
 
 **Hold the full release.** Since the review at `67f06aa`, the same
-candidate went from 31 to 49 of 71 regressions executed. Sixteen
+candidate went from 31 to 54 of 71 regressions executed. Twenty-one
 additional cases passed and 111 and 157 reproduced known failures.
 None of the five scientific failures closed and no new one appeared.
 
-Ten JUnit batches on `e7c240c` match 49 distinct names with the exact
-`regression` label. There were 45 passes, four failures (111, 150, 157
-and 166) and no skips. The 22 remaining cases include 161. Earlier
+Eleven JUnit batches on `e7c240c` match 54 distinct names with the exact
+`regression` label. There were 50 passes, four failures (111, 150, 157
+and 166) and no skips. The 17 remaining cases include 161. Earlier
 cross-revision results cannot fill these gaps.
 
 The README quick start passed on this RelWithDebInfo candidate.
@@ -105,11 +105,15 @@ output directory was removed before the raw spectrum could be archived.
 | 120 Modulation-doped GaAs/AlGaAs | 63 | 9.9626e-7 | Pass |
 | 121 Doped bulk GaAs | 26 | 7.2056e-7 | Pass |
 
+Tests 112–116 passed on 26 December, including QW optical matrix
+ordering at k=0, the commutator check, field conversion and Stark shift
+direction. Absolute optical normalization remains open.
+
 ## Release priorities
 
-1. **Validate QW optics and field response.** Run 112–116 with JUnit
-   on the same binaries. Keep the dense QW gap open pending independent
-   evidence or a scope decision.
+1. **Check the remaining GaAs wire geometries.** Run 134 and 135 with
+   JUnit on the same binaries. Verify convergence separately for 135.
+   Keep the dense QW gap open pending independent evidence or a scope decision.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
