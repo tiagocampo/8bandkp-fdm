@@ -10,38 +10,11 @@ Usage: verify_sc_benchmarks.py <test_output.log> <eigenvalues.dat> <config_file>
 """
 # Material and geometry coverage belong to the calling fixture scripts.
 import sys
-import math
+import re
+import tomllib
+from pathlib import Path
 
-
-def parse_eigenvalues_k0(filepath):
-    """Parse eigenvalues at k=0."""
-    with open(filepath) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            vals = [float(x) for x in line.split()]
-            return vals[1:]
-    raise RuntimeError(f"No data in {filepath}")
-
-
-def parse_config_value(filepath, key):
-    """Read a scalar config value (TOML or old format)."""
-    with open(filepath) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith('#') or line.startswith('!'):
-                continue
-            # TOML: key = value
-            if line.startswith(f'{key} =') or line.startswith(f'{key}='):
-                val = line.split('=', 1)[1].strip()
-                if val.startswith('"') and val.endswith('"'):
-                    val = val[1:-1]
-                return val.split()[0]
-            # Old format: key: value
-            if line.startswith(f"{key}:"):
-                return line.split(":", 1)[1].strip().split()[0]
-    return None
+from test_sc_convergence import parse_eigen_case, parse_summary
 
 
 def main():
@@ -52,74 +25,37 @@ def main():
     log_file = sys.argv[1]
     eval_file = sys.argv[2]
     config_file = sys.argv[3]
+    config = tomllib.loads(Path(config_file).read_text())
     failures = []
 
     # Check 1: SC convergence
     with open(log_file) as f:
         log_content = f.read()
 
-    if "SC loop converged" not in log_content:
-        failures.append("SC loop did not converge (missing 'SC loop converged' message)")
-        print("[Benchmark] SC convergence: FAIL - convergence message not found")
+    counts = re.findall(r"SC loop converged at iteration\s+(\d+)", log_content)
+    summary, error = parse_summary(Path(eval_file).with_name("sc_summary.dat"))
+    if error:
+        failures.append(error)
     else:
-        # Extract iteration count if present
-        import re
-        match = re.search(r'SC loop converged.*?(\d+)\s*iterations?', log_content, re.IGNORECASE)
-        if match:
-            n_iter = int(match.group(1))
-            print(f"[Benchmark] SC convergence: OK (converged in {n_iter} iterations)")
-            if n_iter > 200:
-                failures.append(f"SC convergence too slow: {n_iter} iterations (>200)")
-        else:
-            print("[Benchmark] SC convergence: OK")
+        n_iter = summary["iterations"]
+        delta = summary["dphi"]
+        limit = min(200, int(config["sc"]["max_iterations"]))
+        tolerance = float(config["sc"]["tolerance"])
+        print(f"[Benchmark] SC iterations={n_iter}, |dPhi|={delta:.6e}, limit={tolerance:.6e}")
+        if counts != [str(n_iter)] or not summary["converged"]:
+            failures.append("SC convergence log and summary must agree on one converged run")
+        if not 1 <= n_iter <= limit or not 0 <= delta < tolerance:
+            failures.append("SC result outside configured convergence limits")
 
     # Check 2: Parse eigenvalues
-    evals = parse_eigenvalues_k0(eval_file)
-    n_bands = len(evals)
-
-    # Determine structure from config
-    confinement = parse_config_value(config_file, "confinement")
-    is_bulk = (confinement == "0")
-    material1 = parse_config_value(config_file, "material1")
-
-    # Determine VB/CB split point
-    # For 8-band: bands 1-6 = VB (including SO), bands 7-8 = CB
-    # But some configs have different numvb/numcb
-    if is_bulk and n_bands == 8:
-        # Standard 8-band bulk: 6 VB + 2 CB
-        n_vb = 6
-        n_cb = 2
-    elif n_bands >= 10:
-        # QW with 8 VB + N CB subbands
-        n_vb = 8
-        n_cb = n_bands - n_vb
-    else:
-        # Bulk or small QW: determine from gap
-        # Find the gap: largest positive energy jump between adjacent sorted eigenvalues
-        sorted_evals = sorted(evals)
-        max_gap_idx = 0
-        max_gap = 0
-        for i in range(len(sorted_evals) - 1):
-            g = sorted_evals[i+1] - sorted_evals[i]
-            if g > max_gap:
-                max_gap = g
-                max_gap_idx = i
-        # Everything below the gap is VB, everything above is CB
-        vb_cutoff = sorted_evals[max_gap_idx]
-        cb_cutoff = sorted_evals[max_gap_idx + 1]
-        vb_states = [e for e in evals if e <= vb_cutoff + 0.001]
-        cb_states = [e for e in evals if e >= cb_cutoff - 0.001]
-        n_vb = len(vb_states)
-        n_cb = len(cb_states)
-
-    if n_bands >= 10 or (is_bulk and n_bands == 8):
-        vb_states = evals[:n_vb]
-        cb_states = evals[n_vb:]
-
-    if not cb_states or not vb_states:
-        print(f"\n[Benchmark] Subband structure: SKIP (cannot determine VB/CB split for {n_bands} bands)")
-        print("PASS: SC benchmark checks passed (structure analysis skipped)")
-        sys.exit(0)
+    n_vb = int(config["bands"]["num_vb"])
+    n_cb = int(config["bands"]["num_cb"])
+    n_bands = n_vb + n_cb
+    rows, error = parse_eigen_case(eval_file, n_bands)
+    if error or min(n_vb, n_cb) <= 0:
+        sys.exit(f"FAIL: {error or 'expected both VB and CB energies'}")
+    evals = rows[0][1]
+    vb_states, cb_states = evals[:n_vb], evals[n_vb:]
 
     vb_top = max(vb_states)
     cb_bottom = min(cb_states)

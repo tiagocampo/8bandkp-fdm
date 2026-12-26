@@ -316,7 +316,7 @@ def parse_summary(path):
     }, None
 
 
-def parse_eigen_case(path):
+def parse_eigen_case(path, expected_count=EXPECTED_EIGEN_COUNT):
     if not os.path.isfile(path):
         return None, "missing eigenvalues.dat"
     try:
@@ -341,9 +341,9 @@ def parse_eigen_case(path):
     if len(eigen) != 1:
         return None, f"eigenvalues.dat expected exactly one k=0 row, got {len(eigen)}"
     first_row = eigen[0]
-    if len(first_row) != 2 or len(first_row[1]) != EXPECTED_EIGEN_COUNT:
+    if len(first_row) != 2 or len(first_row[1]) != expected_count:
         count = len(first_row[1]) if len(first_row) == 2 else 0
-        return None, f"eigenvalues.dat expected {EXPECTED_EIGEN_COUNT} eigenpairs, got {count}"
+        return None, f"eigenvalues.dat expected {expected_count} eigenpairs, got {count}"
     if not np.isfinite(first_row[0]) or abs(first_row[0]) > 1.0e-12:
         return None, f"eigenvalues.dat expected k=0, got {first_row[0]!r}"
     if not np.all(np.isfinite(first_row[1])):
