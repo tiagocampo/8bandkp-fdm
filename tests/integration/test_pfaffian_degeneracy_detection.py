@@ -18,17 +18,13 @@ returns the **first** B key in dict insertion order, not a phase boundary.
 Post-fix, an explicit `elif pmax == 0` branch sets `bcrit_pfaffian = None`
 with the same WARN as the saturated case.
 
-Strategy: import `lecture_13_topological.py`, monkey-patch its `REPO` to a
-tmpdir containing a synthetic `wire_slim_pfaffian_witness.dat`, and stub
-`_run_verifier` so `section_wire_rung()` returns from the verifier calls
-cleanly and reaches the Pfaffian block. We assert `bcrit_pfaffian is None`
-for the degenerate (cases 3, 4) and absent (case 1) regimes, and that
-`bcrit_pfaffian` is a float for the varying (case 5) regime (added as a
-regression guard against over-correction).
+Exercise the diagnostic directly in isolation. Separate tests check that
+the lecture ignores stale files and runs the required field scans.
 """
 import io
 import sys
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -50,16 +46,16 @@ def _make_fake_verifier(stdout):
 
 
 _FAKE_1D_STDOUT = (
-    "minigap(meV): Bx=0.0:2.907 Bx=2.8:0.019 Bx=5.0:3.799\n"
+    "minigap(meV): Bx=0.0:4.762 Bx=2.8:2.332 Bx=5.0:0.423 Bx=5.5:0.020 Bx=6.0:0.444\n"
     "By=0.0 Bx=0.0 mu=0.6601\n"
 )
 
 
 class WireReferenceTest(unittest.TestCase):
     def test_wire_curve_requires_one_complete_bracketed_scan(self):
-        valid = "minigap(meV): Bx=0.0:4.762 Bx=2.8:0.020 Bx=5.0:0.423"
-        self.assertEqual(L13._extract_bcrit_curve(valid), 2.8)
-        for log in (valid.replace("0.020", "2.332"), valid.replace("0.020", "0.423"),
+        valid = _FAKE_1D_STDOUT.splitlines()[0]
+        self.assertEqual(L13._extract_bcrit_curve(valid), 5.5)
+        for log in (valid.replace("0.444", "0.010"), valid.replace("0.020", "0.423"),
                     valid.replace("4.762", "0.010"), valid.split(" Bx=5")[0],
                     valid + "\n" + valid, valid + " Bx=2.8:0.001",
                     valid.replace("0.020", "-1"), valid.replace("0.020", "nan")):
@@ -86,19 +82,29 @@ class WireReferenceTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     L13._wire_reference_minimum(path)
 
-    def test_stale_map_cannot_override_unbracketed_reference(self):
+    def test_map_and_projection_must_come_from_current_run(self):
+        rows = [f"{b} {mu} -1 {gap}" for b, gap in ((5, 4), (5.5, 1), (6, 3))
+                for mu in (0.6491, 0.6493)]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "output").mkdir()
-            (root / "output/z2_phase_diagram.dat").write_text("2.8 0.6601 -1 0.0\n")
-            ref = root / "tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat"
-            ref.parent.mkdir(parents=True)
-            ref.write_text((REPO / ref.relative_to(root)).read_text())
+            (root / "output/z2_phase_diagram.dat").write_text("\n".join(rows))
+            (root / "output/wire_slim_pfaffian_witness.dat").write_text(
+                "B=5 |Pf|=2\nB=5.5 |Pf|=1\nB=6 |Pf|=3\n")
+
+            def produce_map(cmd, *, cwd, **kwargs):
+                self.assertNotEqual(cwd, root)
+                cfg = tomllib.loads((cwd / "input.toml").read_text())["topology"]
+                self.assertEqual([cfg["gap_sweep_" + key] for key in ("B_min", "B_max", "nB")],
+                                 [5, 6, 3])
+                (cwd / "output/z2_phase_diagram.dat").write_text("\n".join(rows))
+
             with mock.patch.object(L13, "REPO", root), redirect_stdout(io.StringIO()), \
-                    mock.patch.object(L13, "_run_verifier", _make_fake_verifier(_FAKE_1D_STDOUT)):
-                passed, (_, estimate, _) = L13.section_wire_rung("unused")
-            self.assertFalse(passed)
-            self.assertIsNone(estimate)
+                    mock.patch.object(L13, "_run_verifier", _make_fake_verifier(_FAKE_1D_STDOUT)), \
+                    mock.patch.object(L13.subprocess, "run") as runner:
+                self.assertEqual(L13.section_wire_rung("unused"), (False, (5.5, None, None)))
+                runner.side_effect = produce_map
+                self.assertEqual(L13.section_wire_rung("unused"), (True, (5.5, 5.5, None)))
 
 
 class LectureExitTest(unittest.TestCase):
@@ -106,7 +112,13 @@ class LectureExitTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             build = Path(tmp)
             (build / "src").mkdir()
-            (build / "src" / "topologicalAnalysis").touch()
+            (build / "src" / "topologicalAnalysis").touch(mode=0o755)
+            with mock.patch.object(sys, "argv", ["lecture", "--build-dir", tmp]), \
+                 mock.patch.object(L13, "_run_verifier") as runner:
+                self.assertEqual(L13.main(), 1)
+                runner.assert_not_called()
+            (build / "tests").mkdir()
+            (build / "tests" / "test_kitaev_majorana").touch(mode=0o755)
             for qw, wire, observables_ok, verdict, expected in (
                 (2.8, 2.8, True, "PASS", 0),
                 (2.8, 2.8, False, "PASS", 1),
@@ -170,33 +182,20 @@ class PfaffianDegeneracyDetection(unittest.TestCase):
     """Pin the four failure modes + one regression-vary case."""
 
     def _run_with_pf(self, pf_text):
-        """Invoke L13.section_wire_rung against a tmpdir with `pf_text`
-        written to output/wire_slim_pfaffian_witness.dat. Mocks the
-        `_run_verifier` so the function reaches the Pfaffian block.
-        Returns (bcrit_curve, bcrit_2d, bcrit_pfaffian).
-        """
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            (tmp_path / "output").mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            path = Path(tmp) / "wire_slim_pfaffian_witness.dat"
             if pf_text is not None:
-                (tmp_path / "output" / "wire_slim_pfaffian_witness.dat").write_text(pf_text)
-
-            with mock.patch.object(L13, "REPO", tmp_path), \
-                 mock.patch.object(L13, "_run_verifier",
-                                   _make_fake_verifier(_FAKE_1D_STDOUT)):
-                buf = io.StringIO()
-                with redirect_stdout(buf):
-                    _, (bcrit_curve, bcrit_2d, bcrit_pfaffian) = L13.section_wire_rung("/dev/null/exe")
-        return bcrit_curve, bcrit_2d, bcrit_pfaffian
+                path.write_text(pf_text)
+            return L13._projected_minimum(path)
 
     # --- Case 1: file absent ---
     def test_pfaffian_absent_returns_none(self):
-        _, _, bpf = self._run_with_pf(pf_text=None)
+        bpf = self._run_with_pf(pf_text=None)
         self.assertIsNone(bpf, "Pfaffian file absent must yield bcrit_pfaffian=None")
 
     # --- Case 2: file present but no matched lines ---
     def test_pfaffian_empty_match_returns_none(self):
-        _, _, bpf = self._run_with_pf(pf_text="# only comments, no body\n")
+        bpf = self._run_with_pf(pf_text="# only comments, no body\n")
         self.assertIsNone(bpf, "Unmatched Pfaffian file must yield bcrit_pfaffian=None")
 
     # --- Case 3: file saturated at FEST precision floor (T6) ---
@@ -205,7 +204,7 @@ class PfaffianDegeneracyDetection(unittest.TestCase):
         pf_text = "\n".join(
             f"B={B:.6E} |Pf|=4.000E-08" for B in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
         ) + "\n"
-        _, _, bpf = self._run_with_pf(pf_text=pf_text)
+        bpf = self._run_with_pf(pf_text=pf_text)
         self.assertIsNone(
             bpf,
             "Pfaffian file saturated at floor must yield bcrit_pfaffian=None "
@@ -218,7 +217,7 @@ class PfaffianDegeneracyDetection(unittest.TestCase):
         pf_text = "\n".join(
             f"B={B:.6E} |Pf|=0.000E+00" for B in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
         ) + "\n"
-        _, _, bpf = self._run_with_pf(pf_text=pf_text)
+        bpf = self._run_with_pf(pf_text=pf_text)
         # PRE-FIX: returns the first B key (0.0), not None. POST-FIX: None.
         self.assertIsNone(
             bpf,
@@ -233,7 +232,7 @@ class PfaffianDegeneracyDetection(unittest.TestCase):
             for B, pf in [(0.0, 5e-6), (1.0, 4e-6), (2.0, 1e-7),
                            (3.0, 3e-6), (4.0, 2e-6), (5.0, 6e-6)]
         ) + "\n"
-        _, _, bpf = self._run_with_pf(pf_text=pf_text)
+        bpf = self._run_with_pf(pf_text=pf_text)
         self.assertIsNotNone(bpf, "Varying Pfaffian profile must yield a numeric B_crit")
         self.assertAlmostEqual(bpf, 2.0, places=4)
 

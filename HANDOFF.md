@@ -6,7 +6,53 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Release review · 26 December 2026
+## Corrective runs · 26 December 2026
+
+**Release remains on hold.** These are focused reruns on a new
+RelWithDebInfo build. The 71-test report below describes the earlier
+candidate. No solver, material parameters or acceptance tolerances changed.
+
+- **111, InAs/AlSb SC.** The input is byte-identical to the configuration
+  used for the explicit reference update at `351089f`. A fresh run converged
+  at iteration 40 with |dPhi| = 8.4552e-7 (limit 1e-6). All 12 printed
+  energies matched that version with zero relative error (limit 1e-8).
+  Restored its numeric values with approval. Recovery commit `7c374a9`
+  had changed columns 4 and 5 from −0.454836 to −0.454835 eV. The cause
+  of that 1 µeV difference remains unknown. The shared SC verifier now
+  checks the summary against the log, configured stopping criteria,
+  band counts and finite k=0 spectrum.
+- **150, strained wire.** The original fields 0, 2.8 and 5 T still give
+  4.761941, 2.332327 and 0.423341 meV. The signed Zeeman slope predicts
+  a minimum near 5.49 T. At 5.5 and 6 T we measured 0.010520 and
+  0.444381 meV. The three highest fields agree with the independent
+  [full-spectrum control](tests/regression/wire_bdg_gap_reference.md)
+  within 1e-8 eV. The empty FEAST window at μ=0 is still rejected.
+- **157, dense QW.** Retained all nine historical samples. At g=6 the
+  full-gap slope is about 0.347 meV/T. The 1.3521 meV initial gap
+  predicts a minimum near 3.9 T and half-gap recovery near 5.84 T.
+  Measured 0.0015 and 0.7303 meV at 3.9 and 6 T. All 14 fields
+  passed the pairing and gap-shape checks using 128 levels each.
+- **166 and 167, InAs wire.** At the independently measured normal
+  doublet (μ=0.636095 eV) the gap was 0.297901 meV, inside the original
+  0.05–2 meV interval. The historical μ=0.637928 eV still produced
+  2.993131 meV. Both points must agree with the isolated-doublet
+  calculation within 10 µeV. These two checks share a verifier.
+- **161, Lecture 13 still fails.** The driver checks the Kitaev executable
+  before simulating and computes a fresh 5, 5.5 and 6 T wire map. Both
+  chemical potentials have their sampled minimum at 5.5 T, consistent
+  with the 1D wire. The 3.9 T QW result puts the spread at 1.6 T
+  (maximum 1 T). The spectra remain insufficient for a Majorana
+  certificate. Neither a projected sign nor gap recovery resolves this.
+  Next, establish whether a common absolute field is justified for
+  different zero-field gaps and g factors. Independently require a
+  physical invariant and localization evidence before making a phase claim.
+
+Focused CTest results were 10 passes and one failure across 110, 111,
+120, 121, 150, 157–159, 161, 166 and 167. All four SC cases passed.
+The 12 lecture parser and exit checks passed separately. The complete
+regression label and coverage matrix still need a single-revision run.
+
+## Earlier release review · 26 December 2026
 
 **Hold the full release.** The candidate at `e7c240c` completed all 71
 tests with the exact `regression` label. Sixteen JUnit batches matched
@@ -66,14 +112,14 @@ the independent zero-chemical-potential check. A separate run with
 μ=0 exited 1 with zero eigenvalues and FEAST info 1. Replaying the
 four captured results through the updated verifier reported both
 the failed recovery and the expected rejection. The combined test
-still fails. The original JUnit run predates the verifier change.
+failed on that grid. The original JUnit run predates the verifier change.
 
 At `bd685b9`, all 122 targets were executable, Ninja had no pending
 work and the four application hashes matched the post-fix baseline.
 All 310 CTest names were unchanged. Seventeen JUnit batches covered
 all 71 distinct regressions across revisions. The selected batch
 results include 65 passes and six failures. Scattering passed on
-focused replay. Five failures remain open (111, 150, 157, 161, 166).
+focused replay. Five tests failed there (111, 150, 157, 161, 166).
 Lecture 13 depends on the two gap checks and on spectral evidence.
 A full run on a single revision is still required.
 
@@ -584,12 +630,12 @@ it for the first 261 s. The GaAs/AlAs control passed in 261.17 s.
 
 The InAs/AlSb control converged but failed its eigenvalue comparison in
 291.93 s. Row 1, columns 4 and 5 gave −0.454836 eV against −0.454835 eV
-(relative error 2.20e-6, limit 1e-8). This additional failure remains open.
+(relative error 2.20e-6, limit 1e-8). See the corrective runs above.
 The run does not isolate the cause or establish full-suite performance.
 
 The two observed values match the parent of recovery commit `7c374a9`.
 That commit changed only those two numeric entries in the reference.
-The current file matches the SHA-256 in the [recovery inventory](docs/recovery/2026-10-04-snapshot-recovery.md).
+The recovered file matches the SHA-256 in the [recovery inventory](docs/recovery/2026-10-04-snapshot-recovery.md).
 The TOML fixture and test script are unchanged since that parent.
 The QW writer uses `G14.6`, a step of 1 µeV here. The comparison allows
 about 0.00455 µeV at this energy.
@@ -612,7 +658,7 @@ and rounded to the reference. However, columns 10 and 11 shifted by
 +2.67006 µeV. At six significant digits the comparator rejected those
 two entries (0.174908 versus 0.174905 eV, relative error 1.72e-5).
 Tightening the stopping criterion alone did not recover the full
-spectrum. Keep the original fixture, reference and comparison limit.
+spectrum. The corrective run kept the original fixture and comparison limit.
 
 For both converged runs, `self_consistent_loop` retains the potential
 used for the charge calculation when the proposed update is below

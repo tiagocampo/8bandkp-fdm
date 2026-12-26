@@ -10,39 +10,18 @@ the corresponding verifier script:
 |---------|---------|----------|---------|
 | 13.1 Theory | Kitaev chain, Majorana condition `\|u\|=\|v\|`, Sticlet P_M, class-D PHS | (prose) | — |
 | 13.2 Kitaev harness | Spinless p-wave demonstration: phase boundary at `\|μ\|=2t`, MZM localization, P_M saturation | pFUnit `test_kitaev_majorana.pf` | AE1, Issue 01 |
-| 13.3 Dense-QW rung | ±E pairing, B-sweep, Pfaffian flip at `B_crit(QW)`, edge-localized MZMs | `verify_dense_qw_bdg_rung.py` | AE2 QW side, Issue 05 / U7 |
+| 13.3 Dense-QW rung | ±E pairing, field sweep and sampled gap recovery | `verify_dense_qw_bdg_rung.py` | AE2 QW side, Issue 05 / U7 |
 | 13.4 Wire rung | μ-in-gap fix narrative, 1D minigap curve (AE3), 2D colormap (U10), slim projected Pfaffian witness | `verify_wire_bdg_topological.py`, `test_wire_bdg_topological_2d.sh`, pFUnit `test_wire_pfaffian_witness.pf` | AE3, Issue 07 |
 | 13.5 Observables | GaAs spectral consistency at kz = 0, Nambu weights and energy grid | `verify_bdg_spectral.py` | Issue 06 / U9 |
 
-The "Reconciliation Table" image at the top of this chapter (§13.0)
-aggregates the four B_crit witnesses — it is auto-generated and any
-hand-edited discrepancy fails the acceptance gate (U12).
+## 13.0 Reconciliation table
 
-The original ad-hoc layout (sections 13.2-13.15 below) covers the
-broader topological-analysis landscape (QWZ Chern, BHZ Z2, Landau,
-Hall conductance) and remains the documentation reference; the
-five test-pair sections above are the executable-level gate.
-
-## 13.0 Reconciliation Table (auto-generated)
-
-The four B_crit witnesses below are auto-generated from simulation
-output by `scripts/lecture_13_topological.py`. The lecture script
-emits four machine-readable lines (`BCRIT <rung> <value_T>`) which the
-acceptance gate (U12) parses to assert **4-witness agreement** within a
-1.0 T tolerance. The slim Pfaffian row is **live**: `bcrit_pfaffian = arg_B at mu ≈ 0.6601 (tol ±0.0001)` where the colormap's `z2` column first reads -1 (extracted from `output/z2_phase_diagram.dat`, ticket 05 of `.scratch/archive/bdg-evaluator-pfaffian/`); see
-`docs/superpowers/specs/archive/2026-07-05-pr41-completion-design.md`
-§3.4 / D5). **No value in this table is hand-edited**; if the
-table disagrees with a stale value in this markdown, the acceptance
-gate (`tests/integration/test_lecture_13_acceptance_gate.sh`) will fail.
-
-![BdG/Majorana Reconciliation Table](../output/lecture_13_reconciliation_table.png)
-
-See the embedded image above for the four B_crit values. The markdown intentionally contains no hand-edited numbers.
-
-Run `python3 scripts/lecture_13_topological.py` to regenerate the
-table; the B_crit values will be re-extracted from the four
-witnesses. The image above is the embedded output at
-`output/lecture_13_reconciliation_table.png`.
+Run `python3 scripts/lecture_13_topological.py --build-dir build` after
+building `topologicalAnalysis` and `test_kitaev_majorana`. The script
+writes `output/lecture_13_reconciliation_table.png` when the field
+estimates are available. The acceptance gate reads the current run's
+log. It compares three sampled gap minima and excludes the local
+Pfaffian projection from the numerical comparison (§13.7.5).
 
 ## 13.1 Overview
 
@@ -466,76 +445,19 @@ $\xi \sim \hbar v / \Delta$.
 
 ### 13.7.0 Dense-QW BdG Rung (Issue 05 / U7)
 
-The dense quantum-well rung certifies the canonical class-D topological
-transition on the 8N x 8N / 16N x 16N BdG Hamiltonian built from the
-existing `build_bdg_hamiltonian_qw` (no new builder code). The
-PHS-invariant momenta are $k_\parallel \in \{0, \pi/a\}$ (the in-plane
-TRIM points); the verifier evaluates the BdG spectrum at both momenta
-across a B-field sweep.
+The [dense QW verifier](../../tests/integration/verify_dense_qw_bdg_rung.py)
+checks all 128 levels of the InAsW well at zero in-plane momentum.
+The full gap is twice the smallest absolute eigenvalue. For g = 6
+the signed Zeeman term gives an approximate full-gap slope of
+0.347 meV/T. The 1.3521 meV zero-field gap therefore predicts a
+minimum near 3.9 T.
 
-**Measured values (InAsW QW, $\mu$ at QW CB edge):**
-
-- $B_{\mathrm{crit}} = 2.0$ T (verified, U7)
-- Gap structure: $1.35 \to 0.003 \to 1.35$ meV (open $\to$ close $\to$ reopen)
-- Pfaffian flip at TRIM: signs differ at $k_\parallel = 0$ vs $k_\parallel = \pi/a$
-  across the transition, matching the Kitaev Majorana-number formula in §13.6.0
-
-The rung exhibits the textbook class-D signature:
-- $\pm E$ particle-hole pairing holds across the entire B-sweep
-  (AE4, pinned by Issue 00 / 03).
-- Below $B_{\text{crit}}$: the SC minigap opens at $\sim 2\Delta_0$
-  and shrinks monotonically as $B$ grows.
-- At $B_{\text{crit}} = 2.0$ T: the minigap collapses by two orders
-  of magnitude.
-- Above $B_{\text{crit}}$: the minigap REOPENS and grows with $B$ —
-  the topological phase (AE2).
-
-![Dense-QW BdG B-sweep (open->close->reopen at B_crit=2.0 T)](figures/lecture_13_dense_qw_bdg_B_sweep.png)
-
-The majorana polarization $P_M(n)$ for the two eigenstates on either
-side of the transition distinguishes a topological MZM (edge-localized,
-$P_M \to 1$ at the ends) from a trivial in-gap resonance (delocalized,
-$P_M \approx 0$ everywhere):
-
-![Majorana polarization P_M(n) — topological vs trivial (Issue 04)](figures/lecture_13_majorana_polarization_wire.png)
-
-**Library-level wiring (cross-references):**
-
-- `eval_bdg_point` (Issue 00, pure function in `src/physics/bdg_observables.f90`)
-  evaluates the BdG spectrum at any $(k_\parallel, B)$ point
-- `complex_pfaffian` and `kitaev_majorana_number` (Issue 01, `src/math/pfaffian.f90`)
-  compute the TRIM Pfaffian and Majorana number $M$
-- `majorana_polarization` (Issue 04, `src/physics/topological_analysis.f90`) computes
-  the per-site Sticlet electron-hole coherence $P_M(n)$
-
-The topological witness at the executable level is the gap-structure
-pattern (`open -> close -> reopen`), not `n_majorana` (the existing
-near-zero detector `q_zero_tol = max(1e-10, 0.001*\Delta_0)` is much
-smaller than the topological gap on resonance, so `n_majorana` stays
-zero across the sweep). The pure Pfaffian (Issue 01) and Sticlet
-polarization (Issue 04) routines are consumed at the library level by
-their pFUnit tests and by Issue 07's slim projected Pfaffian witness
-on the wire rung.
-
-The dense-QW rung is exercised end-to-end by:
-`tests/integration/verify_dense_qw_bdg_rung.py` (driven via
-`test_dense_qw_bdg_rung.sh`, regression label
-`regression_dense_qw_bdg_rung`).
-
-The reconciliation table at the top of this chapter (§13.0) is
-auto-generated by `scripts/lecture_13_topological.py` from the four
-B_crit witnesses (wire 1D curve, wire 2D colormap, wire slim Pfaffian,
-dense QW). The acceptance gate `tests/integration/test_lecture_13_acceptance_gate.sh`
-(U12) parses the four `BCRIT <rung> <value_T>` machine-readable lines
-emitted by the lecture script and asserts the **4 active witnesses** (wire
-1D curve, wire 2D colormap, dense QW, slim Pfaffian) agree within a 1.0 T
-tolerance. The slim Pfaffian row is read live from the existing
-`output/z2_phase_diagram.dat` colormap (ticket 05 of
-`.scratch/archive/bdg-evaluator-pfaffian/`) — the floor honored by the
-witness is `bdg_default_pfaffian_floor = 1.0e-12_dp` (SSOT, ticket 02).
-Full Bloch-Pfaffian on a periodic supercell is U13 (separate scoped PR);
-measure different aspects -- 1D curve vs 2D colormap vs dense-QW; see
-the TOLERANCE_BCRIT_RANGE docstring for rationale).
+The scan retains the historical 0–4 T samples and extends to 6 T.
+The sampled gap reaches 0.0015 meV at 3.9 T and recovers to 0.7303 meV
+at 6 T. The verifier requires particle-hole pairing at every field,
+a minimum below one tenth of the initial gap, recovery to at least
+half the initial gap and strict monotonicity on either side.
+This single-momentum spectrum cannot certify a Majorana mode.
 
 ### 13.7.1 Green Function Method
 
@@ -602,10 +524,12 @@ The wire spectra at $k_z=0$ show how the gap changes with field.
 Neither scan establishes a critical field or a topological invariant.
 
 1. **1D minigap curve** (AE3). At $\mu=0.6492$ eV, the gaps at 0, 2.8
-   and 5 T are 4.762, 2.332 and 0.423 meV. The gap decreases throughout
-   the sampled interval. The historical recovery check therefore fails.
+   and 5 T are 4.762, 2.332 and 0.423 meV. The new samples at
+   5.5 and 6 T give 0.0105 and 0.4444 meV. The [independent dense
+   calculation](../../tests/regression/wire_bdg_gap_reference.md)
+   checks the recovery against all 2704 levels.
 
-   ![Wire gap decreases at all three sampled fields](figures/lecture_13_wire_bdg_minigap_curve.png)
+   ![Historical wire gap through 5 T](figures/lecture_13_wire_bdg_minigap_curve.png)
 
 2. **2D minigap colormap** (Issue 07 / U10). Each cell shows a gap from
    the [full-spectrum reference](../../tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat).
@@ -634,8 +558,10 @@ for `wire_curve`, `wire_2d` and `qw_dense`. All three must lie within
 Pfaffian field fails this check. Agreement alone cannot establish a
 topological transition.
 
-The historical wire and well sweeps do not resolve reopening within
-their respective intervals. The field comparison remains unresolved.
+The driver also runs a fresh map at 5, 5.5 and 6 T for both chemical
+potentials. The 1D wire and QW minima already differ by 1.6 T, above
+the limit. Their g factors and zero-field gaps differ, so matching
+their absolute field scales requires separate physical justification.
 For the wire regression, the [FEAST input](../../tests/regression/configs/wire_inas_gaas_bdg_topological.toml)
 sets an explicit energy window of −5 to +5 meV. The BdG solver must
 report a failed window without silently retrying with Gershgorin bounds.
@@ -810,11 +736,11 @@ to apply Peierls phase factors to the bulk Hamiltonian for Landau level quantiza
 | Chern 0 | QWZ u=2.5 | PASS | Fixed by nk=50 grid resolution |
 | BHZ Z2 trivial | BHZ d=58Å M=+10meV | PASS | Z2=0 correctly detected |
 | BHZ Z2 topological | BHZ d=70Å M=-10meV | PASS | Z2=1 correctly detected with `m0=280` in `[solver]` |
-| BdG Majorana (dense QW) | InAsW QW | PASS | Open->close->reopen at B_crit=2.0 T (Issue 05 / U7) |
-| BdG Majorana (wire 1D) | InAs/GaAs wire | PASS | Open->close->reopen at B_crit=2.8 T (Issue 07 / U8) |
-| BdG Majorana (wire 2D) | InAs/GaAs wire | PASS | 2D minigap colormap non-flat (Issue 07 / U10) |
-| BdG Majorana (wire slim Pfaffian) | InAs/GaAs wire | PASS | Slim Pfaffian witness (colormap-extracted, z2==-1 at mu≈0.6601) — live in 4-witness gate |
-| BdG LDOS / A(k,E) / Nambu | InAs/GaAs wire | PASS | Zero-bias LDOS peak, A>=0 (Issue 06 / U9) |
+| BdG gap (dense QW) | InAsW QW | Spectral | Sampled minimum at 3.9 T |
+| BdG gap (wire 1D) | InAs/GaAs wire | Spectral | Sampled minimum at 5.5 T |
+| BdG gap (wire 2D) | InAs/GaAs wire | Spectral | Gap varies with field and chemical potential |
+| Projected Pfaffian | InAs/GaAs wire | Diagnostic | Bulk invariant undetermined |
+| BdG LDOS / A(k,E) / Nambu | GaAs wire | Inconclusive | Spectral consistency alone cannot certify Majorana modes |
 
 ---
 
@@ -919,10 +845,8 @@ python3 scripts/lecture_13_topological.py
 Running `topology_qwz.toml` produces:
 - **QWZ Chern**: C=+1 (u=-0.8), C=-1 (u=0.5), C=0 (u=2.5)
 - **BHZ Z2**: 0 (trivial) and 1 (topological)
-- **BdG Majorana (dense QW)**: InAsW QW, B_crit ~ 2.0 T (Issue 05 / U7)
-- **BdG Majorana (wire 1D)**: InAs/GaAs wire, B_crit ~ 2.8 T (Issue 07 / U8)
-- **BdG Majorana (wire 2D)**: InAs/GaAs wire, B_crit ~ 2.5-3.75 T (Issue 07 / U10)
-- **BdG LDOS / A(k,E) / Nambu LDOS**: wire topological regime (Issue 06 / U9)
+- **BdG gap scans** in §13.7.0 and §13.7.4
+- **BdG spectral consistency** for the GaAs wire in §13.7.3
 - **Z2 phase diagram**: BHZ analytic sweep showing trivial/topological boundary
 - **Hall conductance**: sigma_xy = C * e^2/h for QWZ model
 
@@ -938,25 +862,18 @@ Unit tests (pFUnit):
 - `tests/unit/test_green_functions.pf` — Issue 06 BdG LDOS / KTD6 closure
 
 Integration verifiers (Python + shell wrappers):
-- `tests/integration/verify_dense_qw_bdg_rung.py` — Issue 05 (B_crit = 2.0 T)
+- `tests/integration/verify_dense_qw_bdg_rung.py` — Issue 05 gap scan
 - `tests/integration/verify_bdg_spectral.py` — Issue 06 (bdq_spectral LDOS/A(k,E)/Nambu)
 - `tests/integration/test_dense_qw_bdg_rung.sh` — Issue 05 shell wrapper
 - `tests/integration/test_bdg_spectral.sh` — Issue 06 shell wrapper
-- `tests/integration/test_lecture_13_acceptance_gate.sh` — U12 4-witness gate (slim Pfaffian row live per ticket 05; colormap-extracted from `output/z2_phase_diagram.dat` z2 column at $\mu \approx 0.6601 \pm 0.0001$)
+- `tests/integration/test_lecture_13_acceptance_gate.sh` — U12 three-field comparison
 
 Regression benchmarks (golden-output):
 - `tests/regression/regression_dense_qw_bdg_rung` — Issue 05
-- `tests/regression/regression_wire_bdg_topological` — PR40 AE3 (B_crit = 2.8 T)
+- `tests/regression/regression_wire_bdg_topological` — PR40 AE3 gap scan
 - `tests/regression/regression_wire_bdg_topological_2d` — Issue 07 2D colormap
 - `tests/regression/regression_bdq_spectral_wire` — Issue 06 BdG LDOS regression
 - `tests/regression/test_wire_bdg_topological_2d.sh` — Issue 07 2D colormap shell
-
-The historical "B_crit ~ 0.25 T" reference at the bottom of this list
-(pre-Issue 05) was a QW configuration with mu=-0.1413 eV that is now
-superseded by the validated dense-QW Pfaffian rung (B_crit ~ 2.0 T at
-mu=0.057 eV, Issue 05 / U7). The two configurations sit at different
-points in the (mu, B, Delta) parameter space; the 0.25 T value is no
-longer used for the reconciliation table.
 
 ![Berry curvature](figures/lecture_13_chern.png)
 

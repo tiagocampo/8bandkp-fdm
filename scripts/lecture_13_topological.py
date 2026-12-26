@@ -126,14 +126,15 @@ def _run_verifier(verifier_name, exe, config):
 
 
 def _extract_bcrit_curve(stdout):
-    """Accept only a unique interior minimum from the historical wire scan."""
+    """Accept only a unique interior minimum from the signed-Zeeman wire scan."""
     prefix = "minigap(meV):"
     scans = [line[len(prefix):].split() for line in stdout.splitlines()
              if line.startswith(prefix)]
-    if len(scans) != 1 or len(scans[0]) != 3:
+    fields = (0.0, 2.8, 5.0, 5.5, 6.0)
+    if len(scans) != 1 or len(scans[0]) != len(fields):
         return None
     gaps = []
-    for field, token in zip((0.0, 2.8, 5.0), scans[0]):
+    for field, token in zip(fields, scans[0]):
         label, _, value = token.partition(":")
         if label != f"Bx={field}":
             return None
@@ -144,7 +145,10 @@ def _extract_bcrit_curve(stdout):
         if not math.isfinite(gap) or gap < 0:
             return None
         gaps.append(gap)
-    return 2.8 if gaps[1] < min(gaps[0], gaps[2]) else None
+    low = min(gaps)
+    if low in (gaps[0], gaps[-1]) or gaps.count(low) != 1:
+        return None
+    return fields[gaps.index(low)]
 
 
 def section_dense_qw_rung(exe):
@@ -168,9 +172,8 @@ def section_dense_qw_rung(exe):
     return True, bcrit
 
 
-def _wire_reference_minimum(path):
-    """Require a shared, unique interior minimum on the U10 5 × 2 grid."""
-    fields = (0.0, 1.25, 2.5, 3.75, 5.0)
+def _wire_reference_minimum(path, fields=(0.0, 1.25, 2.5, 3.75, 5.0)):
+    """Require a shared, unique interior minimum at both chemical potentials."""
     potentials = (0.6491, 0.6493)
     gaps = {}
     for line in path.read_text().splitlines():
@@ -214,16 +217,41 @@ def section_wire_rung(exe):
         print("FAIL: missing or unbracketed 1D wire minimum")
         return False, (None, None, None)
 
-    # The 1D verifier does not produce a 2D map. Repository output may
-    # belong to a different run, model or chemical potential.
-    reference = REPO / "tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat"
-    print(f"WARN: using stored 2D gap reference {reference}")
-    try:
-        bcrit_2d = _wire_reference_minimum(reference)
-    except (OSError, ValueError) as exc:
-        print(f"FAIL: invalid 2D wire reference: {exc}")
-        bcrit_2d = None
+    with tempfile.TemporaryDirectory(prefix="lecture13-map-") as work:
+        output = Path(work) / "output"
+        output.mkdir()
+        try:
+            bcrit_2d = _wire_map(exe, output)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(f"FAIL: invalid 2D wire sweep: {exc}")
+            bcrit_2d = None
+        bcrit_pfaffian = _projected_minimum(output / "wire_slim_pfaffian_witness.dat")
 
+    print(f"  BCRIT wire_curve    {bcrit_curve:.3f}")
+    if bcrit_2d is not None:
+        print(f"  BCRIT wire_2d       {bcrit_2d:.3f}")
+    print("  BCRIT wire_pfaffian unavailable (local projection only)")
+    return bcrit_2d is not None, (bcrit_curve, bcrit_2d, bcrit_pfaffian)
+
+
+def _wire_map(exe, output):
+    """Extend the independently tested 0–5 T map around the wire minimum."""
+    cfg = CONFIGS_DIR / "wire_inas_gaas_bdg_topological_2d.toml"
+    text = cfg.read_text()
+    # Both chemical potentials bracket the 1D fixture. The measured low-field
+    # slopes predict minima near 5.26 and 5.72 T on these two slices.
+    for key, value in (("B_min", 5.0), ("B_max", 6.0), ("nB", 3)):
+        text, count = re.subn(rf"^gap_sweep_{key}\s*=.*$", f"gap_sweep_{key} = {value}",
+                              text, flags=re.MULTILINE)
+        if count != 1:
+            raise ValueError(f"expected one gap_sweep_{key}")
+    (output.parent / "input.toml").write_text(text)
+    subprocess.run([str(exe)], cwd=output.parent, check=True, timeout=600,
+                   stdout=subprocess.DEVNULL)
+    return _wire_reference_minimum(output / "z2_phase_diagram.dat", (5.0, 5.5, 6.0))
+
+
+def _projected_minimum(pf_output):
     # Per ADR 0008 §4 + spec §5.3: invoke topologicalAnalysis with slim Pfaffian mode
     # over a B-grid, parse output, emit B_crit = argmin |Pf(kz, B)|. The argmin
     # is meaningful only when the per-B profile is non-degenerate; four degenerate
@@ -241,7 +269,6 @@ def section_wire_rung(exe):
     #                                                 so min() would return the
     #                                                 first B key by insertion
     #                                                 order — meaningless)
-    pf_output = REPO / "output" / "wire_slim_pfaffian_witness.dat"
     if pf_output.exists():
         pf_mags = {}
         # Character class allows uppercase E (Fortran ES16.8) as well as e.
@@ -297,12 +324,7 @@ def section_wire_rung(exe):
               f"'approximation (open-chain projected; full Bloch-Pfaffian "
               f"deferred U13)'")
 
-    if bcrit_curve is not None:
-        print(f"  BCRIT wire_curve    {bcrit_curve:.3f}")
-    if bcrit_2d is not None:
-        print(f"  BCRIT wire_2d       {bcrit_2d:.3f}")
-    print("  BCRIT wire_pfaffian unavailable (local projection only)")
-    return bcrit_2d is not None, (bcrit_curve, bcrit_2d, bcrit_pfaffian)
+    return bcrit_pfaffian
 
 
 def section_observables(exe):
@@ -400,9 +422,11 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=BUILD_DIR)
     build_dir = parser.parse_args().build_dir.resolve()
     exe = build_dir / "src" / "topologicalAnalysis"
-    if not exe.exists():
-        print(f"FAIL: {exe} not built")
-        return 1
+    for target in (exe, build_dir / "tests" / "test_kitaev_majorana"):
+        if not target.is_file() or not os.access(target, os.X_OK):
+            print(f"FAIL: missing executable {target}. Build with "
+                  f"cmake --build {build_dir} --target {target.name}")
+            return 1
 
     sections = [
         section_theory(),
