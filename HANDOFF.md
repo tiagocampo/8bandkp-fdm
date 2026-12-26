@@ -8,13 +8,24 @@ build dependency. The supported build and first calculation are in the
 
 ## Release review · 25 December 2026
 
-**Hold the full release.** Compared with the earlier 25 December
-review, no scientific blocker closed and none surfaced. Nine JUnit
-batches on `e7c240c` cover 46 distinct names out of 71 with the exact
-`regression` label. There were 43 passes, three failures (111, 150 and 166)
-and no skips. The remaining 25 include the other known failures
-(157 and 161). The older cross-revision results below cannot
-fill these gaps.
+**Hold the full release.** Since the review at `67f06aa`, the same
+candidate went from 31 to 46 of 71 regressions executed. Fourteen
+additional cases passed and 111 reproduced a known failure. None
+of the five scientific failures closed and no new one appeared.
+
+Nine JUnit batches on `e7c240c` match 46 distinct names with the exact
+`regression` label. There were 43 passes, three failures (111, 150 and
+166) and no skips. The 25 remaining cases include 157 and 161. Earlier
+cross-revision results cannot fill these gaps.
+
+The README quick start passed on this RelWithDebInfo candidate.
+Direct `bandStructure` and `scripts/run_case.py --bands-csv` produced
+identical eigenvalue files for `bulk_gaas_kx.toml`. The CSV matched all
+eight finite energies at each of 11 points. At k=0 the levels were
+−0.341, 0 and 1.519 eV with multiplicities 2, 4 and 2. Both recorded
+exits were zero, the input and executable hashes matched, and neither
+log showed warnings. The runner integration test (306) passed separately
+and is excluded from the regression totals.
 
 CTest initially could not start 308 because the application-only build
 omitted its executable. After `cmake --build build --target qw_gamma_pfaffian`,
@@ -96,9 +107,11 @@ output directory was removed before the raw spectrum could be archived.
 
 ## Release priorities
 
-1. **Review the remaining candidate gaps.** After the review, run the
-   QW matrix, commutator and field-response regressions (112–116) with
-   JUnit on the same binaries.
+1. **Prioritize the unresolved dense QW gap over routine checks.**
+   Run 157–159 together with JUnit on the same binaries. Compare the
+   original field endpoint with the Zeeman and splitting controls.
+   This checks a prerequisite of Lecture 13 (161). Keep the original
+   acceptance criteria. Queue 112–116 after this batch.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
@@ -117,14 +130,8 @@ output directory was removed before the raw spectrum could be archived.
    decision and documented limitations. Keep all current gates intact.
 4. **Verify the candidate end to end.** On the same proposed revision,
    verify a clean build and the [direct simulations](docs/reference/real-simulation-checklist.md).
-   At `5dccc24` the README quick start passed with the existing Debug
-   build. Direct `bandStructure` and `scripts/run_case.py --bands-csv`
-   produced identical eigenvalue files for `bulk_gaas_kx.toml` (dense
-   LAPACK, kx). The CSV preserved all eight finite energies at each of
-   11 points. At k=0 the levels were −0.341, 0 and 1.519 eV with
-   multiplicities 2, 4 and 2. Both recorded exits were zero, the input
-   and executable hashes matched, and neither log showed warnings.
-   This checks the first calculation only. The full test build remains open.
+   The quick start covers the first calculation only. The full test
+   build and the remaining direct simulations still need verification.
    Run the full CTest inventory with JUnit and the post-CTest matrix via
    `make coverage`. Require both exit codes to pass before merging.
 
