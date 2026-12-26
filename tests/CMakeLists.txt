@@ -1517,12 +1517,8 @@ set_tests_properties(
 )
 
 # Issue 05 / Unit U7: dense-QW BdG rung end-to-end certification.
-# Drives a B-sweep on the dense 16N x 16N BdG QW Hamiltonian and asserts
-# the canonical class-D open->close->reopen pattern at B_crit (covers AE2
-# + AE4). Uses the existing run_bdg_qw executable path + Issue 00's
-# evaluator output (min_gap); the pure-function Pfaffian and
-# polarization seams are consumed by Issue 01 / 04 pFUnit tests and by
-# Issue 07's slim Pfaffian witness.
+# Check all 128 levels at each field and the sampled gap shape at k=0.
+# A spectral minimum alone does not certify a phase.
 add_test(
     NAME regression_dense_qw_bdg_rung
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_dense_qw_bdg_rung.sh
@@ -1535,7 +1531,7 @@ set_tests_properties(
     PROPERTIES LABELS "regression" TIMEOUT 900
 )
 
-# Separate from the fixed 0–4 T regression. No phase certification.
+# Check the signed Zeeman slope independently of the gap-shape assertion.
 add_test(
     NAME regression_dense_qw_zeeman_scale
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/integration/verify_dense_qw_zeeman_scale.py
@@ -1625,7 +1621,7 @@ set_tests_properties(
     PROPERTIES LABELS "regression"
 )
 
-# Rashba wire gap at Bx=6 T (mu=637.928 meV, Delta=0.2 meV)
+# Rashba wire gap at Bx=6 T (mu=636.095 meV, Delta=0.2 meV)
 add_test(
     NAME regression_topology_rashba_phase
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_rashba_phase_boundary.sh
@@ -1636,7 +1632,8 @@ add_test(
 
 set_tests_properties(
     regression_topology_rashba_phase
-    PROPERTIES LABELS "regression"
+    PROPERTIES LABELS "regression" TIMEOUT 330 PROCESSORS 4
+    ENVIRONMENT "OMP_NUM_THREADS=4;MKL_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1"
 )
 
 add_test(
@@ -1646,7 +1643,7 @@ add_test(
         ${CMAKE_CURRENT_SOURCE_DIR}/regression/configs/topology_rashba_phase.toml
 )
 set_tests_properties(regression_rashba_detuning PROPERTIES
-    LABELS "regression" TIMEOUT 630 PROCESSORS 4
+    LABELS "regression" TIMEOUT 330 PROCESSORS 4
     ENVIRONMENT "OMP_NUM_THREADS=4;MKL_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1"
 )
 

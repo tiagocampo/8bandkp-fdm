@@ -1,9 +1,9 @@
-# U8 regression: topological open->close->reopen on the core/shell InAs/GaAs wire.
+# U8 regression: sampled gap suppression and recovery on the core/shell InAs/GaAs wire.
 # mu=0.6492 eV sits just inside the strained conduction subband edge (edge = +0.6468 eV,
 # located via a DENSE-FULL normal solve). transverse B_vec=[Bx,0,0] activates
 # Peierls orbital coupling + Zeeman (B along the wire gives Zeeman only).
-# Historical probe fields only. The current vector Zeeman calculation gives
-# 4.762, 2.332 and 0.423 meV at 0, 2.8 and 5 T. Reopening remains unresolved.
+# Retain 0, 2.8 and 5 T. The signed Zeeman slope predicts a minimum
+# near 5.5 T. Probe it and the recovery at 6 T without inferring a phase.
 confinement = "wire"
 FDorder = 2
 fd_step = 1

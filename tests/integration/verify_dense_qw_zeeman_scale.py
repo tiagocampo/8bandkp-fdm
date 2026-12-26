@@ -1,5 +1,6 @@
 """Check the QW field scale separately from the historical sweep."""
 import math
+import tempfile
 
 from verify_dense_qw_bdg_rung import (
     TOL_CLOSURE, TOL_GAP_OPEN, TOL_PAIRING, cfg_with,
@@ -7,13 +8,13 @@ from verify_dense_qw_bdg_rung import (
 )
 
 
-def check_zeeman_scale():
+def check_zeeman_scale(root):
     """Independent spectral control for the g=6 fixture, without a phase claim."""
     gaps = {}
     for field in (0.0, 3.9, 6.0):
-        proc, directory = run(cfg_with(field), f"zeeman_{field}")
+        proc, directory = run(cfg_with(field), f"zeeman_{field}", root)
         if proc.returncode:
-            raise RuntimeError(f"{field} T: see {directory}/run.log")
+            raise RuntimeError(f"{field} T: {proc.stdout[-800:]} {proc.stderr[-800:]}")
         levels = parse_bdg_eigenvalues(directory / "output" / "bdg_eigenvalues.dat")
         if len(levels) != 128 or not all(map(math.isfinite, levels)):
             raise ValueError(f"{field} T: expected 128 finite levels")
@@ -32,4 +33,5 @@ def check_zeeman_scale():
 
 
 if __name__ == "__main__":
-    check_zeeman_scale()
+    with tempfile.TemporaryDirectory(prefix="qw-zeeman-") as root:
+        check_zeeman_scale(root)

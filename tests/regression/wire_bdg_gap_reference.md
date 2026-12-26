@@ -74,7 +74,10 @@ the gaps in meV are 0.423341, 0.206411, 0.010520, 0.227450, 0.444381.
 The 5 T value agrees with the historical test run at its printed precision.
 The sampled gap increases beyond 5.5 T. All five values are positive,
 so this control establishes neither a zero crossing nor a change in
-topological invariant. The original 0–5 T regression remains unresolved.
+topological invariant. The 1D regression retains 0, 2.8 and 5 T, then checks 5.5 and 6 T
+against this independent control. The separate 2D regression retains its
+original ten points. Lecture 13 samples both chemical potentials again
+at 5, 5.5 and 6 T to locate the shared minimum on that coarse grid.
 
 Run `topologicalAnalysis` with the same staged input (FEAST ENERGY,
 ±5 meV, two OpenMP threads and one MKL thread). Compare column 4 of

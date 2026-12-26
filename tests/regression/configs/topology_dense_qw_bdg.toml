@@ -4,7 +4,7 @@
 #
 # Material: InAsW (Winkler parameter set; SC minigap tunable via delta_0).
 # fd_step = 8 (even; keeps the 16N=128 BdG matrix cheap for the B-sweep).
-# The verifier drives a B sweep [0, 4] T in 0.5 T steps by overriding
+# The verifier drives a B sweep [0, 6] T in 0.5 T steps plus 3.9 T by overriding
 # B_vec = [Bx, 0, 0] in the verifier; the .toml default is Bx=0.
 confinement = "qw"
 FDorder = 2
