@@ -9,11 +9,11 @@ build dependency. The supported build and first calculation are in the
 ## Release review · 25 December 2026
 
 **Hold the full release.** Compared with the earlier 25 December
-review, no scientific blocker closed and none surfaced. Eight JUnit
-batches on `e7c240c` cover 42 distinct names out of 71 with the exact
-`regression` label. There were 40 passes, two failures (150 and 166)
-and no skips. The remaining 29 include the other known failures
-(111, 157 and 161). The older cross-revision results below cannot
+review, no scientific blocker closed and none surfaced. Nine JUnit
+batches on `e7c240c` cover 46 distinct names out of 71 with the exact
+`regression` label. There were 43 passes, three failures (111, 150 and 166)
+and no skips. The remaining 25 include the other known failures
+(157 and 161). The older cross-revision results below cannot
 fill these gaps.
 
 CTest initially could not start 308 because the application-only build
@@ -81,11 +81,24 @@ unknown material. The two BdG wire checks covered one and three slices
 respectively, each with 21 energies and 144 Nambu rows. Both explicitly
 reported inconclusive evidence for a Majorana certificate.
 
+All four self-consistent runs on `e7c240c` reported convergence below
+1e-6 and passed the benchmark checks. Only 111 failed the separate
+eigenvalue comparison. Its DENSE result reproduced the Debug mismatch
+below. The comparison log records the failing values. The temporary
+output directory was removed before the raw spectrum could be archived.
+
+| Test | Iterations | Final absolute potential change | Eigenvalue comparison |
+| --- | ---: | ---: | --- |
+| 110 GaAs/AlAs | 25 | 9.4280e-7 | Pass |
+| 111 InAs/AlSb | 40 | 8.4552e-7 | Fail at relative error 2.20e-6 (limit 1e-8) |
+| 120 Modulation-doped GaAs/AlGaAs | 63 | 9.9626e-7 | Pass |
+| 121 Doped bulk GaAs | 26 | 7.2056e-7 | Pass |
+
 ## Release priorities
 
-1. **Check self-consistent runs on the same build.** Capture JUnit for
-   tests 110, 111, 120 and 121. Separate convergence from reference
-   agreement and retain the original comparison limits.
+1. **Review the remaining candidate gaps.** After the review, run the
+   QW matrix, commutator and field-response regressions (112–116) with
+   JUnit on the same binaries.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
