@@ -9,13 +9,13 @@ build dependency. The supported build and first calculation are in the
 ## Release review · 25 December 2026
 
 **Hold the full release.** Since the review at `67f06aa`, the same
-candidate went from 31 to 46 of 71 regressions executed. Fourteen
-additional cases passed and 111 reproduced a known failure. None
-of the five scientific failures closed and no new one appeared.
+candidate went from 31 to 49 of 71 regressions executed. Sixteen
+additional cases passed and 111 and 157 reproduced known failures.
+None of the five scientific failures closed and no new one appeared.
 
-Nine JUnit batches on `e7c240c` match 46 distinct names with the exact
-`regression` label. There were 43 passes, three failures (111, 150 and
-166) and no skips. The 25 remaining cases include 157 and 161. Earlier
+Ten JUnit batches on `e7c240c` match 49 distinct names with the exact
+`regression` label. There were 45 passes, four failures (111, 150, 157
+and 166) and no skips. The 22 remaining cases include 161. Earlier
 cross-revision results cannot fill these gaps.
 
 The README quick start passed on this RelWithDebInfo candidate.
@@ -107,11 +107,9 @@ output directory was removed before the raw spectrum could be archived.
 
 ## Release priorities
 
-1. **Prioritize the unresolved dense QW gap over routine checks.**
-   Run 157–159 together with JUnit on the same binaries. Compare the
-   original field endpoint with the Zeeman and splitting controls.
-   This checks a prerequisite of Lecture 13 (161). Keep the original
-   acceptance criteria. Queue 112–116 after this batch.
+1. **Validate QW optics and field response.** Run 112–116 with JUnit
+   on the same binaries. Keep the dense QW gap open pending independent
+   evidence or a scope decision.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
    scope decision justifies reopening them.
@@ -144,12 +142,13 @@ remained inconclusive and the lecture lacked critical fields for
 comparison. The script exited before the independent field-spread
 check. Keep this gate open pending new physical evidence.
 
-At `c525156`, the Zeeman scale and QW field splitting checks passed.
-The historical dense QW BdG test reproduced its endpoint failure.
-All nine samples passed particle-hole pairing (maximum residual
-1e-12 eV), but the smallest sampled gap was 0.036 meV at the last
-field, 4 T. The separate Zeeman control includes a 6 T point and
-cannot establish reopening on the original grid. Keep test 157 open.
+The `e7c240c` candidate reproduced the `c525156` outcome in tests
+157–159. All nine dense QW samples passed particle-hole pairing
+(maximum residual 1e-12 eV). The minimum gap of 0.036 meV occurred
+at the last field, 4 T. Test 157 therefore cannot establish reopening.
+The splitting and Zeeman controls passed. The latter measured 1.451 µeV
+at 3.9 T and 730.270 µeV at 6 T. Neither point belongs to the original
+grid, so the control cannot satisfy the Lecture 13 prerequisite.
 
 At `4ffb39f`, direct `opticalProperties` with
 `qw_gaas_algaas_optics_full.toml` exited successfully without warnings
