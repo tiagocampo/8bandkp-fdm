@@ -16,12 +16,24 @@ resolved the last missing regression command. Test 308 passed and the
 four application hashes stayed unchanged. CTest resolves all 71 regression
 commands, which does not establish that their scripts or assertions pass.
 
-Four of the five previous failures passed focused reruns. Lecture 13
-still blocks release. Users can build and run the basic examples with
-the README dependencies. Full validation also requires pFUnit and the
-remaining test drivers. Next run the LDOS and spectral failure cases
-1–4 and 10–11 on this tree with JUnit output. Keep the older candidate's
-results separate from this build.
+The follow-up review at `b63a4c8` verified the same four executable
+hashes. The GaAs bulk regression (93) and command-line runner (306)
+both passed. Users with the README prerequisites can build and run
+the example locally. Full validation also needs pFUnit and the
+remaining test drivers.
+
+Tests 1–32 passed, including LDOS failure handling, output isolation
+and numerical checks. Across this build's JUnit files, 45 of 46 unique
+tests passed, including 12 of 13 regressions. Repeated tests 157 and
+158 agreed and were counted once. The inventory has 310 tests and 71
+regressions. Keep these focused results separate from the older build.
+
+No release blocker changed since the previous review. Lecture 13 still
+fails and full-suite coverage is incomplete. Prioritize user workflows
+next. Run QW band output, output directory selection, polarization and
+scattering (94–98), then g-factor and bulk cases (99–104). Preserve
+JUnit results on this build. Revisit Lecture 13 only with independent
+physical evidence or a decision on the comparison's scope.
 
 ## Corrective runs · 26 December 2026
 
