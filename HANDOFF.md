@@ -8,16 +8,19 @@ build dependency. The supported build and first calculation are in the
 
 ## Release review · 26 December 2026
 
-**Hold the full release.** Since `5d3e8a0`, the candidate went from
-46 to 68 of 71 regressions completed. Twenty additional cases passed.
-Tests 157 and 161 reproduced known failures. All five scientific
-failures remain open and no new scientific failure surfaced.
+**Hold the full release.** The candidate at `e7c240c` completed all 71
+tests with the exact `regression` label. Sixteen JUnit batches matched
+the CTest inventory by name with no duplicates or skips. The coverage
+reader confirmed 66 passes and five failures (111, 150, 157, 161 and
+166). None timed out. This covers the regression subset of 310 tests.
+It predates the updated verifier in `f2aa697`.
 
-Fifteen JUnit batches on `e7c240c` cover 68 distinct tests with the
-exact `regression` label. There were 63 passes, five failures (111,
-150, 157, 161 and 166) and no skips. The nonfinite input and optical
-bounds guards passed alongside the BHZ and QW topology sweeps. Only
-the wire witness batch (154–156) remains to be verified.
+The nonfinite input and optical bounds guards passed alongside the BHZ
+and QW topology sweeps. The final wire batch (154–156) also passed.
+The standard witness file contained five finite, nonnegative values.
+The phase fixture wrote six witness rows and 18 phase rows. All 18
+reported Z2 = −1 (undetermined). The projection check scanned source
+code. These results do not establish a topological phase.
 
 Lecture 13 (161) found an additional build dependency. Its script
 could not start `test_kitaev_majorana` in the application-only build.
@@ -134,9 +137,10 @@ FEAST input. These checks do not establish gap recovery in 150.
 
 ## Release priorities
 
-1. **Check the final wire batch.** Collect the existing CTest run for
-   154–156 before starting another simulation. Match all JUnit names
-   against the exact regression inventory and check for skipped cases.
+1. **Prepare the remaining test executables incrementally.** Start
+   with `ldos_batch_driver`, `bdg_spectral_solver_failure` and
+   `spectral_dense_solver_failure` for tests 1–4 and 10–11. Capture
+   separate JUnit results and preserve the completed regression batches.
    Keep the dense QW gap open pending independent evidence or a scope decision.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
