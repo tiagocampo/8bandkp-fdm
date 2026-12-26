@@ -9,14 +9,15 @@ build dependency. The supported build and first calculation are in the
 ## Release review · 26 December 2026
 
 **Hold the full release.** Since `5d3e8a0`, the candidate went from
-46 to 64 of 71 regressions executed. Sixteen additional cases passed.
+46 to 68 of 71 regressions completed. Twenty additional cases passed.
 Tests 157 and 161 reproduced known failures. All five scientific
 failures remain open and no new scientific failure surfaced.
 
-Fourteen JUnit batches on `e7c240c` cover 64 distinct tests with the
-exact `regression` label. There were 59 passes, five failures (111,
-150, 157, 161 and 166) and no skips. Tests 90, 154–156, 160, 165 and
-179 remain. Earlier cross-revision results cannot fill these gaps.
+Fifteen JUnit batches on `e7c240c` cover 68 distinct tests with the
+exact `regression` label. There were 63 passes, five failures (111,
+150, 157, 161 and 166) and no skips. The nonfinite input and optical
+bounds guards passed alongside the BHZ and QW topology sweeps. Only
+the wire witness batch (154–156) remains to be verified.
 
 Lecture 13 (161) found an additional build dependency. Its script
 could not start `test_kitaev_majorana` in the application-only build.
@@ -133,9 +134,9 @@ FEAST input. These checks do not establish gap recovery in 150.
 
 ## Release priorities
 
-1. **Finish the outstanding regression batches.** Check input guards
-   and topology sweeps (90, 160, 165, 179) before the remaining wire
-   witness tests (154–156). Use separate JUnit files on the same build.
+1. **Check the final wire batch.** Collect the existing CTest run for
+   154–156 before starting another simulation. Match all JUnit names
+   against the exact regression inventory and check for skipped cases.
    Keep the dense QW gap open pending independent evidence or a scope decision.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
