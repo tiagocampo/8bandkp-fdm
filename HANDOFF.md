@@ -6,17 +6,25 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Release review · 25 December 2026
+## Release review · 26 December 2026
 
-**Hold the full release.** Since the review at `67f06aa`, the same
-candidate went from 31 to 56 of 71 regressions executed. Twenty-three
-additional cases passed and 111 and 157 reproduced known failures.
-None of the five scientific failures closed and no new one appeared.
+**Hold the full release.** Since `5d3e8a0`, the candidate went from
+46 to 64 of 71 regressions executed. Sixteen additional cases passed.
+Tests 157 and 161 reproduced known failures. All five scientific
+failures remain open and no new scientific failure surfaced.
 
-Twelve JUnit batches on `e7c240c` match 56 distinct names with the exact
-`regression` label. There were 52 passes, four failures (111, 150, 157
-and 166) and no skips. The 15 remaining cases include 161. Earlier
-cross-revision results cannot fill these gaps.
+Fourteen JUnit batches on `e7c240c` cover 64 distinct tests with the
+exact `regression` label. There were 59 passes, five failures (111,
+150, 157, 161 and 166) and no skips. Tests 90, 154–156, 160, 165 and
+179 remain. Earlier cross-revision results cannot fill these gaps.
+
+Lecture 13 (161) found an additional build dependency. Its script
+could not start `test_kitaev_majorana` in the application-only build.
+After `cmake --build build --target test_kitaev_majorana`, test 77
+and the isolated section 13.2 passed (12 pFUnit checks). The original
+gate result remains failed. It also recorded both gap failures,
+inconclusive spectral evidence and missing critical fields. Run the
+whole gate again with the test targets built. Tests 162–164 passed.
 
 The README quick start passed on this RelWithDebInfo candidate.
 Direct `bandStructure` and `scripts/run_case.py --bands-csv` produced
@@ -34,7 +42,9 @@ CTest now resolves the commands for all 71 regressions. This does not
 verify dependencies inside scripts or the rest of the 310-test suite.
 Users can build the four applications and run the README example with
 the listed prerequisites. Full testing additionally needs pFUnit and
-the test targets. Absolute normalization remains uncertified.
+the test targets. CTest still lists 89 distinct missing executable
+paths across the full suite in this partial build. Absolute optical
+normalization remains uncertified.
 
 A clean local clone at `e7c240c` fetched toml-f `889e68e9` from GitHub.
 Both README configurations worked, with pFUnit 4.16 for testing.
@@ -115,10 +125,17 @@ interior box only. The grid never intersects the hexagon boundary.
 The undoped 11×11 wire (135) converged in one step with |dPhi| =
 3.7683e-17, below 0.001. All 121 potential magnitudes were below 1e-12.
 
+The BdG wire controls (149, 151–153) passed. Strain shifted the
+spectrum, all ten fixed-kz gaps matched the reference and omitting
+`nk_par` produced byte-identical output to setting it to one. The
+four-point sweep returned complete spectra and rejected unsupported
+FEAST input. These checks do not establish gap recovery in 150.
+
 ## Release priorities
 
-1. **Check the remaining BdG wire controls.** Run 149 and 151–153
-   with JUnit on the same binaries. Retain the existing failure for 150.
+1. **Finish the outstanding regression batches.** Check input guards
+   and topology sweeps (90, 160, 165, 179) before the remaining wire
+   witness tests (154–156). Use separate JUnit files on the same build.
    Keep the dense QW gap open pending independent evidence or a scope decision.
    Include the updated verifier from `f2aa697` in the final single-revision run.
    Preserve the wire failures until independent evidence or an explicit
