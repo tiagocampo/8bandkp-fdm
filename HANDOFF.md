@@ -22,18 +22,24 @@ both passed. Users with the README prerequisites can build and run
 the example locally. Full validation also needs pFUnit and the
 remaining test drivers.
 
-Tests 1–32 passed, including LDOS failure handling, output isolation
-and numerical checks. Across this build's JUnit files, 45 of 46 unique
-tests passed, including 12 of 13 regressions. Repeated tests 157 and
-158 agreed and were counted once. The inventory has 310 tests and 71
-regressions. Keep these focused results separate from the older build.
+The review at `e3c3f9b` confirmed the four hashes again. The same
+build now has 69 passes across 70 distinct tests, up from 45 across 46.
+The 24 additional passes cover QW workflows, g-factors, bulk InAs,
+Landau levels, optical selection, Stark checks and three tooling tests.
+The Landau comparison gave 2.09% error against a 5% limit. The Stark
+test checks direction, scale and field conversion only.
 
-No release blocker changed since the previous review. Lecture 13 still
-fails and full-suite coverage is incomplete. Prioritize user workflows
-next. Run QW band output, output directory selection, polarization and
-scattering (94–98), then g-factor and bulk cases (99–104). Preserve
-JUnit results on this build. Revisit Lecture 13 only with independent
-physical evidence or a decision on the comparison's scope.
+Of the 71 regression tests, 34 have run and 33 passed. Repeated tests
+157 and 158 agreed and count once. No release blocker opened or closed.
+Lecture 13 remains the sole observed failure. The full 310-test suite
+still lacks 240 results, including 72 tests whose commands CTest could
+not resolve in this partial build. Keep older builds separate.
+
+Prioritize the 37 outstanding application regressions. Start with wire
+geometry, g-factor and optics (122–126), then parser and solver checks
+(127–130). The remaining groups are 90, 134–146, 149, 151–156, 160,
+162–165, 179 and 307. Preserve JUnit for each group. Revisit Lecture 13
+only with independent physical evidence or a decision on the comparison's scope.
 
 ## Corrective runs · 26 December 2026
 
