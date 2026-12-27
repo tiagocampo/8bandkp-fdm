@@ -174,19 +174,35 @@ def main() -> int:
         require(not identity_path.exists(),
                 "invalid same-directory rerun left a stale wire_kz_identity.dat")
 
-    # The smaller square wire fixture exercises the energy-gap crossing
-    # guard in addition to the ambiguity observed in the dense 5x5 run.
-    crossing_config = fixture.read_text(encoding="utf-8").replace(
+    # Keep the original degenerate doublets as a control. The wider sweep
+    # reverses the order of the first two tracked doublets at Gamma.
+    small_wire = fixture.read_text(encoding="utf-8").replace(
         "nx = 5", "nx = 3"
     ).replace("ny = 5", "ny = 3").replace("nsteps = 9", "nsteps = 3")
-    with run_case(band_exe, fixture, crossing_config) as (cross_rc, cross_output, cross_workdir):
-        require(cross_rc == 0, f"wire crossing case failed:\n{cross_output}")
-        cross_identity = cross_workdir / "output" / "wire_kz_identity.dat"
-        require(cross_identity.is_file(), "crossing case missing wire identity diagnostics")
-        _, cross_rows = parse_rows(cross_identity)
-        require(len(cross_rows) == 3 * 24, "crossing case has the wrong row count")
-        require(any(row["identity_reason"] == "crossing" for row in cross_rows),
-                "crossing case did not expose identity_unresolved crossing rows")
+    for limit, expect_crossing in ((0.1, False), (0.2, True)):
+        config = small_wire.replace("max = 0.1", f"max = {limit}")
+        with run_case(band_exe, fixture, config) as (rc, output, workdir):
+            require(rc == 0, f"wire kz={limit} case failed:\n{output}")
+            _, rows = parse_rows(workdir / "output" / "wire_kz_identity.dat")
+            require(len(rows) == 3 * 24, "small wire has the wrong row count")
+            spectrum = [
+                list(map(float, line.split()))
+                for line in (workdir / "output" / "eigenvalues.dat").read_text().splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            ]
+            require(len(spectrum) == 3 and all(len(row) == 25 for row in spectrum),
+                    "expected three samples with 24 tracked branches")
+            gaps = [row[1] - row[3] for row in spectrum]
+            expected_sign = -1 if expect_crossing else 1
+            require(all(expected_sign * edge * gaps[1] > 0 for edge in (gaps[0], gaps[2])),
+                    f"unexpected doublet ordering at kz={limit}: {gaps}")
+            doublets = [row for row in rows if int(row["branch_index"]) in range(1, 5)]
+            require(len(doublets) == 12 and all(row["identity_status"] == "identity_unresolved"
+                                                for row in doublets),
+                    "small-wire doublet identity must remain unresolved")
+            crossing = [row for row in doublets if row["identity_reason"] == "crossing"]
+            require(bool(crossing) == expect_crossing,
+                    f"crossing diagnostic disagrees with measured gaps at kz={limit}: {gaps}")
 
     with run_case(gfactor_exe, fixture) as (gfactor_rc, gfactor_output, gfactor_workdir):
         require(gfactor_rc != 0, "finite-kz g-factor request unexpectedly succeeded")
