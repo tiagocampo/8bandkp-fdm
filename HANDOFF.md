@@ -1,4 +1,4 @@
-# Release handoff · 26 December 2026
+# Release handoff · 27 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -6,7 +6,7 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Candidate review at `14aa30f` · 26 December 2026
+## Candidate review at `14aa30f` · 27 December 2026
 
 The corrected RelWithDebInfo tree initially lacked the g-factor and
 optics applications. An incremental build completed all four README
@@ -22,24 +22,27 @@ both passed. Users with the README prerequisites can build and run
 the example locally. Full validation also needs pFUnit and the
 remaining test drivers.
 
-The review at `e3c3f9b` confirmed the four hashes again. The same
-build now has 69 passes across 70 distinct tests, up from 45 across 46.
-The 24 additional passes cover QW workflows, g-factors, bulk InAs,
-Landau levels, optical selection, Stark checks and three tooling tests.
-The Landau comparison gave 2.09% error against a 5% limit. The Stark
-test checks direction, scale and field conversion only.
+The review at `43e4491` checked all four hashes and reconciled JUnit
+names with the current CTest inventory. The candidate has 91 passes
+across 92 distinct tests, up from 69 across 70. Of 71 regressions,
+56 have run and 55 passed. Repeated tests 157 and 158 agreed and
+count once. Keep the older build's results separate.
 
-Of the 71 regression tests, 34 have run and 33 passed. Repeated tests
-157 and 158 agreed and count once. No release blocker opened or closed.
-Lecture 13 remains the sole observed failure. The full 310-test suite
-still lacks 240 results, including 72 tests whose commands CTest could
-not resolve in this partial build. Keep older builds separate.
+The 22 new passes cover wire workflows (122–130), topology and spectral
+outputs (136–146), nonfinite input rejection (90) and QW Gamma reuse
+(307). Dense and FEAST wire spectra agreed at nine points within 1e-8.
+Test 124 verified early rejection without producing an InSb g-factor.
+The BdG files passed consistency checks but cannot certify Majorana modes.
 
-Prioritize the 37 outstanding application regressions. Start with wire
-geometry, g-factor and optics (122–126), then parser and solver checks
-(127–130). The remaining groups are 90, 134–146, 149, 151–156, 160,
-162–165, 179 and 307. Preserve JUnit for each group. Revisit Lecture 13
-only with independent physical evidence or a decision on the comparison's scope.
+No release blocker opened or closed. Lecture 13 remains the only observed
+failure. The full 310-test suite still lacks 218 results, including 72
+commands unresolved in this partial build. Revisit Lecture 13 only with
+independent physical evidence or a decision on the comparison's scope.
+
+Prioritize the 15 outstanding regressions in bounded JUnit batches.
+Start with the optical certificate guard and lecture checks (179, 162–164),
+then topology sweeps (160, 165), GaAs wires (134–135) and the longer wire
+BdG cases (149, 151–156). Check active runs before starting another batch.
 
 ## Corrective runs · 26 December 2026
 
