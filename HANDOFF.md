@@ -22,29 +22,25 @@ both passed. Users with the README prerequisites can build and run
 the example locally. Full validation also needs pFUnit and the
 remaining test drivers.
 
-The review at `375fee6` confirmed all four application hashes and
-matched JUnit names to the unchanged CTest inventory. The candidate
-has 103 passes across 104 distinct tests, up from 91 across 92.
-Of 71 regressions, 66 have run and 65 passed. Repeated tests 157 and
-158 agreed and count once. Keep older builds separate.
+All 71 regression names now have JUnit results on the corrected build.
+**70 passed and Lecture 13 (161) failed.** The audit at `394aca9` matched
+the exact CTest label against individual batches, with no skips. Tests
+157 and 158 ran twice with matching outcomes and count once. All four
+application hashes remained unchanged. This supersedes the older
+66/71 result for release tracking.
 
-The 12 additional passes cover optical and lecture guards, topology
-sweeps, GaAs wires, BdG strain and sampling, and two checks of the
-comparison and provenance tools. The GaAs wire SC case converged in
-one step with |dPhi| = 3.7683e-17 (limit 0.001). Test 134 covers the
-interior box only. The BdG outputs were byte-identical for omitted
-`nk_par` and explicit `nk_par=1`. No new phase claim follows.
+The 2D wire map (151) matched all ten reference gaps. The four-momentum
+sweep (153) found its sampled minimum at Gamma and rejected the incomplete
+FEAST window. Tests 154–156 passed the projected witness and output
+checks. All 18 phase rows reported Z2 = −1 (undetermined). These outputs
+cannot certify a Majorana phase.
 
-No release blocker opened or closed. Lecture 13 remains the only observed
-failure. The full 310-test suite lacks 206 results, including 72 commands
-unresolved in this partial build. Revisit Lecture 13 only with independent
-physical evidence or a decision on the comparison's scope.
-
-Prioritize the five remaining regressions. Run the 2D wire gap map (151)
-and parallel momentum sweep (153) as separate long jobs. Preserve each
-log, exit code and JUnit file and check for active jobs before restarting.
-Then run the projected witness and phase-output checks (154–156).
-Reconcile all 71 names before reporting regression coverage.
+Across all labels 108 of 109 distinct tests passed. The full 310-test
+suite still needs 201 results. Continue with the remaining numerical
+test drivers in bounded batches starting at 33. Preserve the current
+JUnit files and check for existing results before each run. Revisit
+Lecture 13 only with independent physical evidence or a decision on
+the comparison's scope. Keep release on hold.
 
 ## Corrective runs · 26 December 2026
 
