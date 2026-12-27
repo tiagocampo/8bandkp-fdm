@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -34,6 +35,24 @@ def rows_for(k_start: int, k_end: int, returned: int = 150) -> list[dict[str, st
 
 
 class TestProductionPreflightContracts(unittest.TestCase):
+    def setUp(self) -> None:
+        # The contract gate validates persisted evidence without invoking FEAST.
+        directory = tempfile.TemporaryDirectory(prefix="preflight-contract-")
+        self.addCleanup(directory.cleanup)
+        self.driver = Path(directory.name) / "driver"
+        self.driver.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+        self.driver.chmod(0o755)
+
+    def test_non_intrinsic_use_requires_a_manifest_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "driver.f90"
+            source.write_text("use,intrinsic :: iso_fortran_env\nuse, non_intrinsic :: unlisted\n")
+            with patch.object(preflight, "_REPO_ROOT", Path(directory)), \
+                    patch.object(preflight, "ACTIVE_CLOSURE_ROOTS", (source.name,)), \
+                    patch.object(preflight, "ACTIVE_SOURCE_CLOSURE", (source.name,)):
+                with self.assertRaisesRegex(ValueError, "import 'unlisted'"):
+                    preflight.active_dependency_closure()
+
     def test_source_manifest_covers_actual_wire_import_closure(self) -> None:
         closure = preflight.active_dependency_closure()
         self.assertEqual(closure, set(preflight.ACTIVE_SOURCE_CLOSURE))
@@ -44,6 +63,7 @@ class TestProductionPreflightContracts(unittest.TestCase):
             "src/math/finitedifferences.f90", "src/core/parameters.f90",
             "src/core/utils.f90", "src/math/linalg.f90",
             "src/physics/strain_solver.f90", "src/physics/magnetic_field.f90",
+            "src/physics/kramers_convention.f90", "src/math/pfaffian_bounds.f90",
         ):
             self.assertIn(required, closure)
 
@@ -54,7 +74,6 @@ class TestProductionPreflightContracts(unittest.TestCase):
 
     def test_persisted_fragment_requires_exact_metadata_and_resumes(self) -> None:
         config = REPO_ROOT / "tests/regression/configs/sc_wire_gaas_certificate.toml"
-        driver = REPO_ROOT / "build/tests/sc_wire_candidate_preflight"
         aggregator = Path(__file__).resolve().parent / "sc_wire_candidate_preflight.py"
         fingerprint, _ = preflight.preflight_fingerprint(config=config, aggregator=aggregator)
         rows = rows_for(1, 1)
@@ -88,7 +107,6 @@ class TestProductionPreflightContracts(unittest.TestCase):
 
     def test_record_merge_is_deterministic_and_capacity_is_post_coverage(self) -> None:
         config = REPO_ROOT / "tests/regression/configs/sc_wire_gaas_certificate.toml"
-        driver = REPO_ROOT / "build/tests/sc_wire_candidate_preflight"
         aggregator = Path(__file__).resolve().parent / "sc_wire_candidate_preflight.py"
         fingerprint, _ = preflight.preflight_fingerprint(config=config, aggregator=aggregator)
         rows = rows_for(1, 3)
@@ -102,11 +120,11 @@ class TestProductionPreflightContracts(unittest.TestCase):
             preflight.write_fragment_atomic(path, metadata, rows)
             record = preflight.build_record(
                 {11: rows}, fragments_by_grid={11: [path]}, grids=(11,), kpar_points=3,
-                driver=driver, config=config, aggregator=aggregator,
+                driver=self.driver, config=config, aggregator=aggregator,
                 fragment_dir=directory, runtime_seconds=0.0,
             )
             preflight.validate_record(
-                record, grids=(11,), kpar_points=3, driver=driver, config=config,
+                record, grids=(11,), kpar_points=3, driver=self.driver, config=config,
                 aggregator=aggregator, fragment_dir=directory,
             )
             self.assertEqual(record["coverage"]["logical_case_count"], 9)
@@ -118,14 +136,13 @@ class TestProductionPreflightContracts(unittest.TestCase):
         config = REPO_ROOT / "tests/regression/configs/sc_wire_gaas_certificate.toml"
         record = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.json"
         fragments = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.fragments"
-        driver = REPO_ROOT / "build/tests/sc_wire_candidate_preflight"
         with tempfile.TemporaryDirectory(prefix="sc-wire-launch-test-") as temporary:
             directory = Path(temporary)
             fake = directory / "bandStructure"
             fake.write_text("#!/bin/sh\nprintf '%s' ready > invoked\n", encoding="utf-8")
             fake.chmod(0o755)
             command, staged, capacity = preflight.prepare_canonical_sc_launch(
-                record_path=record, config=config, driver=driver,
+                record_path=record, config=config, driver=self.driver,
                 bandstructure=fake, stage_dir=directory / "stage", fragment_dir=fragments,
             )
             self.assertEqual(command, [str(fake.resolve())])
@@ -133,7 +150,7 @@ class TestProductionPreflightContracts(unittest.TestCase):
             self.assertEqual(staged.read_text(encoding="utf-8"), config.read_text(encoding="utf-8"))
             self.assertIn("m0 = 188", staged.read_text(encoding="utf-8"))
             result = preflight.launch_canonical_sc(
-                record_path=record, config=config, driver=driver,
+                record_path=record, config=config, driver=self.driver,
                 bandstructure=fake, stage_dir=directory / "stage", fragment_dir=fragments,
             )
             self.assertEqual(result.returncode, 0)
@@ -141,7 +158,7 @@ class TestProductionPreflightContracts(unittest.TestCase):
             cli_result = subprocess.run(
                 [sys.executable, str(REPO_ROOT / "tests/integration/sc_wire_candidate_preflight.py"),
                  "--canonical-launch", "--record", str(record), "--config", str(config),
-                 "--driver", str(driver), "--bandstructure", str(fake),
+                 "--driver", str(self.driver), "--bandstructure", str(fake),
                  "--stage-dir", str(directory / "cli-stage"), "--fragment-dir", str(fragments)],
                 capture_output=True, text=True, check=False,
             )
@@ -152,7 +169,6 @@ class TestProductionPreflightContracts(unittest.TestCase):
         config = REPO_ROOT / "tests/regression/configs/sc_wire_gaas_certificate.toml"
         record = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.json"
         fragments = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.fragments"
-        driver = REPO_ROOT / "build/tests/sc_wire_candidate_preflight"
         with tempfile.TemporaryDirectory(prefix="sc-wire-launch-stale-") as temporary:
             directory = Path(temporary)
             fake = directory / "bandStructure"
@@ -160,7 +176,7 @@ class TestProductionPreflightContracts(unittest.TestCase):
             fake.chmod(0o755)
             with self.assertRaisesRegex(ValueError, "missing record"):
                 preflight.prepare_canonical_sc_launch(
-                    record_path=directory / "missing.json", config=config, driver=driver,
+                    record_path=directory / "missing.json", config=config, driver=self.driver,
                     bandstructure=fake, stage_dir=directory / "stage", fragment_dir=fragments,
                 )
             stale = json.loads(record.read_text(encoding="utf-8"))
@@ -169,7 +185,7 @@ class TestProductionPreflightContracts(unittest.TestCase):
             stale_path.write_text(json.dumps(stale), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "stale/mismatched preflight record"):
                 preflight.prepare_canonical_sc_launch(
-                    record_path=stale_path, config=config, driver=driver,
+                    record_path=stale_path, config=config, driver=self.driver,
                     bandstructure=fake, stage_dir=directory / "stage", fragment_dir=fragments,
                 )
 
@@ -177,7 +193,6 @@ class TestProductionPreflightContracts(unittest.TestCase):
         config = REPO_ROOT / "tests/regression/configs/sc_wire_gaas_certificate.toml"
         record = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.json"
         fragments = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.fragments"
-        driver = REPO_ROOT / "build/tests/sc_wire_candidate_preflight"
         with tempfile.TemporaryDirectory(prefix="sc-wire-launch-capacity-") as temporary:
             directory = Path(temporary)
             bad_config = directory / "config.toml"
@@ -195,14 +210,13 @@ class TestProductionPreflightContracts(unittest.TestCase):
             fake.chmod(0o755)
             with self.assertRaisesRegex(ValueError, "solver.m0=187.*certified capacity=188"):
                 preflight.prepare_canonical_sc_launch(
-                    record_path=bad_record_path, config=bad_config, driver=driver,
+                    record_path=bad_record_path, config=bad_config, driver=self.driver,
                     bandstructure=fake, stage_dir=directory / "stage", fragment_dir=fragments,
                 )
 
     def test_canonical_launcher_cli_blocks_before_bandstructure(self) -> None:
         config = REPO_ROOT / "tests/regression/configs/sc_wire_gaas_certificate.toml"
         fragments = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.fragments"
-        driver = REPO_ROOT / "build/tests/sc_wire_candidate_preflight"
         script = REPO_ROOT / "tests/integration/sc_wire_candidate_preflight.py"
         with tempfile.TemporaryDirectory(prefix="sc-wire-launch-cli-") as temporary:
             directory = Path(temporary)
@@ -213,7 +227,7 @@ class TestProductionPreflightContracts(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(script), "--canonical-launch",
                  "--record", str(directory / "missing.json"), "--config", str(config),
-                 "--driver", str(driver), "--bandstructure", str(fake),
+                 "--driver", str(self.driver), "--bandstructure", str(fake),
                  "--stage-dir", str(directory / "stage"), "--fragment-dir", str(fragments)],
                 capture_output=True, text=True, check=False,
             )
@@ -225,42 +239,41 @@ class TestProductionPreflightContracts(unittest.TestCase):
         config = REPO_ROOT / "tests/regression/configs/sc_wire_gaas_certificate.toml"
         record = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.json"
         fragments = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.fragments"
-        driver = REPO_ROOT / "build/tests/sc_wire_candidate_preflight"
         aggregator = Path(__file__).resolve().parent / "sc_wire_candidate_preflight.py"
         payload = json.loads(record.read_text(encoding="utf-8"))
-        payload["grids"][0]["cases"][0]["returned_count"] = "140"
+        case = payload["grids"][0]["cases"][0]
+        case["returned_count"] = str(int(case["returned_count"]) - 1)
         with self.assertRaisesRegex(ValueError, "fragment content does not match record"):
             preflight.validate_record(
                 payload, grids=preflight.FULL_GRIDS, kpar_points=preflight.FULL_KPAR_POINTS,
-                driver=driver, config=config, aggregator=aggregator, fragment_dir=fragments,
+                driver=self.driver, config=config, aggregator=aggregator, fragment_dir=fragments,
             )
 
     def test_record_malformed_dict_fields_are_contextual(self) -> None:
         config = REPO_ROOT / "tests/regression/configs/sc_wire_gaas_certificate.toml"
         record = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.json"
         fragments = REPO_ROOT / "tests/regression/data/wire_sp_candidate_preflight_v2.fragments"
-        driver = REPO_ROOT / "build/tests/sc_wire_candidate_preflight"
         aggregator = Path(__file__).resolve().parent / "sc_wire_candidate_preflight.py"
         payload = json.loads(record.read_text(encoding="utf-8"))
         del payload["grids"][0]["cases"]
         with self.assertRaisesRegex(ValueError, "record is malformed"):
             preflight.validate_record(
                 payload, grids=preflight.FULL_GRIDS, kpar_points=preflight.FULL_KPAR_POINTS,
-                driver=driver, config=config, aggregator=aggregator, fragment_dir=fragments,
+                driver=self.driver, config=config, aggregator=aggregator, fragment_dir=fragments,
             )
         payload = json.loads(record.read_text(encoding="utf-8"))
         payload["grids"][0]["grid_size"] = None
         with self.assertRaisesRegex(ValueError, "record is malformed"):
             preflight.validate_record(
                 payload, grids=preflight.FULL_GRIDS, kpar_points=preflight.FULL_KPAR_POINTS,
-                driver=driver, config=config, aggregator=aggregator, fragment_dir=fragments,
+                driver=self.driver, config=config, aggregator=aggregator, fragment_dir=fragments,
             )
         payload = json.loads(record.read_text(encoding="utf-8"))
         payload["grids"][0]["grid_size"] = "bad"
         with self.assertRaisesRegex(ValueError, "record is malformed"):
             preflight.validate_record(
                 payload, grids=preflight.FULL_GRIDS, kpar_points=preflight.FULL_KPAR_POINTS,
-                driver=driver, config=config, aggregator=aggregator, fragment_dir=fragments,
+                driver=self.driver, config=config, aggregator=aggregator, fragment_dir=fragments,
             )
 
     def test_preflight_chunk_timeout_terminates_process_group(self) -> None:

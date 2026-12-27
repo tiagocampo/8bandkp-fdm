@@ -52,6 +52,7 @@ ACTIVE_CLOSURE_ROOTS = (
     "tests/integration/sc_wire_candidate_preflight.f90",
     "src/core/simulation_setup.f90",
     "src/physics/hamiltonian_wire.f90",
+    "src/physics/kramers_convention.f90",
 )
 ACTIVE_SOURCE_CLOSURE = (
     "src/core/defs.f90",
@@ -60,55 +61,39 @@ ACTIVE_SOURCE_CLOSURE = (
     "src/core/utils.f90",
     "src/io/input_parser.f90",
     "src/math/eigensolver.f90",
+    "src/math/finite_chain_sparse.f90",
     "src/math/finitedifferences.f90",
     "src/math/geometry.f90",
+    "src/math/hermitian_gap_bounds.f90",
     "src/math/linalg.f90",
+    "src/math/outward_intervals.f90",
+    "src/math/pfaffian.f90",
+    "src/math/pfaffian_bounds.f90",
     "src/math/sparse_matrices.f90",
     "src/physics/charge_density.f90",
     "src/physics/confinement_init.f90",
+    "src/physics/controlled_majorana_wire.f90",
     "src/physics/hamiltonianConstructor.f90",
     "src/physics/hamiltonian_blocks.f90",
     "src/physics/hamiltonian_qw.f90",
     "src/physics/hamiltonian_wire.f90",
+    "src/physics/kramers_convention.f90",
     "src/physics/magnetic_field.f90",
     "src/physics/poisson.f90",
     "src/physics/sc_loop.f90",
+    "src/physics/spin_matrices_8band.f90",
     "src/physics/strain_pde.f90",
     "src/physics/strain_solver.f90",
     "src/physics/strain_types.f90",
     "src/physics/velocity_observables.f90",
+    "src/physics/wire_setup.f90",
     "tests/integration/sc_wire_candidate_preflight.f90",
 )
-SOURCE_MANIFEST = (
-    "src/core/defs.f90",
-    "src/core/parameters.f90",
-    "src/core/simulation_setup.f90",
-    "src/core/utils.f90",
-    "src/io/input_parser.f90",
-    "src/math/eigensolver.f90",
-    "src/math/finitedifferences.f90",
-    "src/math/geometry.f90",
-    "src/math/linalg.f90",
-    "src/math/sparse_matrices.f90",
-    "src/physics/charge_density.f90",
-    "src/physics/confinement_init.f90",
-    "src/physics/hamiltonianConstructor.f90",
-    "src/physics/hamiltonian_blocks.f90",
-    "src/physics/hamiltonian_qw.f90",
-    "src/physics/hamiltonian_wire.f90",
-    "src/physics/magnetic_field.f90",
-    "src/physics/poisson.f90",
-    "src/physics/sc_loop.f90",
-    "src/physics/strain_pde.f90",
-    "src/physics/strain_solver.f90",
-    "src/physics/strain_types.f90",
-    "src/physics/velocity_observables.f90",
-    "tests/integration/sc_wire_candidate_preflight.f90",
-)
-EXTERNAL_FORTRAN_MODULES = frozenset({"omp_lib", "tomlf"})
+SOURCE_MANIFEST = ACTIVE_SOURCE_CLOSURE
+EXTERNAL_FORTRAN_MODULES = frozenset({"omp_lib", "tomlf", "iso_fortran_env", "ieee_arithmetic"})
 _FORTRAN_MODULE_RE = re.compile(r"^\s*module\s+(?!procedure\b)([A-Za-z_]\w*)", re.IGNORECASE | re.MULTILINE)
 _FORTRAN_USE_RE = re.compile(
-    r"^\s*use\s+(?P<attrs>,\s*(?:intrinsic|non_intrinsic)\s*::|::)?\s*"
+    r"^\s*use\b\s*(?P<attrs>,\s*(?:intrinsic|non_intrinsic)\s*::|::)?\s*"
     r"(?P<module>[A-Za-z_]\w*)", re.IGNORECASE | re.MULTILINE,
 )
 DEFAULT_CHUNK_SIZE = 4
@@ -199,7 +184,7 @@ def active_dependency_closure() -> set[str]:
         for match in _FORTRAN_USE_RE.finditer(path.read_text(encoding="utf-8")):
             attrs = match.group("attrs") or ""
             module = match.group("module").lower()
-            if "intrinsic" in attrs.lower() or module in EXTERNAL_FORTRAN_MODULES:
+            if attrs.lstrip(", ").lower().startswith("intrinsic") or module in EXTERNAL_FORTRAN_MODULES:
                 continue
             dependency = module_sources.get(module)
             if dependency is None:

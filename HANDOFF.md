@@ -41,13 +41,26 @@ The candidate now has 161 passes in 162 distinct tests, up from 116 in
 left to run, 22 lack a resolved command, down from 64. The other 126
 include wrappers that may require additional binaries.
 
-Both solver provenance checks are now green for bulk GaAs and the
-GaAs/AlGaAs well. The coverage gate still exits 1 with 42 of 122 cells
-executed, uncovered requirements and the Lecture 13 failure. Keep the
-release on hold. Continue with the pending wrapper checks (84–89) and
-unrun verification cases from 168 onward. Keep merged JUnit reports
-separate from individual batches. Revisit Lecture 13 only with
-independent physical evidence or a decision on the comparison's scope.
+Both solver provenance checks are green. The following 48 tests and
+focused retries bring the total to **207 passes in 210 distinct tests**.
+100 remain unrun. Coverage reports 83 passing cells in 87 executed out
+of 122. Test 185 now checks both the original degenerate control and a
+measured doublet order reversal. Test 187 passed after building
+`gfactor_field_oracle`. Test 186 timed out under load but passed in
+580 seconds in isolation with `GFAC_MATRIX_OMP_THREADS=4`.
+
+The FEAST preflight was regenerated from the current source closure.
+All 369 cases ran with unchanged settings. Counts changed in 100, 101
+and 72 cases on grids 11, 21 and 31 respectively. Dense LAPACK on the
+same Hamiltonian reproduced all 123 new grid-11 rows. The larger grids
+have no equivalent independent check yet. Maximum count 150 still gives
+capacity 188. Both preflight checks (132–133) passed.
+
+Keep release on hold. Test 178 rejects the separate oracle provenance
+(SciPy 1.18.0 recorded vs 1.18.1 installed). Reproduce in the recorded
+environment before assessing the numerical certificate. Tests 148 and
+161 remain inconclusive for Majorana physics. Continue pending checks
+from 208 onward and preserve the failed runs separately from retries.
 
 ## Corrective runs · 26 December 2026
 
