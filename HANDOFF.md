@@ -35,12 +35,21 @@ FEAST window. Tests 154–156 passed the projected witness and output
 checks. All 18 phase rows reported Z2 = −1 (undetermined). These outputs
 cannot certify a Majorana phase.
 
-Across all labels 108 of 109 distinct tests passed. The full 310-test
-suite still needs 201 results. Continue with the remaining numerical
-test drivers in bounded batches starting at 33. Preserve the current
-JUnit files and check for existing results before each run. Revisit
-Lecture 13 only with independent physical evidence or a decision on
-the comparison's scope. Keep release on hold.
+The review at `d8bcad0` confirmed the four application hashes and
+116 passes in 117 distinct tests, up from 103 in 104 at the previous
+scheduled review. The full regression label now has results. No new
+failure appeared. The release remains on hold for Lecture 13 and
+incomplete verification. Of 193 tests still to run, 64 lack a directly
+resolved command in this partial build, down from 72. CTest resolves
+the other 129 commands, but wrappers may need additional binaries.
+
+The coverage gate exited 1 on the merged candidate JUnit. It reported
+Lecture 13 and uncovered requirements, including solver provenance for
+bulk GaAs and GaAs/AlGaAs wells. Prioritize the executable solver-mode
+checks 191–192 next, then build and run sparse and optical drivers
+41–48 incrementally. Preserve batch results and keep combined reports
+separate from the individual XML files. Revisit Lecture 13 only with
+independent physical evidence or a decision on the comparison's scope.
 
 ## Corrective runs · 26 December 2026
 
