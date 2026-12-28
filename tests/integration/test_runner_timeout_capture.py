@@ -1,5 +1,9 @@
 """The shared real-executable runner preserves textual output on timeout."""
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -26,6 +30,19 @@ class TimeoutCapture(unittest.TestCase):
             self.assertIn('stderr-marker', result.stderr)
             self.assertTrue(Path(output).is_dir())
             self.assertEqual((root / 'input.toml').read_text(), config.read_text())
+
+    def test_sc_benchmark_reports_last_iteration_on_timeout(self):
+        import verify_sc_benchmark as benchmark
+
+        output = StringIO()
+        result = CompletedProcess(["bandStructure"], -1, "iter: 38 |dPhi|: 1e-6", "solver diagnostic")
+        with patch.object(benchmark, "run_executable_capture", return_value=(result, "output")):
+            with redirect_stdout(output), self.assertRaises(SystemExit) as failure:
+                benchmark.run_band_structure("build", "input.toml", "work", timeout=600)
+        self.assertEqual(failure.exception.code, 1)
+        self.assertIn("timed out after 600s", output.getvalue())
+        self.assertIn("iter: 38", output.getvalue())
+        self.assertIn("solver diagnostic", output.getvalue())
 
     def test_success_still_returns_text(self):
         with tempfile.TemporaryDirectory() as tmp:

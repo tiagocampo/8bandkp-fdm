@@ -23,9 +23,15 @@ without a completion marker, exit record or JUnit. The cause is unknown.
 Test 178 has no final certificate. Preserve the five completed runs and
 establish a durable execution path before retrying the missing calculation.
 
-The previous build's totals below do not certify this binary. Continue
-the pending verification cases from 208 and revalidate affected workflows.
-Tests 148 and 161 still lack physical evidence for a Majorana claim.
+The projection build has 38 passes in 39 distinct CTest cases out of 310.
+The 35-case batch and ISBT benchmark (223) passed. The self-consistent
+benchmark (224) timed out twice at 600 seconds. The retry captured
+|dPhi| = 2.6262e-7 at iteration 56, above the 1e-8 target. The diagnostic
+test (243) passed. Investigate the oscillating residual before retrying.
+
+Next run convergence tests 228, 229 and 232–234. Keep previous builds'
+results separate. Tests 148 and 161 still lack physical evidence for a
+Majorana claim.
 
 ## Candidate review at `14aa30f` · 27 December 2026
 

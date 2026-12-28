@@ -26,7 +26,7 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-from star_helpers import run_exe, trapz_fn
+from star_helpers import run_executable_capture, trapz_fn
 
 
 # ---------------------------------------------------------------------------
@@ -207,6 +207,22 @@ def bastard_potential_swing(ND_cm3, L_well_A, epsr):
 # Main
 # ---------------------------------------------------------------------------
 
+def run_band_structure(build_dir, config_path, work_dir, timeout):
+    """Keep the final SC iterations available after the temporary run is removed."""
+    executable = os.path.join(build_dir, "src", "bandStructure")
+    result, output_dir = run_executable_capture(executable, config_path, work_dir, timeout)
+    if result.returncode:
+        reason = (f"timed out after {timeout}s" if result.returncode == -1
+                  else f"exited with rc={result.returncode}")
+        print(f"  FAIL: bandStructure {reason}")
+        for label, text in (("stdout", result.stdout), ("stderr", result.stderr)):
+            if text:
+                print(f"  {label} (last 12 lines):")
+                print("\n".join(text.splitlines()[-12:]))
+        sys.exit(1)
+    return output_dir
+
+
 def main():
     if len(sys.argv) < 3:
         print(f"Usage: {sys.argv[0]} <build_dir> <source_dir>")
@@ -227,19 +243,16 @@ def main():
     # Step 1: Run flat-band reference (no SC)
     # ------------------------------------------------------------------
     print("\n  Step 1: Running flat-band reference (no SC)...")
-    flatband_cb1 = None
     with tempfile.TemporaryDirectory() as work:
         cfg_path = os.path.join(work, "staged.toml")
         with open(cfg_path, 'w') as f:
             f.write(SC_CONFIG.format(sc_section=""))
-        rc, output_dir = run_exe(build_dir, "bandStructure", cfg_path, work, timeout=300)
-        if rc == 0:
-            evals = parse_eigenvalues_k0(os.path.join(output_dir, "eigenvalues.dat"))
-            if evals and len(evals) > NUM_VB:
-                flatband_cb1 = evals[NUM_VB]
-                print(f"  Flat-band CB1 = {flatband_cb1:.6f} eV")
-        if flatband_cb1 is None:
-            print("  WARN: flat-band reference failed, subband shift check will be skipped")
+        output_dir = run_band_structure(build_dir, cfg_path, work, timeout=300)
+        evals = parse_eigenvalues_k0(os.path.join(output_dir, "eigenvalues.dat"))
+        if not evals or len(evals) <= NUM_VB:
+            sys.exit("FAIL: missing flat-band CB1 reference")
+        flatband_cb1 = evals[NUM_VB]
+        print(f"  Flat-band CB1 = {flatband_cb1:.6f} eV")
 
     # ------------------------------------------------------------------
     # Step 2: Run SC calculation
@@ -255,10 +268,7 @@ def main():
         with open(cfg_path, 'w') as f:
             f.write(SC_CONFIG.format(sc_section=SC_SECTION))
 
-        rc, output_dir = run_exe(build_dir, "bandStructure", cfg_path, work, timeout=600)
-        if rc != 0:
-            print(f"  FAIL: bandStructure exited with rc={rc}")
-            sys.exit(1)
+        output_dir = run_band_structure(build_dir, cfg_path, work, timeout=600)
         print(f"  bandStructure completed (rc=0)")
 
         # Parse all output inside tempdir scope
@@ -366,9 +376,6 @@ def main():
     print("\n  --- Check 4: Subband shift vs Bastard perturbative estimate ---")
     if sc_evals is None or len(sc_evals) <= NUM_VB:
         print("  SKIP: no SC eigenvalues available")
-        checks_failed += 1
-    elif flatband_cb1 is None:
-        print("  SKIP: no flat-band reference available")
         checks_failed += 1
     else:
         cb1_sc = sc_evals[NUM_VB]
