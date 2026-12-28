@@ -121,6 +121,8 @@ def main() -> int:
                         f"out-of-range {field} in row {row_number}: {value}")
             require(row["identity_status"] in statuses,
                     f"unknown identity status in row {row_number}")
+            require(0.0 <= float(row["tr_projection"]) <= 1.0,
+                    f"projection outside [0, 1] in row {row_number}")
             require(abs(float(row["tr_projection"]) - float(row["tr_overlap"]) ** 2) < 1.0e-9,
                     f"projection is inconsistent with overlap in row {row_number}")
             require(abs(float(row["cb_weight"]) + float(row["vb_weight"]) - 1.0) < 1.0e-8,

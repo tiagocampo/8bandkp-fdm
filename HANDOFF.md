@@ -1,10 +1,31 @@
-# Release handoff · 27 December 2026
+# Release handoff · 28 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
 criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
+
+## Wire projection review · 28 December 2026
+
+**Release on hold.** The new RelWithDebInfo build passed all six
+application baselines and CTest 177 and 185. The previous binary failed
+the stricter projection check at row 193. Both directions now report
+overlap and projection from the same bounded probability. Invalid scores
+outside the roundoff bound are rejected before assignment. The certificate
+verifier uses the supplied source directory for out-of-tree builds.
+
+With SciPy 1.18.0, the recorded preflight and five production runs passed
+the resume checks for source, executable, inputs, output hashes and thread
+policy. DENSE and FEAST each returned at most 94 candidates on grids 11
+and 21. FEAST returned at most 102 on grid 31. The DENSE 31 run ended
+without a completion marker, exit record or JUnit. The cause is unknown.
+Test 178 has no final certificate. Preserve the five completed runs and
+establish a durable execution path before retrying the missing calculation.
+
+The previous build's totals below do not certify this binary. Continue
+the pending verification cases from 208 and revalidate affected workflows.
+Tests 148 and 161 still lack physical evidence for a Majorana claim.
 
 ## Candidate review at `14aa30f` · 27 December 2026
 

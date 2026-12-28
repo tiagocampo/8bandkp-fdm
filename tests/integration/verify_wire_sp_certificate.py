@@ -1126,13 +1126,15 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     temporary.replace(path)
 
 
-def run_certificate(*, executable: Path, config_path: Path, preflight_path: Path, oracle_path: Path, artifact_dir: Path) -> dict[str, object]:
+def run_certificate(
+    *, source_root: Path, executable: Path, config_path: Path,
+    preflight_path: Path, oracle_path: Path, artifact_dir: Path,
+) -> dict[str, object]:
     _validate_config(config_path)
     preflight_payload = _validate_preflight(preflight_path, config_path)
     artifact_root = _prepare_artifacts(artifact_dir)
     oracle_payload, oracle_records = _load_oracle(oracle_path, artifact_root)
     base = Path(config_path).read_text(encoding="utf-8")
-    source_root = Path(executable).resolve().parents[2]
     source_fingerprint = _source_fingerprint(source_root)
     dense_records: dict[int, dict[str, object]] = {}
     feast_records: dict[int, dict[str, object]] = {}
@@ -1223,6 +1225,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"missing executable: {executable}")
     try:
         summary = run_certificate(
+            source_root=source,
             executable=executable, config_path=config, preflight_path=preflight_path,
             oracle_path=oracle_path, artifact_dir=args.artifact_dir,
         )

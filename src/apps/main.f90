@@ -1425,6 +1425,7 @@ contains
   end subroutine run_wire_certificate_kz_sweep
 
   subroutine write_wire_kz_identity(smallk, eigenvectors, nbranches, sample_ok, sample_failure, energies)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     type(wavevector), intent(in) :: smallk(:)
     complex(kind=dp), intent(in), contiguous :: eigenvectors(:,:,:)
     integer, intent(in) :: nbranches
@@ -1538,6 +1539,12 @@ contains
           overlap_sq(i, q) = abs(sum(conjg(tr_state) * eigenvectors(:, q, right)))**2
         end do
       end do
+      ! Normalized states can exceed unit projection by dot-product roundoff.
+      ! Reject invalid scores before bounding the reported probability.
+      if (.not. all(ieee_is_finite(overlap_sq)) .or. any(overlap_sq > 1.0_dp + &
+          8.0_dp * size(tr_state) * epsilon(1.0_dp))) then
+        error stop 'write_wire_kz_identity: invalid time-reversal projection'
+      end if
       call maximum_overlap_assignment(overlap_sq, partner)
       inverse_partner = 0
       do i = 1, nbranches
@@ -1574,9 +1581,10 @@ contains
         call compute_band_parts(eigenvectors(:, partner(i), right), parts)
         mirror_cb_weight = parts(7) + parts(8)
         mirror_vb_weight = sum(parts(1:6))
-        overlap = sqrt(max(0.0_dp, min(1.0_dp, best_score)))
+        score = min(1.0_dp, best_score)
+        overlap = sqrt(score)
         write(unit, '(2(ES24.16,1X),2(I0,1X),6(ES24.16,1X),A,1X,A)') &
-          smallk(left)%kz, smallk(right)%kz, i, partner(i), overlap, best_score, &
+          smallk(left)%kz, smallk(right)%kz, i, partner(i), overlap, score, &
           cb_weight, vb_weight, mirror_cb_weight, mirror_vb_weight, trim(status), trim(reason)
       end do
 
@@ -1615,8 +1623,8 @@ contains
             call compute_band_parts(eigenvectors(:, inverse_q, left), parts)
             mirror_cb_weight = parts(7) + parts(8)
             mirror_vb_weight = sum(parts(1:6))
-            overlap = sqrt(max(0.0_dp, min(1.0_dp, overlap_sq(inverse_q, q))))
-            score = overlap_sq(inverse_q, q)
+            score = min(1.0_dp, overlap_sq(inverse_q, q))
+            overlap = sqrt(score)
           else
             mirror_cb_weight = 0.0_dp
             mirror_vb_weight = 0.0_dp
