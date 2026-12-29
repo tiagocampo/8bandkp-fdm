@@ -23,10 +23,16 @@ with tempfile.TemporaryDirectory() as directory:
     data=[line.split() for line in lines if line.strip() and not line.startswith('#')]
     assert list(map(float,data[0])) == [3.,400.,100.,.2,0.,.0001]
     expected=[.68518500334768418,.84359430572346728,.68518500334618948]
+    assert len(data) == 5, f'expected metadata, three regions and residual, got {len(data)} rows'
+    mismatches = []
     for row,bounds,value in zip(data[1:4],[(1,2),(2,2),(2,3)],expected):
         first,last,x0,x1,count,rho=map(float,row)
         assert (first,last)==bounds and (x0,x1)==tuple(x*100 for x in bounds)
-        assert count==last-first+1 and abs(rho-value)<1e-10
+        assert count == last-first+1, f'region {bounds}: unexpected cell count {count}'
+        if not (math.isfinite(rho) and abs(rho-value) < 1e-10):
+            mismatches.append(f'region {bounds}: rho={rho:.17g}, expected={value:.17g}, delta={rho-value:.6e}')
+    if mismatches:
+        raise AssertionError("LDOS mismatch at E=0 eV (absolute tolerance 1e-10):\n" + "\n".join(mismatches))
     assert math.isfinite(float(data[4][0])) and float(data[4][0])<1e-10
     assert 'mean_full_Nambu_trace_per_eV' in '\n'.join(lines)
     print('PASS explicit Nambu regions and metadata; no physical certificate')
