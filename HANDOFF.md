@@ -1,4 +1,4 @@
-# Release handoff · 28 December 2026
+# Release handoff · 29 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -6,7 +6,7 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Wire projection review · 28 December 2026
+## Wire projection review · 29 December 2026
 
 **Release on hold.** The new RelWithDebInfo build passed all six
 application baselines and CTest 177 and 185. The previous binary failed
@@ -23,15 +23,26 @@ without a completion marker, exit record or JUnit. The cause is unknown.
 Test 178 has no final certificate. Preserve the five completed runs and
 establish a durable execution path before retrying the missing calculation.
 
-The projection build has 38 passes in 39 distinct CTest cases out of 310.
-The 35-case batch and ISBT benchmark (223) passed. The self-consistent
-benchmark (224) timed out twice at 600 seconds. The retry captured
-|dPhi| = 2.6262e-7 at iteration 56, above the 1e-8 target. The diagnostic
-test (243) passed. Investigate the oscillating residual before retrying.
+The projection build has 142 passes in 145 distinct CTest cases.
+The previous review recorded 85 passes in 86 cases. The Schur batch
+added 17 passes in 19 cases and all 40 application tests (90–129) passed.
+Of 310 registered tests, 165 still lack a JUnit result, including 178.
+The count excludes 12 repeat observations and all other builds.
 
-Next run convergence tests 228, 229 and 232–234. Keep previous builds'
-results separate. Tests 148 and 161 still lack physical evidence for a
-Majorana claim.
+The self-consistent benchmark (224) timed out twice at 600 seconds. The
+retry captured |dPhi| = 2.6262e-7 at iteration 56, above the 1e-8 target.
+The diagnostic test (243) passed. Investigate the oscillating residual
+before retrying.
+
+Regional LDOS checks 287 and 294 failed. At zero energy, 287 reproduced
+all three values from 291 but missed the Python references by up to
+approximately 7.3e-10. Test 291 checks frozen LU values and shares the production
+solver. Run direct LU on the current blocks at 0 and 50 µeV, recording
+commands, hashes and residuals. Keep the 1e-10 tolerance and obtain
+approval before changing references.
+
+Next check pending wire and topology regressions starting at 130.
+Tests 148 and 161 still lack physical evidence for a Majorana claim.
 
 ## Candidate review at `14aa30f` · 27 December 2026
 
