@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Evidence gates for the certified GaAs/AlAs QW SP baseline (U7)."""
 
+import argparse
 import os
 import re
 import sys
@@ -649,11 +650,24 @@ def compare_refinement(records, baseline_key):
     }
 
 
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("build_dir", type=os.path.abspath)
+    parser.add_argument("source_dir", type=os.path.abspath)
+    parser.add_argument("--publish", action="store_true",
+                        help="write evidence to the source tree instead of the build tree")
+    args = parser.parse_args(argv)
+    root = Path(args.source_dir if args.publish else args.build_dir)
+    if not args.publish and root.resolve() == Path(args.source_dir).resolve():
+        parser.error("use a separate build directory or explicitly request --publish")
+    args.runtime_output = root / RUNTIME_OUTPUT
+    args.certificate_output = root / PUBLISHED_OUTPUT
+    return args
+
+
 def main():
-    if len(sys.argv) < 3:
-        print(f"Usage: {sys.argv[0]} <build_dir> <source_dir>")
-        return 1
-    build_dir, source_dir = map(os.path.abspath, sys.argv[1:3])
+    args = parse_args()
+    build_dir, source_dir = args.build_dir, args.source_dir
     print("SC QW certification: GaAs/AlAs, DD boundaries, 300 K")
     run_parser_rejection_checks()
 
@@ -919,9 +933,9 @@ def main():
         len(published_rows) == len(ROW_METADATA),
     ]
     passed = all(required)
-    runtime_output = os.path.join(source_dir, RUNTIME_OUTPUT.as_posix())
+    runtime_output = args.runtime_output
     write_convergence_json(reports, runtime_output)
-    published_output = os.path.join(source_dir, PUBLISHED_OUTPUT.as_posix())
+    published_output = args.certificate_output
     if passed and len(published_rows) == len(ROW_METADATA):
         write_convergence_json(
             {
@@ -938,7 +952,7 @@ def main():
         )
     print(f"  result: {'PASS' if passed else 'FAIL'} ({runtime_output})")
     if passed and len(published_rows) == len(ROW_METADATA):
-        print(f"  published certificate: {published_output}")
+        print(f"  certificate: {published_output}")
     else:
         print("  published certificate not updated: incomplete finite converged rows are required")
     return 0 if passed else 1

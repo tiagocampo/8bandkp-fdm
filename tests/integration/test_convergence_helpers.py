@@ -1,4 +1,6 @@
 """Analytical checks for convergence diagnostics on unequal mesh ratios."""
+from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
@@ -10,6 +12,20 @@ from convergence_helpers import (
 
 
 class ConvergenceChecks(unittest.TestCase):
+    def test_sc_evidence_requires_explicit_publication(self):
+        from test_sc_convergence import PUBLISHED_OUTPUT, RUNTIME_OUTPUT, parse_args
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            build = source / "build"
+            argv = [str(build), str(source)]
+            normal = parse_args(argv)
+            self.assertEqual(normal.runtime_output, build / RUNTIME_OUTPUT)
+            self.assertEqual(normal.certificate_output, build / PUBLISHED_OUTPUT)
+            publish = parse_args(argv + ["--publish"])
+            self.assertEqual(publish.runtime_output, source / RUNTIME_OUTPUT)
+            self.assertEqual(publish.certificate_output, source / PUBLISHED_OUTPUT)
+
     def test_known_orders_on_unequal_and_equal_ratios(self):
         for h in ([55/31, 55/26, 55/21, 55/16], [0.1, 0.2, 0.4, 0.8]):
             h = np.array(h)
