@@ -44,9 +44,20 @@ sampled minima. At μ = 0.6491 eV the gap reached 7.119 µeV at 5.25 T.
 At μ = 0.6493 eV it reached 28.102 µeV at 5.75 T. The map verifier
 rejected the refined grid because the minima differ. Both fields exceed
 the QW estimate by more than 1 T. No transition follows from these
-finite gaps. Cross-check the ten gaps with `wire_bdg_gap_reference`
-on the same input before interpreting the field dependence. This
-diagnostic leaves the CTest verdict and spectral requirements unchanged.
+finite gaps.
+
+On the same input, `wire_bdg_gap_reference` used ZHEEV to compute
+all 2704 eigenvalues per point. The ten gaps agreed with FEAST to
+within 5.06e-13 eV (limit 1e-8 eV). The ±5 meV window contained four
+levels except at 6 T and μ = 0.6493 eV, where it contained two.
+The solvers share the Hamiltonian. This rules out an empty window
+as the cause of the split minima.
+
+Keep 161 open. The QW and 1D wire zero-field gaps divided by their
+respective Zeeman slopes predict field scales about 1.59 T apart.
+Review the physical basis for applying a single 1 T limit across
+these fixtures before further sweeps. Section 13.5 still requires
+independent evidence for a Majorana certificate.
 
 The self-consistent benchmark (224) passed all five checks in 661.48 s
 through CTest after two timeouts at 600 s. Sharing the existing 900 s
