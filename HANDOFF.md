@@ -37,13 +37,16 @@ through CTest after two timeouts at 600 s. Sharing the existing 900 s
 budget between the flat-band and SC stages allowed 62 iterations
 (|dPhi| = 5.32e-9 V). Test 243 passed the deadline and timeout checks.
 
-Regional LDOS checks 287 and 294 failed. At zero energy, 287 reproduced
-all three values from 291 but missed the Python references by up to
-approximately 7.3e-10. Test 291 uses the production solver with frozen
-LU references. Next export the current blocks and solve the three-cell
-system by direct LU at 0 and 50 µeV with η = 100 µeV. Record commands,
-block hashes and solve residuals. Keep the 1e-10 tolerance and obtain
-approval before changing references.
+Regional LDOS checks 287 and 294 remain failed. Direct LU on the
+current three-cell blocks at 0 and 50 µeV (η = 100 µeV) agreed with
+all six full-Nambu region means from 291 within 2.70e-14 eV⁻¹.
+The maximum absolute solve residual was 7.72e-14. LU shares the
+block builder but solves the full system independently of recursion.
+
+The Python references differ from LU by 5.89e-10 to 7.28e-10 eV⁻¹.
+Test 287 reproduced the zero-energy values from 291. Test 294 retained
+no grid values, so capture both rows before attributing its failure.
+Obtain approval before replacing references. Keep the 1e-10 tolerance.
 
 The coverage matrix reports ten required gaps. Test 224 exercises
 GaAs/AlAs. Its four GaAs/AlGaAs credits were incorrect. The potential
