@@ -25,8 +25,8 @@ establish a durable execution path before retrying the missing calculation.
 
 The latest results from the projection build show 305 passes in 309
 distinct CTest cases. Only 178 lacks a result among 310 registered tests.
-This combines 323 observations across batches in one build tree,
-including 14 repeats. A clean checkout run is still pending.
+This combines 324 observations across batches in one build tree,
+including 15 repeats. A clean checkout run is still pending.
 
 Of 71 tests labeled regression, only Lecture 13 (161) failed. The QW and
 two wire estimates were 3.9, 5.5 and 5.5 T. Their 1.6 T spread exceeds
@@ -39,9 +39,10 @@ budget between the flat-band and SC stages allowed 62 iterations
 
 Regional LDOS checks 287 and 294 failed. At zero energy, 287 reproduced
 all three values from 291 but missed the Python references by up to
-approximately 7.3e-10. Test 291 checks frozen LU values and shares the production
-solver. Run direct LU on the current blocks at 0 and 50 µeV, recording
-commands, hashes and residuals. Keep the 1e-10 tolerance and obtain
+approximately 7.3e-10. Test 291 uses the production solver with frozen
+LU references. Next export the current blocks and solve the three-cell
+system by direct LU at 0 and 50 µeV with η = 100 µeV. Record commands,
+block hashes and solve residuals. Keep the 1e-10 tolerance and obtain
 approval before changing references.
 
 The coverage matrix reports ten required gaps. Test 224 exercises
@@ -50,6 +51,12 @@ profile check still runs, but the matrix has no GaAs/AlAs entry for it.
 Test 225 checks the annotations against the rendered input. The other
 six gaps cover three InAs wire spectra from 148, the GaAs hexagonal
 wire ground state, QW Rashba phase and InAsW QW Majorana number.
+
+A separate GaAs/Al30Ga70As trial passed four of five checks. The
+CB1 shift was 3.252 meV versus the 87.670 meV estimate. The ratio
+of 0.0371 fell below the 0.1 lower bound. This trial earns no CTest
+or coverage credit. Obtain an independent finite-barrier shift for
+this 100 Å well before revisiting the discrepancy.
 
 The 13 × 13 GaAs hexagon has 65 full, 42 cut and 62 empty cells by
 independent geometry checks. The application rejects cut cells before
