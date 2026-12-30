@@ -31,13 +31,13 @@ H_bdg(k) at k=0 and k=π
 
 The pairing_sign(8) = [+1,+1,-1,-1,+1,-1,+1,-1] table is duplicated in `bdg_hamiltonian.f90:60-72` and `topological_analysis.f90:876-878`. This DRY violation enabled the block (2,1) sign bug at `bdg_hamiltonian.f90:547`. Make `pairing_sign` and `pairing_partner` PUBLIC in `bdg_hamiltonian.f90`. `topological_analysis.f90` imports via `use bdg_hamiltonian, only: pairing_sign, pairing_partner`.
 
-### 3. Symmetric Peierls on hole block — KEPT (reversed 2026-07-05)
+### 3. Orbital field in both normal blocks
 
-**Reversed 2026-07-05**: Symmetric `add_peierls_coo(-B)` on hole block is KEPT (not removed). The `add_peierls_coo` function applies `exp(-iφ)` where `φ = e*Bx*(y_i-y_j)/hbar`. The `-conjg()` transform in `build_bdg_hole_block` does NOT include Peierls phase.
-
-Empirical PHS oracle verification (rel_resid 1.25e-1 → 0 on removing the call) demonstrated the symmetric call is REQUIRED for class-D PHS at generic k with Bx≠0. The original 'double-count' rationale was disproved 2026-07-01; the investigation note lives at `src/physics/bdg_hamiltonian.f90:406-419` ("KEPT (NOT removed per Task 1.10): the symmetric add_peierls_coo(-B) IS required to make test_bdg_phs pass. The 'double-count' claim in ADR 0008 §3 was wrong").
-
-Companion fixes: `docs/superpowers/specs/2026-07-01-bdg-p1-fix-design.md` line 23 corrected in this PR per spec §6.1; `docs/adr/0007-bdg-hole-block-canonical-convention.md` Layer D gets a Peierls-symmetry footnote per spec §6.2.
+The July 2026 decision to apply opposite transverse Peierls phases
+preserved particle-hole symmetry but failed the normal-state gauge
+check. See the [wire field control](../reference/bdg-field-controls.md).
+Both blocks now use the same Bx at opposite canonical momenta before
+negative conjugation of the hole block.
 
 ### 4. Minigap-pattern regression replaces z2-golden test
 
@@ -47,7 +47,7 @@ Companion fixes: `docs/superpowers/specs/2026-07-01-bdg-p1-fix-design.md` line 2
 
 - Phase 1.4 replaces the broken `real(Pf)` with Lutchyn-Oreg. Existing synthetic-BdG tests still pass; new strict tests pass on real fixtures.
 - Phase 1.8 fixes dense-QW block (2,1) sign bug (`pairing_sign(pairing_partner(ib))` → `pairing_sign(ib)`).
-- Phase 1.10 [REVERSED 2026-07-05]: symmetric Peierls on hole block was RE-INSTATED (see §3 above). Empirical PHS oracle verification (rel_resid 1.25e-1 → 0) demonstrated the symmetric `add_peierls_coo(-B)` call IS required for class-D PHS at generic k with Bx≠0.
+- Check orbital coupling at g = 0 independently of the PHS test.
 - Phase 2.1 replaces z2 golden with minigap-pattern regression.
 - Phase 2.4 adds absolute window guard to the 3-witness acceptance gate (tightened from 4-witness design per `2026-07-05-pr41-completion-design.md` §3.4: slim Pfaffian row reserved for U13, 4th witness currently non-numeric).
 

@@ -58,7 +58,9 @@ convention**, in three layers:
    match the dense" decision; it is the implementation strategy inside
    Layer B, not a separate code change).
 
-**Footnote** (added 2026-07-05): The Layer D canonical form `H_hole = -conjg(H0(-k))` does NOT include Peierls phase. Peierls phase is applied symmetrically: electron block via `ZB8bandGeneralized` at `+kz` with `+B`; hole block via explicit `add_peierls_coo(-B)` with row filter `8N+1..16N` per `bdg_hamiltonian.f90:420-428`. Empirical investigation at `bdg_hamiltonian.f90:406-419` documents that removing the second `add_peierls_coo` call breaks the PHS oracle at generic k with Bx≠0 (rel_resid 1.25e-1 → 0). The symmetric call is REQUIRED.
+**Orbital update.** The [wire field control](../reference/bdg-field-controls.md)
+supersedes the transverse Peierls implementation below. The canonical
+hole block includes the orbital field through H₀(−kz,B).
 
 The Pfaffian structure matrix ω (U3) and the Sticlet polarization signs
 (U6) are derived once for the 16N Nambu layout under this convention
@@ -134,7 +136,7 @@ here, not assumed.
 2. **`test_bdg_hamiltonian::test_bdg_phs_at_finite_bx`**: same root cause as (1). Same fix applies.
 3. **`test_krylov_snapshots::test_snapshot_wire_peierls`**: reference snapshot was generated with the OLD wire convention. Reference data needs regeneration in a follow-up.
 
-### Follow-up Issue 03 fix3 — Symmetric Peierls on hole block (2026-06-28)
+### Historical (superseded) follow-up Issue 03 fix3 — Symmetric Peierls on hole block (2026-06-28)
 
 After Issue 03 fix2 (which corrected the class-D PHS tests to check
 `C H(k) C⁻¹ = -H(-k)`), 3 PHS tests still failed at generic k with Peierls:

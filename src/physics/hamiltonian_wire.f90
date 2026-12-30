@@ -12,7 +12,7 @@ module hamiltonian_wire
   use strain_solver, only: bir_pikus_blocks_free, compute_bp_scalar, &
     & strain_entry, build_strain_table, get_strain_table, &
     & lookup_bp_field
-  use magnetic_field, only: compute_zeeman_block_8band
+  use magnetic_field, only: compute_zeeman_block_8band, wire_kinetic_momentum
   use confinement_init, only: confinementInitialization_2d
   use kramers_convention, only: wire_spin_phase
   use finitedifferences
@@ -154,7 +154,7 @@ module hamiltonian_wire
       end do
     end subroutine build_scatter_map
 
-    subroutine ZB8bandGeneralized(HT_csr, kz, profile_2d, kpterms_2d, cfg, coo_cache, ws, g)
+    subroutine ZB8bandGeneralized(HT_csr, kz, profile_2d, kpterms_2d, cfg, coo_cache, ws, g, orbital_bx)
 
       type(csr_matrix), intent(inout)         :: HT_csr
       real(kind=dp), intent(in)               :: kz
@@ -165,7 +165,10 @@ module hamiltonian_wire
       type(wire_workspace), intent(inout), optional :: ws
       character(len=2), intent(in), optional  :: g
 
+      real(dp), intent(in), optional :: orbital_bx
+
       integer :: N, Ntot
+      real(dp), allocatable :: momentum(:)
       real(kind=dp) :: kz2
       integer :: gmode_dir  ! 0=none, 1=x, 2=y, 3=z
       logical :: do_init  ! thread-safe init flag
@@ -177,6 +180,16 @@ module hamiltonian_wire
       gmode_dir = 0
       if (present(g)) then
         if (g == 'g3' .or. g == 'g ') gmode_dir = 3
+      end if
+
+      ! Only the BdG wire opts into orbital coupling. Preserve ordinary
+      ! band calculations, the zero-field fast path and the g3 derivative.
+      if (present(orbital_bx)) then
+        if (orbital_bx /= 0.0_dp) then
+          if (gmode_dir /= 0) error stop 'wire orbital coupling: unsupported derivative'
+          allocate(momentum(N))
+          call wire_kinetic_momentum(cfg%grid, kz, orbital_bx, momentum)
+        end if
       end if
 
       if (gmode_dir == 3) then
@@ -198,7 +211,7 @@ module hamiltonian_wire
           !$omp critical(ws_init)
           if (.not. ws%initialized) then
             call zb8_generalized_slow(HT_csr, kz, kz2, profile_2d, kpterms_2d, &
-              cfg, coo_cache, ws, N, Ntot, gmode_dir)
+              cfg, coo_cache, ws, N, Ntot, gmode_dir, momentum)
             !$omp atomic write
             ws%initialized = .true.
           end if
@@ -207,18 +220,77 @@ module hamiltonian_wire
         ! At this point ws%initialized == .true. (either we just set it,
         ! or another thread did). Use fast path.
         call zb8_generalized_fast(HT_csr, kz, kz2, profile_2d, kpterms_2d, &
-          cfg, ws, N, Ntot, gmode_dir)
+          cfg, ws, N, Ntot, gmode_dir, momentum)
       else
         ! ==================================================================
         ! SLOW PATH: no workspace provided — build from scratch
         ! ==================================================================
         call zb8_generalized_slow(HT_csr, kz, kz2, profile_2d, kpterms_2d, &
-          cfg, coo_cache, N=N, Ntot=Ntot, gmode_dir=gmode_dir)
+          cfg, coo_cache, N=N, Ntot=Ntot, gmode_dir=gmode_dir, momentum=momentum)
       end if
 
     end subroutine ZB8bandGeneralized
+
+    ! For Bx != 0 build the transverse operators once and substitute the
+    ! local kinetic momentum before deriving Q-T and (Q+T)/2. This keeps
+    ! the cached CSR structure unchanged even at kz=0.
+    subroutine build_longitudinal_blocks(kz, kz2, terms, q, t, a, pz, s, sc, momentum, ws)
+      real(dp), intent(in) :: kz, kz2
+      type(csr_matrix), intent(in), contiguous :: terms(:)
+      type(csr_matrix), intent(inout) :: q, t, a, pz, s, sc
+      real(dp), intent(in), optional :: momentum(:)
+      type(wire_workspace), intent(inout), optional :: ws
+      integer :: i, j
+      real(dp) :: linear, quadratic
+
+      linear = kz
+      quadratic = kz2
+      if (present(momentum)) then
+        linear = 1.0_dp
+        quadratic = 0.0_dp
+      end if
+      call build_kp_term_Q(quadratic, terms, q, ws)
+      call build_kp_term_T(quadratic, terms, t, ws)
+      call build_kp_term_A(quadratic, terms, a, ws)
+      call build_kp_term_PZ(linear, terms, pz, ws)
+      call build_kp_term_S(linear, terms, s, ws)
+      if (present(momentum)) then
+        do i = 1, size(momentum)
+          quadratic = momentum(i)**2
+          call add_diagonal(q, i, -quadratic*(terms(1)%values(i)-2*terms(2)%values(i)))
+          call add_diagonal(t, i, -quadratic*(terms(1)%values(i)+2*terms(2)%values(i)))
+          call add_diagonal(a, i, quadratic*terms(10)%values(i))
+          pz%values(i) = momentum(i)*terms(4)%values(i)
+          ! Symmetrize K with the existing variable-coefficient mixed
+          ! derivative at material interfaces. SC is the adjoint of S.
+          do j = s%rowptr(i), s%rowptr(i+1)-1
+            s%values(j) = s%values(j)*0.5_dp*(momentum(i)+momentum(s%colind(j)))
+          end do
+        end do
+      end if
+      if (ws_initialized(ws)) then
+        call csr_conjugate_transpose_to_preallocated(s, sc)
+      else
+        call csr_conjugate_transpose(s, sc)
+      end if
+    contains
+      subroutine add_diagonal(block, row, value)
+        type(csr_matrix), intent(inout) :: block
+        integer, intent(in) :: row
+        complex(dp), intent(in) :: value
+        integer :: pos
+        do pos = block%rowptr(row), block%rowptr(row+1)-1
+          if (block%colind(pos) /= row) cycle
+          block%values(pos) = block%values(pos)+value
+          return
+        end do
+        error stop 'wire orbital coupling: missing diagonal'
+      end subroutine add_diagonal
+    end subroutine build_longitudinal_blocks
+
+
     subroutine zb8_generalized_fast(HT_csr, kz, kz2, profile_2d, kpterms_2d, &
-        cfg, ws, N, Ntot, gmode_dir)
+        cfg, ws, N, Ntot, gmode_dir, momentum)
 
       type(csr_matrix), intent(inout)         :: HT_csr
       real(kind=dp), intent(in)               :: kz, kz2
@@ -227,6 +299,7 @@ module hamiltonian_wire
       type(simulation_config), intent(in)     :: cfg
       type(wire_workspace), intent(inout)     :: ws
       integer, intent(in)                     :: N, Ntot, gmode_dir
+      real(dp), intent(in), optional :: momentum(:)
 
       integer :: coo_idx, coo_capacity
 
@@ -251,16 +324,12 @@ module hamiltonian_wire
         ! ==================================================================
         ! Build kp-term CSR matrices via fast path
         ! ==================================================================
-        call build_kp_term_Q(kz2, kpterms_2d, blk_Q, ws)
-        call build_kp_term_T(kz2, kpterms_2d, blk_T, ws)
-        call build_kp_term_S(kz, kpterms_2d, blk_S, ws)
-        call build_kp_term_SC(kz, kpterms_2d, blk_SC, ws)
+        call build_longitudinal_blocks(kz, kz2, kpterms_2d, blk_Q, blk_T, blk_A, &
+          blk_PZ, blk_S, blk_SC, momentum, ws)
         call build_kp_term_R(kpterms_2d, blk_R, ws)
         call build_kp_term_RC(kpterms_2d, blk_RC, ws)
-        call build_kp_term_PZ(kz, kpterms_2d, blk_PZ, ws)
         call build_kp_term_PP(kz, kpterms_2d, blk_PP, ws)
         call build_kp_term_PM(kz, kpterms_2d, blk_PM, ws)
-        call build_kp_term_A(kz2, kpterms_2d, blk_A, ws)
       end if
 
       ! ==================================================================
@@ -324,7 +393,7 @@ module hamiltonian_wire
 
     end subroutine zb8_generalized_fast
     subroutine zb8_generalized_slow(HT_csr, kz, kz2, profile_2d, kpterms_2d, &
-        cfg, coo_cache, ws, N, Ntot, gmode_dir)
+        cfg, coo_cache, ws, N, Ntot, gmode_dir, momentum)
 
       type(csr_matrix), intent(inout)         :: HT_csr
       real(kind=dp), intent(in)               :: kz, kz2
@@ -334,6 +403,7 @@ module hamiltonian_wire
       type(wire_coo_cache), intent(inout), optional :: coo_cache
       type(wire_workspace), intent(inout), optional :: ws
       integer, intent(in)                     :: N, Ntot, gmode_dir
+      real(dp), intent(in), optional :: momentum(:)
 
       ! CSR work matrices for the kp terms
       type(csr_matrix) :: blk_Q, blk_T, blk_S, blk_SC
@@ -359,16 +429,12 @@ module hamiltonian_wire
         ! ==================================================================
         ! Build kp-term CSR matrices (size N x N each)
         ! ==================================================================
-        call build_kp_term_Q(kz2, kpterms_2d, blk_Q)
-        call build_kp_term_T(kz2, kpterms_2d, blk_T)
-        call build_kp_term_S(kz, kpterms_2d, blk_S)
-        call build_kp_term_SC(kz, kpterms_2d, blk_SC)
+        call build_longitudinal_blocks(kz, kz2, kpterms_2d, blk_Q, blk_T, blk_A, &
+          blk_PZ, blk_S, blk_SC, momentum)
         call build_kp_term_R(kpterms_2d, blk_R)
         call build_kp_term_RC(kpterms_2d, blk_RC)
-        call build_kp_term_PZ(kz, kpterms_2d, blk_PZ)
         call build_kp_term_PP(kz, kpterms_2d, blk_PP)
         call build_kp_term_PM(kz, kpterms_2d, blk_PM)
-        call build_kp_term_A(kz2, kpterms_2d, blk_A)
       end if
 
       ! ==================================================================

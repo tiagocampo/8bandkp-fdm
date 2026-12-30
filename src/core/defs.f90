@@ -1260,12 +1260,8 @@ module definitions
           error stop 'validate_semantic: BdG requires QW or wire confinement, got ''' // &
             trim(cfg%confinement) // ''''
         end if
-        ! U8-followup: BdG requires Bx (Peierls orbital coupling).
-        ! add_peierls_coo (magnetic_field.f90:107-108) silently early-returns
-        ! when abs(Bx) < 1e-12_dp. By Peierls path is NOT implemented
-        ! (build_bdg_hamiltonian_1d gates on B_vec(1) only). Reject configs
-        ! where Bx=0 AND (By or Bz is nonzero) — these would silently disable
-        ! orbital coupling. Code review P2 (PR40 inline).
+        ! Only Bx supplies the wire orbital shift. Keep rejecting isolated
+        ! By or Bz here until their orbital coupling is implemented.
         if (abs(cfg%bdg%B_vec(1)) < 1.0e-12_dp .and. &
             (abs(cfg%bdg%B_vec(2)) > 1.0e-12_dp .or. &
              abs(cfg%bdg%B_vec(3)) > 1.0e-12_dp)) then

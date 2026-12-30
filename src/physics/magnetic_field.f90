@@ -1,13 +1,13 @@
 module magnetic_field
 
-  use definitions, only: dp, e, hbar, mu_B, spatial_grid
-  use sparse_matrices
+  use definitions, only: dp, hbar, mu_B, spatial_grid
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   use spin_matrices_8band, only: get_spin_matrices_8band
   implicit none
   private
 
   public :: compute_zeeman_block_8band
-  public :: add_peierls_coo, compute_zeeman_vz, compute_gauge_shifts
+  public :: wire_kinetic_momentum, compute_zeeman_vz, compute_gauge_shifts
   public :: zeeman_entry, get_zeeman_table, init_zeeman_cache
 
   ! 8x8 spin matrices in zinc-blende basis (HH↑,LH↑,LH↓,HH↓,SO↑,SO↓,CB↓,CB↑)
@@ -88,122 +88,40 @@ contains
     dummy = get_zeeman_table()
   end subroutine init_zeeman_cache
 
-  subroutine add_peierls_coo(coo_vals, coo_row, coo_col, nnz_offset, &
-                              grid, B_vec, row_min, row_max, col_min, col_max)
-    ! Peierls substitution: k -> k - eA/hbar
-    ! For Landau gauge A = (0, 0, Bx*y):
-    !   kz -> kz - e*Bx*y/hbar  (phase factor e^(ieA.z/hbar))
-    ! Only affects off-diagonal entries (hopping terms between sites).
-    !
-    ! NOTE: For multi-column wires (nx > 1) with Bx != 0, this applies
-    ! phases to transverse y-direction hops which have zero z-displacement
-    ! in this gauge. The correct approach is a position-dependent kz shift
-    ! in Hamiltonian assembly. Single-column wires (nx = 1) are unaffected
-    ! since y_i = y_j for all entries.
-    !
-    ! Operates on the main complex COO array so that full complex phase
-    ! factors are preserved (unlike the old version which discarded the
-    ! imaginary part by storing into a real array).
-    !
-    ! Optional row/column range filters (row_min, row_max, col_min, col_max)
-    ! restrict the application to entries with coo_row(idx) in
-    ! [row_min, row_max] AND coo_col(idx) in [col_min, col_max] (1-based,
-    ! inclusive). Used by the BdG wire builder to apply Peierls symmetrically
-    ! to the (1,1) and (2,2) blocks: electron block at rows/cols 1..8N,
-    ! hole block at rows/cols 8N+1..16N. Class-D PHS requires the hole
-    ! block to carry Peierls with NEGATED sign (-B_vec) so that
-    ! time-reversal flips B -> -B.
-    complex(kind=dp), intent(inout), contiguous :: coo_vals(:)
-    integer, intent(in), contiguous :: coo_row(:), coo_col(:)
-    integer, intent(in) :: nnz_offset
+  ! Electron charge -e, plane wave exp(+ikz), A = (0,0,Bx*(y-y0)).
+  ! A real uniform pairing phase fixes the gauge origin. Use the midpoint
+  ! of the computational cross section, including masked cells. This does
+  ! not solve the current distribution of an asymmetric superconductor.
+  subroutine wire_kinetic_momentum(grid, kz, bx, momentum)
     type(spatial_grid), intent(in) :: grid
-    real(kind=dp), intent(in) :: B_vec(3)
-    integer, intent(in), optional :: row_min, row_max, col_min, col_max
+    real(dp), intent(in) :: kz, bx
+    real(dp), intent(out) :: momentum(grid%npoints())
+    real(dp) :: center
+    integer :: j
 
-    real(kind=dp) :: Bx, phase, y_i, y_j, dy_m, hbar_J
-    integer :: idx, ngrid
-    integer :: r_min, r_max, c_min, c_max
-    complex(kind=dp) :: exp_phase
-
-    Bx = B_vec(1)
-
-    ! Return early if no magnetic field in x-direction
-    if (abs(Bx) < 1e-12_dp) return
-
-    ngrid = grid%npoints()
-
-    ! Convert dy from Angstrom to meters for SI units
-    dy_m = grid%dy * 1.0e-10_dp
-
-    ! Convert hbar from eV*s to J*s: hbar_J = hbar_eV * e_C
-    ! This gives hbar in J*s for proper SI unit handling
-    hbar_J = hbar * e
-
-    ! Row/column range filter: default (no filter) = apply to all entries.
-    ! When provided, restrict to coo_row in [row_min, row_max] AND
-    ! coo_col in [col_min, col_max] (inclusive).
-    if (present(row_min)) then
-      r_min = row_min
+    if (grid%nx < 1 .or. grid%ny < 1) error stop 'wire orbital coupling: invalid grid'
+    if (allocated(grid%coords)) then
+      if (size(grid%coords,1) < 2 .or. size(grid%coords,2) /= size(momentum)) &
+        error stop 'wire orbital coupling: invalid coordinates'
+      momentum = grid%coords(2,:)
+    else if (allocated(grid%z)) then
+      ! In wire mode grid%z holds the y axis, with x varying fastest.
+      if (size(grid%z) /= grid%ny) error stop 'wire orbital coupling: invalid y axis'
+      do j = 1, grid%ny
+        momentum((j-1)*grid%nx+1:j*grid%nx) = grid%z(j)
+      end do
     else
-      r_min = 1
+      if (.not. (grid%dy > 0.0_dp)) error stop 'wire orbital coupling: missing y coordinates'
+      do j = 1, grid%ny
+        momentum((j-1)*grid%nx+1:j*grid%nx) = (j-0.5_dp)*grid%dy
+      end do
     end if
-    if (present(row_max)) then
-      r_max = row_max
-    else
-      r_max = huge(0)
-    end if
-    if (present(col_min)) then
-      c_min = col_min
-    else
-      c_min = 1
-    end if
-    if (present(col_max)) then
-      c_max = col_max
-    else
-      c_max = huge(0)
-    end if
-
-    ! Apply Peierls phase to all off-diagonal entries in the row/col range
-    do idx = 1, nnz_offset
-      if (coo_row(idx) < r_min .or. coo_row(idx) > r_max) cycle
-      if (coo_col(idx) < c_min .or. coo_col(idx) > c_max) cycle
-      if (coo_row(idx) /= coo_col(idx)) then
-        block
-          integer :: flat_i, flat_j, iy_i, iy_j
-
-          ! Band-major basis: grid_pt = mod(row-1, ngrid) + 1
-          flat_i = mod(coo_row(idx) - 1, ngrid) + 1
-          flat_j = mod(coo_col(idx) - 1, ngrid) + 1
-
-          ! Extract y-coordinate for each site. In 2D wire mode, coords(2,:)
-          ! contains the y-coordinate for every flat spatial site. If coords
-          ! is unavailable, grid%z has length ny, so convert flat site -> iy.
-          if (grid%ndim == 2 .and. allocated(grid%coords)) then
-            y_i = grid%coords(2, flat_i) * 1.0e-10_dp
-            y_j = grid%coords(2, flat_j) * 1.0e-10_dp
-          else
-            iy_i = (flat_i - 1) / grid%nx + 1
-            iy_j = (flat_j - 1) / grid%nx + 1
-            y_i = grid%z(iy_i) * 1.0e-10_dp
-            y_j = grid%z(iy_j) * 1.0e-10_dp
-          end if
-        end block
-
-        ! Peierls phase: phi = e * Bx * (y_i - y_j) * dz / hbar
-        ! Using SI units: e in C, B in T, y and dz in m, hbar in J*s
-        phase = e * Bx * (y_i - y_j) * dy_m / hbar_J
-
-        ! Phase factor: exp(-i * phase) [verified 2026-07-01 per ADR 0008 §3].
-        ! For class-D PHS, -conjg(H0(-k)) applies this Peierls to the hole block
-        ! with sign-flipped phase (exp(+i*phase)). Any subsequent add_peierls_coo
-        ! call on the hole block would double-count the phase — see Task 1.10.
-        exp_phase = cmplx(cos(phase), -sin(phase), kind=dp)
-
-        ! Multiply the off-diagonal entry by the full complex phase factor
-        coo_vals(idx) = coo_vals(idx) * exp_phase
-      end if
-    end do
-  end subroutine add_peierls_coo
+    if (.not. all(ieee_is_finite(momentum))) error stop 'wire orbital coupling: nonfinite y'
+    center = 0.5_dp*(minval(momentum)+maxval(momentum))
+    ! With hbar in eV s the charge cancels. Convert both lengths from Angstrom.
+    momentum = kz + (bx*1.0e-20_dp/hbar)*(momentum-center)
+    if (.not. all(ieee_is_finite(momentum))) error stop 'wire orbital coupling: nonfinite momentum'
+  end subroutine wire_kinetic_momentum
 
   pure subroutine compute_gauge_shifts(x_grid, B_vec, ky, kz, Pi_y, Pi_z)
     ! Landau gauge A = (0, Bz*x, -By*x) for B = (Bx, By, Bz).

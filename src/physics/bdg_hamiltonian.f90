@@ -45,7 +45,7 @@ module bdg_hamiltonian
   use sparse_matrices
   use hamiltonian_wire, only: ZB8bandGeneralized, wire_workspace, wire_workspace_free
   use hamiltonianConstructor, only: ZB8bandQW
-  use magnetic_field, only: add_peierls_coo, compute_zeeman_block_8band
+  use magnetic_field, only: compute_zeeman_block_8band
 
   implicit none
 
@@ -150,6 +150,7 @@ contains
     integer :: i, kk, row, col, global_row, global_col, hole_nnz
     real(kind=dp) :: g_f
     complex(dp) :: Z_opt(8,8), Z_cfg(8,8), Z_delta(8,8)
+    real(dp) :: orbital_bx
     logical :: add_optional_zeeman
 
     ! --- Guard: delta_0 must be positive and finite ---
@@ -159,17 +160,12 @@ contains
       error stop 'bdg_hamiltonian: delta_0 must be positive and finite'
     end if
 
-    ! --- Build H0 (8N x 8N wire Hamiltonian) at +kz (electron block) ---
-    call ZB8bandGeneralized(H0, kz, profile_2d, kpterms_2d, cfg, ws=ws)
-
-    ! --- Build H0(-kz) (canonical hole block, ADR 0007) ---
-    ! The wire builder must evaluate H0 at -kz to populate the hole block
-    ! via the canonical -conjg(H0(-k)) form. ZB8bandGeneralized is k-dependent
-    ! via its kz argument; passing -kz builds the time-reversed normal
-    ! Hamiltonian. Note: Peierls phase symmetry H0(+k,B) = H0(-k,-B) means
-    ! that for Bx-driven Peierls the hole block at -kz needs the conjugate
-    ! of the B-altered H0 at +kz -- which the wrapper's conjg() delivers.
-    call ZB8bandGeneralized(H0_minus_k_csr, -kz, profile_2d, kpterms_2d, cfg, ws=ws)
+    ! Both normal blocks see the same applied field. The hole transform
+    ! -conjg(H0(-kz,B)) accounts for the opposite charge exactly once.
+    orbital_bx = cfg%bdg%B_vec(1)
+    if (present(B_vec)) orbital_bx = B_vec(1)
+    call ZB8bandGeneralized(H0, kz, profile_2d, kpterms_2d, cfg, ws=ws, orbital_bx=orbital_bx)
+    call ZB8bandGeneralized(H0_minus_k_csr, -kz, profile_2d, kpterms_2d, cfg, ws=ws, orbital_bx=orbital_bx)
 
     ! Validate H0 after build
     if (H0%nrows == 0 .or. H0%nnz == 0) then
@@ -193,20 +189,6 @@ contains
     ! Use H0_minus_k_csr%nnz for the COO capacity estimate: the wrapper's
     ! -conjg transform preserves the sparsity pattern exactly, so the hole
     ! block nnz matches H0_minus_k_csr%nnz to FP precision.
-    !
-    ! NOTE on Peierls phase: the QW builder's hole block is
-    !   H_hole = -conjg(H_h)  where H_h = ZB8bandQW(-k) (with Peierls applied
-    !   internally via cfg-driven Zeeman/Peierls insertion in ZB8bandQW).
-    ! For byte-identical hole blocks across both builders (per ADR 0007 Layer D),
-    ! the wire builder's hole block is derived from H0(-k) via the canonical
-    ! -conjg(H0(-k)) wrapper. For class-D PHS to hold at generic k with
-    ! Peierls, the hole block must carry Peierls phases with NEGATED sign
-    ! relative to the electron block (Peierls is a position-dependent phase
-    ! that does NOT flip under k -> -k; time-reversal flips B -> -B, so the
-    ! hole block needs -B_vec). The wire builder applies Peierls to BOTH
-    ! blocks (electron with +B, hole with -B), which preserves class-D PHS
-    ! C H(k) C^{-1} = -H(-k) at generic k with Peierls. ADR 0007 Issue 03
-    ! fix3.
     hole_nnz = H0_minus_k_csr%nnz
     allocate(H0_minus_k(H0%nrows, H0%nrows))
     H0_minus_k = cmplx(0.0_dp, 0.0_dp, kind=dp)
@@ -253,24 +235,6 @@ contains
         coo_vals_bdg(coo_idx) = H0%values(kk)
       end do
     end do
-
-    ! ==================================================================
-    ! Add Peierls phase correction to electron block (1,1)
-    ! Peierls phase modifies existing off-diagonal entries in-place.
-    ! Zeeman is already added by ZB8bandGeneralized (insert_zeeman_coo
-    ! when cfg%bdg%enabled), so we must not add it again here.
-    !
-    ! The hole block is added LATER in this routine, so the symmetric
-    ! Peierls call for the hole block is deferred to the end (after
-    ! the hole block is populated). Both calls share the B_vec check
-    ! and the row/col filter convention below.
-    ! ==================================================================
-    if (present(B_vec)) then
-      if (abs(B_vec(1)) > 1.0e-12_dp) then
-        call add_peierls_coo(coo_vals_bdg, coo_row_bdg, coo_col_bdg, &
-                              coo_idx, cfg%grid, B_vec)
-      end if
-    end if
 
     add_optional_zeeman = .false.
     Z_delta = 0.0_dp
@@ -388,31 +352,6 @@ contains
     end if
 
     ! ==================================================================
-    ! Class-D PHS symmetric Peierls (Issue 03 fix3) -- HOLE BLOCK.
-    !
-    ! KEPT (NOT removed per Task 1.10): the symmetric add_peierls_coo(-B)
-    ! IS required to make test_bdg_phs pass. The "double-count" claim in
-    ! ADR 0008 §3 was wrong: H_h_dense (the hole-block H0 at -kz) does NOT
-    ! carry the Peierls(+B) phase in its off-diagonal k-p terms, so the
-    ! -conjg() does not yield Peierls(-B). The explicit add_peierls_coo(-B)
-    ! is the correct way to apply the symmetric class-D phase.
-    !
-    ! Investigation 2026-07-01: removing the call gives rel_resid ~ 8.9e-5
-    ! in test_bdg_phs (failing the identity check). Documentation note in
-    ! the test verifies the original Issue 03 fix3 rationale stands.
-    ! ==================================================================
-    if (present(B_vec)) then
-      if (abs(B_vec(1)) > 1.0e-12_dp) then
-        call add_peierls_coo(coo_vals_bdg, coo_row_bdg, coo_col_bdg, &
-                              coo_idx, cfg%grid, -B_vec, &
-                              row_min = 8 * N + 1, &
-                              row_max = 16 * N, &
-                              col_min = 8 * N + 1, &
-                              col_max = 16 * N)
-      end if
-    end if
-
-    ! ==================================================================
     ! Build the final CSR matrix from COO
     ! ==================================================================
     call csr_build_from_coo(H_bdg_csr, Ntot, Ntot, coo_idx, &
@@ -436,7 +375,7 @@ contains
   !
   ! Strategy: per-slice, build the CSR via the existing wire builder (bit-exact
   ! reuse of ZB8bandGeneralized + canonical -conjg(H0(-k)) hole block +
-  ! symmetric class-D Peierls +/-B), then csr_to_dense_work into the stack
+  ! longitudinal orbital shift), then csr_to_dense_work into the stack
   ! slice and free the per-slice CSR. A fresh wire_workspace per slice avoids
   ! cross-slice cache contamination (matches the test pattern at
   ! tests/unit/test_bdg_hamiltonian.pf:394-437).
@@ -445,7 +384,7 @@ contains
   ! bit-for-bit identical to csr_to_dense_work applied to the CSR emitted by
   ! build_bdg_hamiltonian_1d at the same kz. Pinned by
   ! test_bloch_n1_matches_fixed_kz in tests/unit/test_bdg_hamiltonian_bloch.pf.
-  ! The test cross-checks BOTH the no-B and Bx-only paths so the Peierls
+  ! The test cross-checks BOTH the no-B and Bx-only paths so the orbital
   ! branch is also parity-pinned (not just the Hermitian-block path).
   !
   ! Bx-only Peierls gate: defense-in-depth mirror of the SSOT at
@@ -515,7 +454,7 @@ contains
     ! --- Per-slice build: fresh wire_workspace avoids cross-slice cache
     ! contamination (matches the test_bdg_wire_optional_bvec pattern at
     ! test_bdg_hamiltonian.pf:394). Each slice reuses the canonical
-    ! -conjg(H0(-k)) hole block + symmetric +/-B Peierls via the existing
+    ! -conjg(H0(-k)) hole block + longitudinal orbital shift via the existing
     ! wire builder, then converts CSR -> dense for the stack slice.
     do i = 1, n_k
       ! Default-initialise ws_slice: type-bound finalizer handles cleanup

@@ -3,7 +3,7 @@
 This review covers tests 148 and 161 at `e966375`. Neither establishes a
 Majorana phase. The controls below leave the acceptance criteria unchanged.
 
-## What the field estimates measure
+## What the field estimates measure (baseline 905686d)
 
 The [fixtures](../../tests/regression/configs/) use B along x, fixed pairing
 and a single momentum at zero. Energies in this table are in meV.
@@ -38,7 +38,7 @@ requires a shared interior minimum. Its 5, 5.5 and 6 T map admits only
 5.5 T. FEAST and full ZHEEV instead resolve distinct sampled minima at
 5.25 and 5.75 T on the finer grid. Both use the same Hamiltonian.
 
-## Orbital check
+## Orbital check at 905686d
 
 In `src/apps/main_topology.f90`, the spectral, wire and fixed-kz sweep
 paths pass B to `build_bdg_hamiltonian_1d`. At nonzero Bx it applies
@@ -66,16 +66,36 @@ was its opposite. Reversing B reversed both phases. Zero field gave zero.
 The transverse probe did not execute a longitudinal loop. The mismatch
 does not quantify the gap error with fixed pairing.
 
+## Corrected wire coupling
+
+For exp(+ikz) and electron charge −e, use A_z = Bx (y − y₀) and
+K = kz + 2π e Bx (y − y₀) 10⁻²⁰ / h in Å⁻¹ (tesla, Å, SI e and h).
+The midpoint y₀ of the grid extent sets the zero of A for fixed, real
+pairing in a symmetric section. An asymmetric contact may require a
+different phase profile. Changing the origin of A alone with fixed
+pairing can change the spectrum. Only Bx has orbital coupling here.
+
+`ZB8bandGeneralized` substitutes local K² in Q, T and A and K in PZ.
+S uses the anticommutator of K with the material-weighted derivative,
+multiplying each entry by (Kᵢ + Kⱼ)/2. The hole block is −H₀(−kz,B)*.
+There is no additional transverse link phase.
+
+At g = 0, `test_bdg_phs.pf` reconstructs the zero-field polynomial from
+three momenta and checks both sectors at ±5.6 T and zero in GaAs and
+across a GaAs/InAs interface. The largest absolute error was below
+5.34e−11 eV. The previous uniform GaAs implementation missed the Kane
+term by 3.64 meV. Full ZHEEV at kz = 0 now gives a gap of 65.633 µeV
+at 5.6 T, μ = 649.2 meV, versus 97.292 µeV previously. On the same
+five-field grid, the sampled minima remain at 5.25 and 5.75 T
+(58.264 and 5.735 µeV, respectively). Neither establishes a transition.
+
 ## Discriminating checks
 
 1. Compare the wire curve and map at identical μ = 649.2 meV using the
    [existing five-field control](../../tests/regression/wire_bdg_gap_reference.md).
    Retain both offset slices and the well as separate controls.
-2. Test the normal orbital coupling at g = 0 against a scalar dispersion
-   with the longitudinal momentum shifted by e Bx y / ℏ in magnitude.
-   Check both signs of kz and B before modifying the Hamiltonian.
-3. Test 148 samples only kz = 0 at 5.6 T. Broadening of 100 µeV merges
-   the pair at ±48.646 µeV into a central peak. A single cross section
+2. Test 148 samples only kz = 0 at 5.6 T. Broadening of 100 µeV merges
+   the baseline pair at ±48.646 µeV into a central peak. A single cross section
    cannot measure end localization. [Lee et al., Fig. 2](https://arxiv.org/pdf/1302.2611)
    observed a trivial Andreev crossing in a different device. Require a
    bulk gap across momenta, a full class-D invariant at both invariant

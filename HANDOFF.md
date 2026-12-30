@@ -6,7 +6,24 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Wire projection review · 30 December 2026
+## Wire Bx correction · 30 December 2026
+
+The [orbital control](docs/reference/bdg-field-controls.md) failed at g = 0
+on 905686d. The wire now uses a local longitudinal kinetic momentum in
+both sectors. Only Bx has orbital coupling. The fixed pairing phase assumes
+a symmetric section. In the isolated orbital build five unit suites passed.
+The extended PHS suite also passed directly (10 tests, GaAs and GaAs/InAs).
+Test 148 remains inconclusive despite valid spectral artifacts.
+
+Keep the projection ledger below separate. Its field-dependent wire results
+precede this model change. At 5 T the full-spectrum gaps for test 151 are
+now 287.283 and 685.740 µeV versus 224.050 and 622.690 µeV in the fixture.
+Recheck all ten points before considering a reference update. Tests 284,
+287, 291, 293 and 294 compare against frozen LDOS values at Bx = 0.005 T.
+Revalidate with independent LU on newly exported blocks. Preserve the old
+references and tolerances until these comparisons have been reviewed.
+
+## Wire projection review · pre-correction baseline
 
 **Release on hold.** The new RelWithDebInfo build passed all six
 application baselines and CTest 177 and 185. The previous binary failed

@@ -226,7 +226,7 @@ $$
 
 where $m^* = 0.026 m_0$ for InAs.
 
-**Verification:** At $B = 5$ T (InAs, CB edge = 417 meV):
+**Parabolic estimate:** At $B = 5$ T (InAs, CB edge = 417 meV):
 - $\hbar\omega_c = 22.26$ meV
 - $E_0 = 428.13$ meV (fundamental Landau level; offset $\text{CB}_\text{edge} + 11.13$ meV)
 - $E_1 = 450.40$ meV (first excited; offset $\text{CB}_\text{edge} + 33.40$ meV)
@@ -692,7 +692,7 @@ $$
 with m* = 0.026 m_e for InAs. The cyclotron energy is:
 
 $$
-\hbar\omega_c = \frac{e\hbar B}{m^*} = \frac{5.788\times 10^{-5}\,\text{eV/T} \times 5\,\text{T}}{0.026} = 22.26\,\text{meV}
+\hbar\omega_c = \frac{e\hbar B}{m^*} = \frac{1.1577\times 10^{-4}\,\text{eV/T} \times 5\,\text{T}}{0.026} = 22.26\,\text{meV}
 $$
 
 **ASCII Comparison Table:**
@@ -707,23 +707,12 @@ hbar*omega_c = 22.26 meV
 Expected E_0 (n=0): 11.13 meV
 Expected E_1 (n=1): 33.40 meV
 ======================================================================
-
-Status: PENDING
-
-Reason: Peierls substitution not yet integrated into bulk Hamiltonian
-        The computed E_0 = 0.417 meV (no Landau quantization yet)
-        Requires: add_peierls_coo call in ZB8bandBulk (confinement = "bulk")
 ```
 
-**Analysis:**
-- The Landau level regression test requires Peierls substitution integration
-- The `add_peierls_coo` function exists in magnetic_field.f90 but is not called
-  from ZB8bandBulk (confinement = "bulk" mode)
-- Expected values from analytical formula: E_0 = 11.13 meV, E_1 = 33.40 meV
-- Current computed: E_0 = 0.417 meV (no Landau quantization)
-
-**Required work:** Call `add_peierls_coo` from ZB8bandBulk in hamiltonianConstructor.f90
-to apply Peierls phase factors to the bulk Hamiltonian for Landau level quantization.
+These are parabolic-band estimates relative to the conduction edge.
+For the multiband calculation see [the bulk Landau regression](../../tests/integration/test_landau_bulk.sh)
+with `confinement = "landau"`. The [wire Bx coupling](../reference/bdg-field-controls.md)
+uses a different geometry and cannot substitute for bulk Landau quantization.
 
 ### 13.12.3 Benchmark Summary
 
