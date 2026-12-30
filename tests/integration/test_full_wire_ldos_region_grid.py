@@ -22,8 +22,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert data[0]==[3.,400.,100.,.2,.0001,2.]
     for row,bounds in zip(data[1:4],[(1,2),(2,2),(2,3)]):
         assert row==[*bounds,*(100*x for x in bounds),bounds[1]-bounds[0]+1]
-    expected=[[.00005,.68524798976354484,.84367566374542546,.68524798976204004],
-              [0.,.68518500334768418,.84359430572346728,.68518500334618948]]
+    # Direct LU region means in eV⁻¹ (see HANDOFF.md for the full-Nambu reference).
+    expected = [
+        [.00005, 0.68524798917252583, 0.84367566301726815, 0.68524798917252039],
+        [0., 0.68518500275683292, 0.84359430499551857, 0.68518500275681726],
+    ]
     for actual,reference in zip(data[4:6],expected):
         assert len(actual)==4 and all(math.isfinite(x) and abs(x-y)<1e-10 for x,y in zip(actual,reference)), (
             f"LDOS grid mismatch (absolute tolerance 1e-10)\n"

@@ -23,10 +23,10 @@ without a completion marker, exit record or JUnit. The cause is unknown.
 Test 178 has no final certificate. Preserve the five completed runs and
 establish a durable execution path before retrying the missing calculation.
 
-The latest results from the projection build show 305 passes in 309
+The latest results from the projection build show 307 passes in 309
 distinct CTest cases. Only 178 lacks a result among 310 registered tests.
-This combines 324 observations across batches in one build tree,
-including 15 repeats. A clean checkout run is still pending.
+This combines 327 observations across batches in one build tree,
+including 18 repeats. A clean checkout run is still pending.
 
 Of 71 tests labeled regression, only Lecture 13 (161) failed. The QW and
 two wire estimates were 3.9, 5.5 and 5.5 T. Their 1.6 T spread exceeds
@@ -37,17 +37,21 @@ through CTest after two timeouts at 600 s. Sharing the existing 900 s
 budget between the flat-band and SC stages allowed 62 iterations
 (|dPhi| = 5.32e-9 V). Test 243 passed the deadline and timeout checks.
 
-Regional LDOS checks 287 and 294 remain failed. Direct LU on the
-current three-cell blocks at 0 and 50 µeV (η = 100 µeV) agreed with
-all six full-Nambu region means from 291 within 2.70e-14 eV⁻¹.
-The maximum absolute solve residual was 7.72e-14. LU shares the
-block builder but solves the full system independently of recursion.
+Regional LDOS checks 287 and 294 passed in 38.14 and 70.28 s with
+direct LU references and the original absolute tolerance of 1e-10.
+The Python values in `2da6bdf` differ from LU by 5.89e-10 to
+7.28e-10 eV⁻¹. Before replacement, 287 and 294 reproduced the
+corresponding values from 291 within 2.70e-14 eV⁻¹ of LU.
 
-The Python references differ from LU by 5.89e-10 to 7.28e-10 eV⁻¹.
-Test 287 reproduced the zero-energy values from 291. The 294 retest
-captured both grid rows and matched 291 exactly in all six values.
-The Python references failed the 1e-10 tolerance. Obtain approval
-before replacing them with the direct LU values and rerunning both tests.
+To reproduce the full-Nambu reference, load
+`tests/regression/configs/wire_inas_bdg_schur_export.toml` and call
+`build_full_wire_blocks(cfg, .2_dp, 100._dp, A, T, status)`. Assemble
+three 1936-channel cells with A on the diagonal, T above and T† below.
+Solve `((E + iη)I − H)G = I` with ZGETRF/ZGETRS at 0 and 50 µeV
+(η = 100 µeV). For each cell j take −Im Tr(Gⱼⱼ)/π over all channels,
+then average over cells 1–2, 2 and 2–3 respectively. The maximum
+absolute residual entry was 7.72e-14. This checks recursion
+independently but shares the block builder.
 
 The coverage matrix reports ten required gaps. Test 224 exercises
 GaAs/AlAs. Its four GaAs/AlGaAs credits were incorrect. The potential
