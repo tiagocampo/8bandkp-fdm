@@ -1,4 +1,4 @@
-# Release handoff · 29 December 2026
+# Release handoff · 30 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -6,7 +6,7 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
-## Wire projection review · 29 December 2026
+## Wire projection review · 30 December 2026
 
 **Release on hold.** The new RelWithDebInfo build passed all six
 application baselines and CTest 177 and 185. The previous binary failed
@@ -23,11 +23,15 @@ without a completion marker, exit record or JUnit. The cause is unknown.
 Test 178 has no final certificate. Preserve the five completed runs and
 establish a durable execution path before retrying the missing calculation.
 
-The projection build has 142 passes in 145 distinct CTest cases.
-The previous review recorded 85 passes in 86 cases. The Schur batch
-added 17 passes in 19 cases and all 40 application tests (90–129) passed.
-Of 310 registered tests, 165 still lack a JUnit result, including 178.
-The count excludes 12 repeat observations and all other builds.
+The projection batches have 304 passes in 309 distinct CTest cases,
+up from 142 in 145. Only 178 lacks a result among 310 registered tests.
+This combines 321 observations across batches in one build tree,
+including 12 repeats with unchanged outcomes. It is not a clean checkout
+run. All 44 tests in the last batch (46–89) passed.
+
+Of 71 tests labeled regression, only Lecture 13 (161) failed. The QW and
+two wire estimates were 3.9, 5.5 and 5.5 T. Their 1.6 T spread exceeds
+the 1 T limit. Both 148 and 161 lack evidence for a Majorana certificate.
 
 The self-consistent benchmark (224) timed out twice at 600 seconds. The
 retry captured |dPhi| = 2.6262e-7 at iteration 56, above the 1e-8 target.
@@ -41,8 +45,13 @@ solver. Run direct LU on the current blocks at 0 and 50 µeV, recording
 commands, hashes and residuals. Keep the 1e-10 tolerance and obtain
 approval before changing references.
 
-Next check pending wire and topology regressions starting at 130.
-Tests 148 and 161 still lack physical evidence for a Majorana claim.
+The coverage matrix failed with ten required gaps. Test 224 accounts
+for four and 148 for three. Three lack a registered check for the
+specified geometry and material. These cover the GaAs hexagonal wire
+ground state, QW Rashba phase and InAsW QW Majorana number.
+
+Next validate a GaAs hexagon with actual cut cells and an independent
+ground-state reference. Keep the interior-box control (134) separate.
 
 ## Candidate review at `14aa30f` · 27 December 2026
 
