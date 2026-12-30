@@ -32,6 +32,14 @@ Of 71 tests labeled regression, only Lecture 13 (161) failed. The QW and
 two wire estimates were 3.9, 5.5 and 5.5 T. Their 1.6 T spread exceeds
 the 1 T limit. Both 148 and 161 lack evidence for a Majorana certificate.
 
+The Lecture 13 wire map can return only 5.5 T. Its three fields are
+5, 5.5 and 6 T and both chemical potentials must have a unique interior
+minimum. Even without the 1D curve, this forces a spread of at least
+1.6 T against the observed QW minimum. The empty FEAST window at μ = 0
+is a separate rejection control. Sample 5.25 and 5.75 T at both wire
+potentials to check whether the coarse grid hides distinct minima.
+Keep the original gate and the separate spectral evidence requirement.
+
 The self-consistent benchmark (224) passed all five checks in 661.48 s
 through CTest after two timeouts at 600 s. Sharing the existing 900 s
 budget between the flat-band and SC stages allowed 62 iterations
