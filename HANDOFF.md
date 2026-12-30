@@ -55,9 +55,11 @@ as the cause of the split minima.
 
 Keep 161 open. The QW and 1D wire zero-field gaps divided by their
 respective Zeeman slopes predict field scales about 1.59 T apart.
-Review the physical basis for applying a single 1 T limit across
-these fixtures before further sweeps. Section 13.5 still requires
-independent evidence for a Majorana certificate.
+The [field and orbital controls](docs/reference/bdg-field-controls.md)
+trace the 1 T rule to grid resolution and identify a transverse phase
+inconsistent with the declared gauge. Check the normal orbital coupling
+before further field sweeps. The impact on the gaps remains unknown.
+Section 13.5 still requires independent evidence for a Majorana certificate.
 
 The self-consistent benchmark (224) passed all five checks in 661.48 s
 through CTest after two timeouts at 600 s. Sharing the existing 900 s
