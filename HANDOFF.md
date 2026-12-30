@@ -44,11 +44,12 @@ solver. Run direct LU on the current blocks at 0 and 50 µeV, recording
 commands, hashes and residuals. Keep the 1e-10 tolerance and obtain
 approval before changing references.
 
-The coverage matrix still reports six required gaps. Three are InAs
-wire spectra from 148. The others are the GaAs hexagonal wire ground
-state, QW Rashba phase and InAsW QW Majorana number. Audit four more
-cells before claiming coverage. Test 224 uses GaAs/AlAs but its
-annotations credit GaAs/AlGaAs, a separate material in the matrix.
+The coverage matrix reports ten required gaps. Test 224 exercises
+GaAs/AlAs. Its four GaAs/AlGaAs credits were incorrect. The potential
+profile check still runs, but the matrix has no GaAs/AlAs entry for it.
+Test 225 checks the annotations against the rendered input. The other
+six gaps cover three InAs wire spectra from 148, the GaAs hexagonal
+wire ground state, QW Rashba phase and InAsW QW Majorana number.
 
 The 13 × 13 GaAs hexagon has 65 full, 42 cut and 62 empty cells by
 independent geometry checks. The application rejects cut cells before

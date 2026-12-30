@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -157,7 +158,25 @@ def _run_optical_verifier(stack: ExitStack, energy: str) -> subprocess.Completed
     )
 
 
+def _check_sc_benchmark_material() -> None:
+    from coverage_matrix import scan_annotations
+    from verify_sc_benchmark import SC_CONFIG, SC_SECTION
+
+    config = tomllib.loads(SC_CONFIG.format(sc_section=SC_SECTION))
+    barrier, well = config["material"]
+    material = f"{well['name']}/{barrier['name']}"
+    geometry = config["confinement"].upper()
+    claims = {(a["observable"], a["geometry"], a["material"])
+              for a in scan_annotations(str(REPO))
+              if a["file"] == "tests/integration/verify_sc_benchmark.py"}
+    observables = {"charge_neutrality", "fermi_level", "subband_shift"}
+    expected = {(name, geometry, material) for name in observables}
+    if claims != expected:
+        raise AssertionError(f"SC fixture requires {expected}, found {claims}")
+
+
 def main() -> int:
+    _check_sc_benchmark_material()
     with ExitStack() as stack:
         make_result = subprocess.run(
             ["make", "-n", "-f", str(REPO / "Makefile"), "coverage",
