@@ -22,6 +22,7 @@ Usage:
 import os
 import sys
 import tempfile
+import time
 
 import numpy as np
 
@@ -32,6 +33,10 @@ from star_helpers import run_executable_capture, trapz_fn
 # ---------------------------------------------------------------------------
 # Configs
 # ---------------------------------------------------------------------------
+
+# Match verification_sc_benchmark in tests/CMakeLists.txt.
+CTEST_TIMEOUT_SECONDS = 900
+FINALIZATION_SECONDS = 15
 
 SC_CONFIG = (
     'confinement = "qw"\n'
@@ -224,6 +229,7 @@ def run_band_structure(build_dir, config_path, work_dir, timeout):
 
 
 def main():
+    deadline = time.monotonic() + CTEST_TIMEOUT_SECONDS
     if len(sys.argv) < 3:
         print(f"Usage: {sys.argv[0]} <build_dir> <source_dir>")
         sys.exit(1)
@@ -268,7 +274,10 @@ def main():
         with open(cfg_path, 'w') as f:
             f.write(SC_CONFIG.format(sc_section=SC_SECTION))
 
-        output_dir = run_band_structure(build_dir, cfg_path, work, timeout=600)
+        remaining = deadline - time.monotonic() - FINALIZATION_SECONDS
+        if remaining <= 0:
+            sys.exit("FAIL: benchmark budget exhausted before SC calculation")
+        output_dir = run_band_structure(build_dir, cfg_path, work, timeout=remaining)
         print(f"  bandStructure completed (rc=0)")
 
         # Parse all output inside tempdir scope

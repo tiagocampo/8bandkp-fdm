@@ -23,20 +23,19 @@ without a completion marker, exit record or JUnit. The cause is unknown.
 Test 178 has no final certificate. Preserve the five completed runs and
 establish a durable execution path before retrying the missing calculation.
 
-The projection batches have 304 passes in 309 distinct CTest cases,
-up from 142 in 145. Only 178 lacks a result among 310 registered tests.
-This combines 321 observations across batches in one build tree,
-including 12 repeats with unchanged outcomes. It is not a clean checkout
-run. All 44 tests in the last batch (46–89) passed.
+The latest results from the projection build show 305 passes in 309
+distinct CTest cases. Only 178 lacks a result among 310 registered tests.
+This combines 323 observations across batches in one build tree,
+including 14 repeats. A clean checkout run is still pending.
 
 Of 71 tests labeled regression, only Lecture 13 (161) failed. The QW and
 two wire estimates were 3.9, 5.5 and 5.5 T. Their 1.6 T spread exceeds
 the 1 T limit. Both 148 and 161 lack evidence for a Majorana certificate.
 
-The self-consistent benchmark (224) timed out twice at 600 seconds. The
-retry captured |dPhi| = 2.6262e-7 at iteration 56, above the 1e-8 target.
-The diagnostic test (243) passed. Investigate the oscillating residual
-before retrying.
+The self-consistent benchmark (224) passed all five checks in 661.48 s
+through CTest after two timeouts at 600 s. Sharing the existing 900 s
+budget between the flat-band and SC stages allowed 62 iterations
+(|dPhi| = 5.32e-9 V). Test 243 passed the deadline and timeout checks.
 
 Regional LDOS checks 287 and 294 failed. At zero energy, 287 reproduced
 all three values from 291 but missed the Python references by up to
@@ -45,13 +44,17 @@ solver. Run direct LU on the current blocks at 0 and 50 µeV, recording
 commands, hashes and residuals. Keep the 1e-10 tolerance and obtain
 approval before changing references.
 
-The coverage matrix failed with ten required gaps. Test 224 accounts
-for four and 148 for three. Three lack a registered check for the
-specified geometry and material. These cover the GaAs hexagonal wire
-ground state, QW Rashba phase and InAsW QW Majorana number.
+The coverage matrix still reports six required gaps. Three are InAs
+wire spectra from 148. The others are the GaAs hexagonal wire ground
+state, QW Rashba phase and InAsW QW Majorana number. Audit four more
+cells before claiming coverage. Test 224 uses GaAs/AlAs but its
+annotations credit GaAs/AlGaAs, a separate material in the matrix.
 
-Next validate a GaAs hexagon with actual cut cells and an independent
-ground-state reference. Keep the interior-box control (134) separate.
+The 13 × 13 GaAs hexagon has 65 full, 42 cut and 62 empty cells by
+independent geometry checks. The application rejects cut cells before
+solving. Keep this guard until oblique Dirichlet confinement is validated
+against the independent P2 reference. The rectangular control and the
+interior box (134) cannot certify the hexagonal ground state.
 
 ## Candidate review at `14aa30f` · 27 December 2026
 

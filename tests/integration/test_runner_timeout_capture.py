@@ -31,6 +31,29 @@ class TimeoutCapture(unittest.TestCase):
             self.assertTrue(Path(output).is_dir())
             self.assertEqual((root / 'input.toml').read_text(), config.read_text())
 
+    @patch.object(sys, "argv", ["test", "build", "src"])
+    def test_sc_benchmark_shares_deadline_with_flat_band(self):
+        import verify_sc_benchmark as benchmark
+
+        def check_budget(elapsed, expected):
+            with patch("time.monotonic", side_effect=[100, 100 + elapsed]), \
+                    patch.object(benchmark, "parse_eigenvalues_k0", return_value=[0.0] * 9), \
+                    patch.object(benchmark, "run_band_structure",
+                                 side_effect=["output", SystemExit("SC started")]) as run, \
+                    redirect_stdout(StringIO()), self.assertRaises(SystemExit) as stop:
+                benchmark.main()
+            self.assertEqual(run.call_args_list[0].kwargs["timeout"], 300)
+            if expected is None:
+                self.assertEqual(run.call_count, 1)
+                self.assertIn("budget exhausted", str(stop.exception))
+            else:
+                self.assertEqual(str(stop.exception), "SC started")
+                self.assertEqual(run.call_args.kwargs["timeout"], expected)
+
+        for elapsed, expected in [(0.5, 884.5), (300, 585), (885, None), (900, None)]:
+            with self.subTest(elapsed=elapsed):
+                check_budget(elapsed, expected)
+
     def test_sc_benchmark_reports_last_iteration_on_timeout(self):
         import verify_sc_benchmark as benchmark
 
