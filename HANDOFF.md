@@ -36,9 +36,17 @@ The Lecture 13 wire map can return only 5.5 T. Its three fields are
 5, 5.5 and 6 T and both chemical potentials must have a unique interior
 minimum. Even without the 1D curve, this forces a spread of at least
 1.6 T against the observed QW minimum. The empty FEAST window at μ = 0
-is a separate rejection control. Sample 5.25 and 5.75 T at both wire
-potentials to check whether the coarse grid hides distinct minima.
-Keep the original gate and the separate spectral evidence requirement.
+is a separate rejection control.
+
+A diagnostic FEAST sweep at kz = 0 reproduced both 5 T reference gaps
+and the coarse 5.5 T minimum. Adding 5.25 and 5.75 T separated the
+sampled minima. At μ = 0.6491 eV the gap reached 7.119 µeV at 5.25 T.
+At μ = 0.6493 eV it reached 28.102 µeV at 5.75 T. The map verifier
+rejected the refined grid because the minima differ. Both fields exceed
+the QW estimate by more than 1 T. No transition follows from these
+finite gaps. Cross-check the ten gaps with `wire_bdg_gap_reference`
+on the same input before interpreting the field dependence. This
+diagnostic leaves the CTest verdict and spectral requirements unchanged.
 
 The self-consistent benchmark (224) passed all five checks in 661.48 s
 through CTest after two timeouts at 600 s. Sharing the existing 900 s
