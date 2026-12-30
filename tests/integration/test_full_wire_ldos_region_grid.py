@@ -25,7 +25,11 @@ with tempfile.TemporaryDirectory() as directory:
     expected=[[.00005,.68524798976354484,.84367566374542546,.68524798976204004],
               [0.,.68518500334768418,.84359430572346728,.68518500334618948]]
     for actual,reference in zip(data[4:6],expected):
-        assert len(actual)==4 and all(math.isfinite(x) and abs(x-y)<1e-10 for x,y in zip(actual,reference))
+        assert len(actual)==4 and all(math.isfinite(x) and abs(x-y)<1e-10 for x,y in zip(actual,reference)), (
+            f"LDOS grid mismatch (absolute tolerance 1e-10)\n"
+            f"actual [E, left, center, right]: {data[4:6]}\n"
+            f"expected: {expected}\nresidual: {data[6:7]}"
+        )
     assert len(data)==7 and math.isfinite(data[6][0]) and data[6][0]<1e-10
     assert not (work/'regions.dat').exists()
     assert 'full_Nambu_trace_per_eV' in '\n'.join(lines)

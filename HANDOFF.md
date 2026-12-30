@@ -44,9 +44,10 @@ The maximum absolute solve residual was 7.72e-14. LU shares the
 block builder but solves the full system independently of recursion.
 
 The Python references differ from LU by 5.89e-10 to 7.28e-10 eV⁻¹.
-Test 287 reproduced the zero-energy values from 291. Test 294 retained
-no grid values, so capture both rows before attributing its failure.
-Obtain approval before replacing references. Keep the 1e-10 tolerance.
+Test 287 reproduced the zero-energy values from 291. The 294 retest
+captured both grid rows and matched 291 exactly in all six values.
+The Python references failed the 1e-10 tolerance. Obtain approval
+before replacing them with the direct LU values and rerunning both tests.
 
 The coverage matrix reports ten required gaps. Test 224 exercises
 GaAs/AlAs. Its four GaAs/AlGaAs credits were incorrect. The potential
