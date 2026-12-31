@@ -28,11 +28,12 @@ channels. Twice each electron trace matches the full Nambu trace within
 
 All five LDOS tests passed in the orbital build. Tests 287, 291 and 294
 previously failed there. Tests 284 and 293 were first runs in this build.
-A further 50 CTest cases passed in 16.55 s, including Hamiltonian,
-symmetry, magnetic-field and spectral failure checks. Across the orbital
-batches, 60 of 63 distinct cases passed (66 observations, three repeats).
-Tests 148, 151 and 161 still fail. Of 310 registered cases, 247 remain
-unverified in this build. Standalone diagnostics are excluded.
+Two further batches passed all 100 cases. The second covered 35 regressions
+and 15 unit tests in 130.38 s, including wire optics, Landau levels, g factors
+and spectral output. Across the orbital batches, 110 of 113 distinct cases
+passed (116 observations, three repeats). Tests 148, 151 and 161 still fail.
+Of 310 registered cases, 197 remain unverified in this build. Standalone
+diagnostics are excluded.
 
 ### Fixed-kz diagnostic · 31 December 2026
 
