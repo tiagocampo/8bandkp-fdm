@@ -1169,57 +1169,57 @@
         {
           "content_sha256": "b6420d312b3fc048f7fa3c1bb528974dd9c5159026a41b82662b4ee3f83208ec",
           "path": "grid_11_k_001_004.csv",
-          "sha256": "1dda39ca84bc4d60ec59c661c94bf76d8ad906148ae375a62ab5b92164240c9d"
+          "sha256": "7c34d2cf36683628ec6ad7204759e9eef9ce8c39b24442f5ff5d671dcf55d923"
         },
         {
           "content_sha256": "9e69a206c21fd564bc24741e2382417dc1786b1a11bbd9661b29a655b93f5423",
           "path": "grid_11_k_005_008.csv",
-          "sha256": "1592ffd7765c69790c6e3aa6fab32385d3143e23d58bbf25c3dd85115b4a00df"
+          "sha256": "f74c08e028eb0081dee4b284ff46030863e5e46baafb751699de3fa0bdb01b25"
         },
         {
           "content_sha256": "228f3151836e89b57aa16ea83040a65abee5cb35f4f1712ec56e111d032ff5aa",
           "path": "grid_11_k_009_012.csv",
-          "sha256": "21fffba6ffcefcd80157b6f27b9798d070de7c82c7c1f5a25d9a9f10e72355cc"
+          "sha256": "0fd2160137b98806aaa184677c8b6cb5a8380ac6251d3bee49ef317208cc6a73"
         },
         {
           "content_sha256": "41adb672fb488d889c5c0b9396b65f43cee2ad79d28ab7137554cf01c7b44e89",
           "path": "grid_11_k_013_016.csv",
-          "sha256": "cd00fa4415c9b6daba5f132d583ae7b73e73ab55d11473f549f1030cbe778cf2"
+          "sha256": "2e6154cfcb9c39d79dd358de52f35a9f4422ccc2f2d550505efb8e2f419294ca"
         },
         {
           "content_sha256": "9c57c1cf8af387bea3266b9a7925ef4cbee0d0a5e25ef06b97c6ef272730ddad",
           "path": "grid_11_k_017_020.csv",
-          "sha256": "a2a0b4d1cf4244d06d825e6b7c10ed8479f59c22f8388cc97fbd8a17db4c93bd"
+          "sha256": "b33a614f00272f8630c6da8ea05276f1cbfc430fbc7c10c5fe9bc12d5cb0b54a"
         },
         {
           "content_sha256": "cc3ffe051f26cd999130a9f864bb73330ed680804c601b54895be4a9ea163928",
           "path": "grid_11_k_021_024.csv",
-          "sha256": "9cb1d1d6586446156426c1a0e55029f9d54aa395b4fe06244f58acc29414a2ca"
+          "sha256": "faf90d73b38e5a0f744b4e95b9a2476d3ce6ceefa6cb340debda0caf3c2cbd28"
         },
         {
           "content_sha256": "9a4bb50574dfc8ce4c1923a8ff7a4febf8f55db58b382a7c261d389aed80efa7",
           "path": "grid_11_k_025_028.csv",
-          "sha256": "7c2cedbdd01cf21ca1015e416f66b0863855b61a7ff586290c3bec703f6d1791"
+          "sha256": "9ffafd0d27a03183e5065a31b41cfef6ff5a8abe59aaad7f1fc07a500e5b4c49"
         },
         {
           "content_sha256": "013db65a951b55b96f561b3f9b0e4cf5d76ae050d00d0108167d7582ac5fe4f3",
           "path": "grid_11_k_029_032.csv",
-          "sha256": "bf2a08c2254e294eaa751aa2fbf65a113e32dffe3c7daa6d96631960b67d8d9f"
+          "sha256": "90c5426394516e3eac25885ec466001477cbf6926e7a902f89940e8b79db0e78"
         },
         {
           "content_sha256": "35b0642bfc8870adbfcc4e3c0af9997d5549576d4ed49ce881601a1181ffac3e",
           "path": "grid_11_k_033_036.csv",
-          "sha256": "c6dddb3ccdd1b5ffb5aa10c78f053b664b33af740e4d29196e112eaad179e8be"
+          "sha256": "4306ac0f47c39ea716a612f9ccc0f550276b15b6bf79983b6c94b9caf55cd5c8"
         },
         {
           "content_sha256": "79b596172c26910a3e82c9d628e3b9e0f8ee8460395328bff50768240bb4ebb5",
           "path": "grid_11_k_037_040.csv",
-          "sha256": "16d2c469ac2795bc657768191242fca74958b6b98e44725222d5a7546d1ddb96"
+          "sha256": "0086ba44f2f4d4d1648b19cea7012db18823ac4483c0206e921537011af9bc8f"
         },
         {
           "content_sha256": "1fb4d1796023fd4472d4e43128571a645b1867506f4e6f72c9259f65fda30713",
           "path": "grid_11_k_041_041.csv",
-          "sha256": "55ad8387ffb10115215dbd307a7e79f9e468fbc81b2c2fc1a8e24543ef74976d"
+          "sha256": "26ff058bab8bf62e02fd3682fa088d7bc7b6dc46304dda76bc2cab4e34a65b57"
         }
       ],
       "grid_size": 11,
@@ -2341,57 +2341,57 @@
         {
           "content_sha256": "239a0539bed556ed7ce0b10e66e8a952dc803465e8734c2e6e93d3a9aa107ace",
           "path": "grid_21_k_001_004.csv",
-          "sha256": "6257545d53418101ba95446ec899762459896eb033cfb9297a5a61e97108e85d"
+          "sha256": "9dabcc22ff0370a1c85404aca68167d0236668ddb1cb5a7c8302b689f9ec11e4"
         },
         {
           "content_sha256": "4bc43fb28932e545046ac7d5faaa533928021de9e592c2c1cf8e41e26403ae1e",
           "path": "grid_21_k_005_008.csv",
-          "sha256": "a1f943572aae94690c74c61197562cc2027d90ba3b8206f97aba5a9823321acc"
+          "sha256": "f12c801b13af02e0bdde30db2281bbec70cef94ad21389d8b95e67d8780417e4"
         },
         {
           "content_sha256": "c672267d7daee331cb9a4e5b30ea3abaca1a82e1e456e6dc64296c955fe1c1b7",
           "path": "grid_21_k_009_012.csv",
-          "sha256": "340fd50ed89725e7195f29fd8dfe09b48e475f528869286f03310998d2ffc6cd"
+          "sha256": "cb6641e902328e5afd8a718985159202dd0caec633e97c035fe8b03cedbb80b4"
         },
         {
           "content_sha256": "9f30b2d58a5be3183c9abed99f523266be1f3ef2b601eabc52241dca77255f1a",
           "path": "grid_21_k_013_016.csv",
-          "sha256": "d40e82851e8b872e22c6c91a74de67c815760aed99633105ce13b4e64b99b1fd"
+          "sha256": "5a6af879442cac8094584622efb6df1bad655e755397d4591e263f72f4a34f4d"
         },
         {
           "content_sha256": "0b03dcb0f7cef3d6d698a99b73a17b3ee5b19f55265402b40f8e5f9f38ba159c",
           "path": "grid_21_k_017_020.csv",
-          "sha256": "daeefe782f7e66f19ac7cc1d40a01c641940a573ac72703ed40c6eb3942aeb7a"
+          "sha256": "b94c210f052303161dc46d9beacba1224047d7be66b3e4b97e45983e1d26809e"
         },
         {
           "content_sha256": "01beeba0f5ba0aca9cf233da2dc967fd59c6412fab6e012e2f3a4c130354c17f",
           "path": "grid_21_k_021_024.csv",
-          "sha256": "4c6328e16a8cf462d6d864ff3ced372c40309fb928a9d0fedbc8bbd9bb4f03e2"
+          "sha256": "9af3af4fe362311af063c8cf44594f183deae11f32879162c3403c187b15055e"
         },
         {
           "content_sha256": "9210ae6763273f795b795c55e586105859d7d1db1fb73adb59b7cc567974880e",
           "path": "grid_21_k_025_028.csv",
-          "sha256": "704dac294070967c958c699eef1fcfd6d417bfe3e8099f9ccd115c71c1a00a30"
+          "sha256": "d24ab235b0d12ebbbb81bcc961fba0af784591f9e1a85ebbed9786f7f33e350f"
         },
         {
           "content_sha256": "f487738d69ac302d21993d912c5e25643de2783922b2dba6891d65257d9127a7",
           "path": "grid_21_k_029_032.csv",
-          "sha256": "0bd4453c2625362db301c4c6778b49c95cc1555e596f323c3ea415de899149c8"
+          "sha256": "5faabf39b5092f54a5b0f80f54acd248f9496756be16eb1b58c3d7cea4a808b0"
         },
         {
           "content_sha256": "90903ac58e1c02809eea6584f231f28c69bb4536d63eb69db35a3a5e4700a585",
           "path": "grid_21_k_033_036.csv",
-          "sha256": "6c6521c204fc2f3d2f47073851c02807dbd4c960f3dd7ce91e13dc8e884c3bcd"
+          "sha256": "e8bcfe4bb6c9d4357c5bd65378c0f57bb0fc418316412b112265e4087bb1cad2"
         },
         {
           "content_sha256": "9a13126204a1517c1ba486686c2307591e5d725f9be77e75f338d58d4acabd79",
           "path": "grid_21_k_037_040.csv",
-          "sha256": "7488bec489f75d9952920135c1e701d0c99f05e2e670d31efb596496476b6da7"
+          "sha256": "f1b9b132f21b7fbfc827051f60241cad095ba2cc44f7d403a01e1d34f27347b4"
         },
         {
           "content_sha256": "c6973441340982a7e34cd041a653f60230920573fe053bc620173c758b944728",
           "path": "grid_21_k_041_041.csv",
-          "sha256": "a3bdfa989a88b73b8edf06665648eaa716648ca8aea57745736f26687109509f"
+          "sha256": "2c6d8e255834065fd103b146a97f4a01ed97ef6eff136937ec21c14fef1dd598"
         }
       ],
       "grid_size": 21,
@@ -3513,57 +3513,57 @@
         {
           "content_sha256": "7afa59a8be7dd1e2af9685dcfb9932a18ec86fdd6acb33b923d959bb40514ae3",
           "path": "grid_31_k_001_004.csv",
-          "sha256": "6f2c303009268aed6c5880da6b7d7c90330dd2125508c3deaf590e526359b2eb"
+          "sha256": "fe58c5a2b302a3e07aa8e9e557b52c35ce261804a6cec97c46c1ccb5c557ec70"
         },
         {
           "content_sha256": "febe1a05e1aa775fcf3c4a44df0a92666c1066f81b7fbb2d4196e96df81cfbe3",
           "path": "grid_31_k_005_008.csv",
-          "sha256": "9bce7f7e3ff18cd26c0d4eece45927b70c7d30eee305c528f46e6777fa0de570"
+          "sha256": "a968ca235743105f19eda55d55dca966ba22706b53c08fffbc31e6e784848481"
         },
         {
           "content_sha256": "d9eb807d6a9cc75a5d1ca2fc3a10e18f8e97f1880f131cadeac9489d3dbdec50",
           "path": "grid_31_k_009_012.csv",
-          "sha256": "36f325795f34a644f85e7e273e14dcc89bf5d2fbf8cb43a3f2f6e708fd89da14"
+          "sha256": "3ed1668614a417965d81b6a4e8479cf6e4e835a81915599287d405e28af2bdff"
         },
         {
           "content_sha256": "207c33a22033e1e920a8ba21005a3be5f9601f3e29bceadb4d09eab195aea576",
           "path": "grid_31_k_013_016.csv",
-          "sha256": "ec42272233383e03d7937e9674b89c13e0e96dd650332628e77e4935adfd2b5b"
+          "sha256": "45e983de39b4451f8e2cbd83c13bfa532e94825798a3f51d5cac0749d5418e8e"
         },
         {
           "content_sha256": "683b45ae4e5e3b4b967736341b1b6337dc66dff6af0d283a0510c562a812394f",
           "path": "grid_31_k_017_020.csv",
-          "sha256": "91f1d0f5349351ed8802f16407bfd2a6843f09c37e34a57e7d891d80a301a82a"
+          "sha256": "9d89fca92d8517de9f5aa871c2231be619011891b132b2ca7531122a96da0424"
         },
         {
           "content_sha256": "39d3e7206c3277bd9498c38174ca9a6c18234ee02a36a90d1deb9319bd2c4012",
           "path": "grid_31_k_021_024.csv",
-          "sha256": "de278a04188123e8f32de4348e2b553acef23d1b301adf0d6c8ab0e168eff486"
+          "sha256": "da91290659f4f45807a5d210ce7f6b3061b7221e6e6f44bf57acdd0769a4dc8c"
         },
         {
           "content_sha256": "c9c118d9167ee462182287303d1217fc2005ba137247d30e79080bf4b6d9312d",
           "path": "grid_31_k_025_028.csv",
-          "sha256": "e05f47d8e6d9d0ce377c367e283bede2d62f824f84b63a83ec88dac685434391"
+          "sha256": "f065b3fa0bfc8c422e961928239b26df294771b3d4b8213b8abdb22eb97f9023"
         },
         {
           "content_sha256": "a09d72b670a7b3e7420c447a881827f0f703b9d919fb6f1b02e122682636fe51",
           "path": "grid_31_k_029_032.csv",
-          "sha256": "dab73776ee61c43e08c0bfc68d477fd0725faad23ca158cf6e63c7e0ba604ed5"
+          "sha256": "1b76b57dab0ee1db7c14d6e1ee402f0d0ec776f0b59817bd7c75f3430b1e3911"
         },
         {
           "content_sha256": "fada4edd8ce9425b5a0d083fe8558f7bff90d3aedc9eca1320a8bbf17cfb1d54",
           "path": "grid_31_k_033_036.csv",
-          "sha256": "287e48d785b832f21f26f31a7d68ae075157012fa3c6855af2f6016e32f7baae"
+          "sha256": "418d0bca083c58f862ad179a84ebe9b0598defa89b64e43c998a730a362bda74"
         },
         {
           "content_sha256": "fabaf53d109cec7b0b12f3cd804e33e6b3e3a29358c227ed7c519b269b6d9286",
           "path": "grid_31_k_037_040.csv",
-          "sha256": "c4cc618388706ce6b8d82bc9ea968084f46470d0b1329b3cc7e3891079f775ad"
+          "sha256": "6510495c5c3f4259389742bd374c259098b09b95e64a815c17a081951103132f"
         },
         {
           "content_sha256": "e02b5c457fb0d8dd68f657cc201ea98c42c33a735f3f6503bcda4910bb7c0e27",
           "path": "grid_31_k_041_041.csv",
-          "sha256": "466ec9b70ecccd5a7b666a8626dcd609c963f9e10275b69def47caa515b3a316"
+          "sha256": "7a7ff1bf6b83a7a2d5165fc2a28b0c49854ab746af19faeedd627601906eff3b"
         }
       ],
       "grid_size": 31,
@@ -3575,14 +3575,14 @@
     "backend": "FEAST",
     "bootstrap_m0": 256,
     "fingerprint_schema": "sp-wire-sc-candidate-preflight-fingerprint-v1",
-    "fingerprint_sha256": "0407b9e3fa9b26398ebadfcd296744403e177ea17ba33cbd899e5991e7a214c0",
+    "fingerprint_sha256": "ba409a5ac59389bcf2fda83f24f7daaeaa9a45b60ab9f1799d9695519145bba2",
     "fragment_dir": "wire_sp_candidate_preflight_v2.fragments",
     "rigid_energy_identity": "H(V)=H(0)-V*I; E(V)=E(0)-V",
-    "runtime_seconds": 3063.453575,
+    "runtime_seconds": 7889.569053,
     "source_manifest": [
       {
         "path": "src/core/defs.f90",
-        "sha256": "f329de449b8d885add54308ef9e96197a13b75f3555f72502b830d899b71b065"
+        "sha256": "946c92cff512c60223f90595ba2c12f61d5695735148908a66623b4edbdcfb09"
       },
       {
         "path": "src/core/parameters.f90",
@@ -3666,7 +3666,7 @@
       },
       {
         "path": "src/physics/hamiltonian_wire.f90",
-        "sha256": "e69f4db598120116380dff36f9f6079a962e84bba196f8fd88cd985f94a6e9e7"
+        "sha256": "a200ace19879bc3be97b66764900f2c55da316638e5bf842bd075b8e597ceb0c"
       },
       {
         "path": "src/physics/kramers_convention.f90",
@@ -3674,7 +3674,7 @@
       },
       {
         "path": "src/physics/magnetic_field.f90",
-        "sha256": "08de7301621e99297eb9259aa0001f7d92237a05be52ab6858fb1a4be35243bc"
+        "sha256": "aa15b6d90e8dc5d28f73bdf01b4c07b8728f7709841d6bfe7ac1da7d2a9fdbbc"
       },
       {
         "path": "src/physics/poisson.f90",

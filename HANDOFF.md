@@ -30,17 +30,16 @@ All five LDOS tests passed in the orbital build. Tests 287, 291 and 294
 previously failed there. Tests 284 and 293 were first runs in this build.
 After two 50-case batches passed, 47 of the next 50 passed, including
 strain response (149) and byte-identical default and explicit nk_par = 1
-outputs (152). The orbital build now has 157 passes in 163 distinct cases
-(166 observations, three repeats). Another 147 cases remain unverified.
-Tests 148, 151 and 161 still fail. Standalone diagnostics are excluded.
+outputs (152). After the two preflight retests, the orbital build has
+159 passes in 163 distinct cases (168 observations, five repeats).
+Tests 45, 148, 151 and 161 still fail. Another 147 cases remain unverified.
 
-Tests 132 and 133 reject the preflight record. All 33 fragments carry
-the previous source fingerprint.
-Commit c3dc4f5 changed three of 35 manifest entries (defs, hamiltonian_wire
-and magnetic_field). The original record validates against the parent
-sources. All nine grid-11 counts in test 131 match the historical subset.
-Rerun the 369-case preflight in a fresh directory and compare counts
-before replacing evidence. Keep the provenance guard intact.
+Tests 132 and 133 passed after a fresh FEAST preflight with the source
+manifest from c3dc4f5. The original failures correctly rejected stale
+provenance. All 369 cases matched by grid, momentum and potential offset,
+including total, conduction and valence counts. The maximum remains 150
+and capacity 188. Only provenance metadata changed in the record and
+33 fragments. The diagnostic comparison is separate from the CTest tally.
 
 Test 45 failed only the GaAs wire Krylov snapshot at Bx = 1 T and g = 0.
 Check its six vectors independently against the corrected orbital model

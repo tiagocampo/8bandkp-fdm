@@ -5,7 +5,7 @@
 # kpar_points=41
 # offsets_eV=-0.5,0,0.5
 # fingerprint_schema=sp-wire-sc-candidate-preflight-fingerprint-v1
-# fingerprint_sha256=0407b9e3fa9b26398ebadfcd296744403e177ea17ba33cbd899e5991e7a214c0
+# fingerprint_sha256=ba409a5ac59389bcf2fda83f24f7daaeaa9a45b60ab9f1799d9695519145bba2
 # content_sha256=79b596172c26910a3e82c9d628e3b9e0f8ee8460395328bff50768240bb4ebb5
 grid_size,k_index,kpar_A_inv,offset_eV,returned_count,cb_count,vb_count
 11,37,  1.7999999999999999E-01, -5.0000000000000000E-01,96,12,84
