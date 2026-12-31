@@ -28,12 +28,23 @@ channels. Twice each electron trace matches the full Nambu trace within
 
 All five LDOS tests passed in the orbital build. Tests 287, 291 and 294
 previously failed there. Tests 284 and 293 were first runs in this build.
-Two further batches passed all 100 cases. The second covered 35 regressions
-and 15 unit tests in 130.38 s, including wire optics, Landau levels, g factors
-and spectral output. Across the orbital batches, 110 of 113 distinct cases
-passed (116 observations, three repeats). Tests 148, 151 and 161 still fail.
-Of 310 registered cases, 197 remain unverified in this build. Standalone
-diagnostics are excluded.
+After two 50-case batches passed, 47 of the next 50 passed, including
+strain response (149) and byte-identical default and explicit nk_par = 1
+outputs (152). The orbital build now has 157 passes in 163 distinct cases
+(166 observations, three repeats). Another 147 cases remain unverified.
+Tests 148, 151 and 161 still fail. Standalone diagnostics are excluded.
+
+Tests 132 and 133 reject the preflight record. All 33 fragments carry
+the previous source fingerprint.
+Commit c3dc4f5 changed three of 35 manifest entries (defs, hamiltonian_wire
+and magnetic_field). The original record validates against the parent
+sources. All nine grid-11 counts in test 131 match the historical subset.
+Rerun the 369-case preflight in a fresh directory and compare counts
+before replacing evidence. Keep the provenance guard intact.
+
+Test 45 failed only the GaAs wire Krylov snapshot at Bx = 1 T and g = 0.
+Check its six vectors independently against the corrected orbital model
+at the original 1e−12 tolerance before considering a reference change.
 
 ### Fixed-kz diagnostic · 31 December 2026
 
