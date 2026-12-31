@@ -28,8 +28,8 @@ channels. Twice each electron trace matches the full Nambu trace within
 
 All five LDOS tests passed in the orbital build. Tests 287, 291 and 294
 previously failed there. Tests 284 and 293 were first runs in this build.
-Across the two integration batches, ten observations represent seven
-distinct cases. Tests 148 and 161 still fail.
+Across three integration batches, eleven observations represent eight
+distinct cases. Tests 148, 151 and 161 still fail.
 
 ### Fixed-kz diagnostic · 31 December 2026
 
@@ -53,9 +53,15 @@ both 5 T results. Each spectrum had 2704 finite levels, four within
 gaps match the fixture within 1e−8 eV. All eight nonzero-field gaps
 exceed it by 63.050–104.266 µeV. Both curves decrease strictly from
 0 to 5 T, with suppression factors of 15.882 and 7.235 at μ = 649.1
-and 649.3 meV respectively (required >5). Run the orbital FEAST sweep
-and compare all ten gaps, the summary minimum and the undetermined Z2
-status before considering a reference change.
+and 649.3 meV respectively (required >5).
+
+CTest 151 failed after 306.84 s. All ten FEAST gaps agree with ZHEEV
+within 4.75e−12 eV. The summary minimum is 287.283 µeV at 5 T and
+μ = 649.1 meV. Z2 remains undetermined. The grid and projected signs
+are unchanged. Only the eight nonzero-field gaps in column four of
+`tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat`
+differ. Obtain approval before updating them from ZHEEV. This would
+leave the separate 2.8 T requirement in tests 150 and 161 unresolved.
 
 ## Wire projection review · pre-correction baseline
 
