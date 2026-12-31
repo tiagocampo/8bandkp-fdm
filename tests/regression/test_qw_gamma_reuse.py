@@ -1,5 +1,6 @@
 """Compare repeated QW Γ output with one-point runs and a dispersive control."""
 
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,11 @@ import tempfile
 import numpy as np
 
 from compare_output import parse_numeric_lines
+
+
+def describe_parts(label, data):
+    # The temporary directories are gone by the time the comparison runs.
+    return f"{label} parts.dat ({len(data)} bytes, sha256={sha256(data).hexdigest()}): {data!r}"
 
 
 def run(exe, config, threads):
@@ -48,7 +54,11 @@ def check(exe):
         # Independent FEAST processes may rotate the basis of a degenerate
         # doublet. Repeated samples must reuse the basis of their own first solve.
         if not files["parts.dat"] or (method == "DENSE" and files["parts.dat"] != reference["parts.dat"]):
-            raise ValueError(f"{method} invalid Γ band decomposition")
+            raise ValueError(
+                f"{method} invalid Γ band decomposition\n"
+                + describe_parts("single", reference["parts.dat"]) + "\n"
+                + describe_parts("repeated", files["parts.dat"])
+            )
         for k in (1, 2, 5):
             for state in range(1, 13):
                 name = f"eigenfunctions_k_{k:05d}_ev_{state:05d}.dat"

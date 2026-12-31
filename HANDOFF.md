@@ -42,8 +42,12 @@ The direct solve shares the block builder. Keep the original tolerance
 and review both the Fortran and Python constants before any update.
 Test 304 missed the frozen zero-angle TRIM value. Test 307 found a
 DENSE Γ band decomposition mismatch between single and repeated runs.
-Retain both outputs and compare the affected subspaces before changing
-either check.
+An unchanged rerun passed in 2.45 s. Ten single and ten five-row
+DENSE runs gave identical printed spectra, byte-identical parts.dat
+and 480 matching amplitude files. The original pair was discarded,
+and magnitudes alone cannot establish equality of complex projectors.
+Keep 307 open. The failure log now preserves both parts.dat byte
+strings and hashes. The instrumented rerun also passed (2.52 s).
 
 Tests 132 and 133 passed after a fresh FEAST preflight with the source
 manifest from c3dc4f5. The original failures correctly rejected stale
