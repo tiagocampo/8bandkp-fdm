@@ -31,10 +31,23 @@ channels. Twice each electron trace matches the full Nambu trace within
 All five LDOS tests passed in the orbital build. Tests 287, 291 and 294
 previously failed there. Tests 284 and 293 were first runs in this build.
 Across the two integration batches, ten observations represent seven
-distinct cases. Tests 148 and 161 still fail. In 161 the 5 T gap at
-μ = 649.2 meV was 486.477 µeV versus 423.341 µeV expected. Check the
-five-field wire curve with full ZHEEV before updating any gap reference.
-Keep the inconclusive spectral verdict separate from the gap comparison.
+distinct cases. Tests 148 and 161 still fail.
+
+### Fixed-kz diagnostic · 31 December 2026
+
+Tests 150 and 161 share `verify_wire_bdg_topological.py`. At μ = 649.2 meV
+and kz = 0, full ZHEEV returned 2704 states at each field, four within
+±5 meV. The central pairs passed the 1e−10 eV symmetry check. Gaps at
+0, 2.8, 5, 5.5 and 6 T were 4761.941, 2439.310, 486.477, 26.966 and
+438.351 µeV. All agree with the FEAST output from 161 within 8.1e−10 eV
+including rounding, below the 1e−8 eV limit. Both solvers share the model.
+
+The three frozen gaps at 5–6 T differ by +63.136, +16.446 and −6.030 µeV
+(new minus frozen). Updating them alone would still fail the historical
+2.8 T control retained in `d5812bf`. Suppression is 48.775% and must exceed
+50%. Review that physical requirement before changing the fixture. Preserve
+the original controls. The sampled minimum at 5.5 T establishes no transition.
+This diagnostic adds no CTest verdict.
 
 ## Wire projection review · pre-correction baseline
 
