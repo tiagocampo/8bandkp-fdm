@@ -30,9 +30,20 @@ All five LDOS tests passed in the orbital build. Tests 287, 291 and 294
 previously failed there. Tests 284 and 293 were first runs in this build.
 After two 50-case batches passed, 47 of the next 50 passed, including
 strain response (149) and byte-identical default and explicit nk_par = 1
-outputs (152). After the two preflight retests, the orbital build has
-159 passes in 163 distinct cases (168 observations, five repeats).
-Tests 45, 148, 151 and 161 still fail. Another 147 cases remain unverified.
+outputs (152). The Schur and wire batch passed 47 of 50 cases. The
+orbital build has 206 passes in 213 distinct cases (218 observations,
+five repeats). Tests 45, 148, 151 and 161 remain open alongside three
+new failures. Another 97 cases remain unverified.
+
+Test 283 checks electron LDOS on the first of two cells at E = 0 and
+η = 100 µeV. The API gives 0.16655556611020436 eV⁻¹, within 7.4e−15 of
+direct LU but 2.91e−9 from the frozen value (limit 1e−10).
+The direct solve shares the block builder. Keep the original tolerance
+and review both the Fortran and Python constants before any update.
+Test 304 missed the frozen zero-angle TRIM value. Test 307 found a
+DENSE Γ band decomposition mismatch between single and repeated runs.
+Retain both outputs and compare the affected subspaces before changing
+either check.
 
 Tests 132 and 133 passed after a fresh FEAST preflight with the source
 manifest from c3dc4f5. The original failures correctly rejected stale
