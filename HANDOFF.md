@@ -42,8 +42,14 @@ and capacity 188. Only provenance metadata changed in the record and
 33 fragments. The diagnostic comparison is separate from the CTest tally.
 
 Test 45 failed only the GaAs wire Krylov snapshot at Bx = 1 T and g = 0.
-Check its six vectors independently against the corrected orbital model
-at the original 1e−12 tolerance before considering a reference change.
+A dense control rebuilt the normal block from zero-field matrices at
+kz = 0 and ±0.02 Å⁻¹, symmetrizing the linear term with local momentum.
+With the project ℏ, all six vectors match production within 5.72e−16
+under the original scaled maximum error (limit 1e−12). Replaying the old
+transverse phase reproduces the frozen vectors within 5.72e−16. Production
+differs from that snapshot by 1.63e−4 at the first multiplication.
+The control shares the zero-field builder. Seek approval to refresh only
+this snapshot and rerun test 45. Its CTest failure remains open.
 
 ### Fixed-kz diagnostic · 31 December 2026
 
