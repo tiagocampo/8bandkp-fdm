@@ -13,13 +13,10 @@ integer::st,u,k,bounds(2,3)
 logical::baseline_mismatch
 call read_config(cfg);call validate_semantic(cfg,'topologicalAnalysis')
 bounds=reshape([1,2,2,2,2,3],[2,3]);energies=[5e-5_dp,0._dp]
-! Nonzero E: full three-cell Nambu LU, see
-! docs/recovery/forensics/2026-11-04-region-spectrum-lu/run.ya6MEw/lu2.stdout.
-expected(:,1)=[.68524798916623331_dp,.84367566300908781_dp,.68524798916623109_dp]
-! E=0: independent full-LU electron traces and particle-hole symmetry, see
-! docs/recovery/forensics/2026-10-31-full-wire-current-oracle/ and left-oracle/.
-expected(:,2)=[.26338785025691996_dp+.42179715249376393_dp,2._dp*.42179715249376393_dp, &
- .42179715249376393_dp+.26338785025692518_dp]
+! Direct full-Nambu LU at 50 micro-eV and electron LU with PHS at zero (HANDOFF.md).
+expected(:,1)=[0.68524796552173006_dp,0.84367563271877266_dp,0.68524796552172673_dp]
+expected(:,2)=[0.26338784175955227_dp+0.4217971373522395_dp,2._dp*0.4217971373522395_dp, &
+ 0.4217971373522395_dp+0.26338784175953006_dp]
 seed%num_modes=999;call set_mode_projection_basis(seed)
 call full_wire_nambu_ldos_spectrum(cfg,.2_dp,100._dp,3,bounds,energies,1e-4_dp,rho,res,st)
 if(st/=0)error stop 'spectrum rejected'

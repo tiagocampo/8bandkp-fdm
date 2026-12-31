@@ -19,9 +19,22 @@ Keep the projection ledger below separate. Its field-dependent wire results
 precede this model change. At 5 T the full-spectrum gaps for test 151 are
 now 287.283 and 685.740 µeV versus 224.050 and 622.690 µeV in the fixture.
 Recheck all ten points before considering a reference update. Tests 284,
-287, 291, 293 and 294 compare against frozen LDOS values at Bx = 0.005 T.
-Revalidate with independent LU on newly exported blocks. Preserve the old
-references and tolerances until these comparisons have been reviewed.
+287, 291, 293 and 294 use Bx = 0.005 T. The old regional LDOS references
+differ by up to 3.030e−8 eV⁻¹. Direct LU on blocks exported from c3dc4f5
+reproduced all six recursive means within 4.29e−14 eV⁻¹ with a maximum
+absolute solve residual of 6.35e−14. The 1e−10 tolerance is unchanged.
+Use the three-cell procedure below. For the electron traces at zero,
+solve for channels 1–968 of each cell and restrict each trace to those
+channels. Twice each electron trace matches the full Nambu trace within
+4.49e−14 eV⁻¹. Both solves share the production block builder.
+
+All five LDOS tests passed in the orbital build. Tests 287, 291 and 294
+previously failed there. Tests 284 and 293 were first runs in this build.
+Across the two integration batches, ten observations represent seven
+distinct cases. Tests 148 and 161 still fail. In 161 the 5 T gap at
+μ = 649.2 meV was 486.477 µeV versus 423.341 µeV expected. Check the
+five-field wire curve with full ZHEEV before updating any gap reference.
+Keep the inconclusive spectral verdict separate from the gap comparison.
 
 ## Wire projection review · pre-correction baseline
 

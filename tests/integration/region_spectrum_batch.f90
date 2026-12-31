@@ -9,8 +9,8 @@ real(dp),allocatable::rho(:,:)
 real(dp),allocatable::same_blocks_rho(:)
 complex(dp),allocatable::onsite(:,:),hopping(:,:)
 real(dp)::res,block_res
-real(dp),parameter::left_lu=.26338785025691996_dp,center_lu=.42179715249376393_dp, &
- right_lu=.26338785025692518_dp
+real(dp),parameter::left_lu=0.26338784175955227_dp,center_lu=0.4217971373522395_dp, &
+ right_lu=0.26338784175953006_dp
 integer::st,bounds(2,3),j
 call read_config(cfg);call validate_semantic(cfg,'topologicalAnalysis')
 bounds=reshape([1,2,2,2,2,3],[2,3])

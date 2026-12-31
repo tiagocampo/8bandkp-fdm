@@ -16,9 +16,8 @@ with tempfile.TemporaryDirectory(prefix="finite-api-") as directory:
     if run.returncode:
         raise RuntimeError(run.stdout + run.stderr)
     center, right, residual = map(float, (work / "finite-batch.dat").read_text().split())
-    # Independent full LU of the current, phase-corrected blocks; see
-    # docs/recovery/forensics/2026-10-31-full-wire-current-oracle/.
-    assert math.isfinite(center) and abs(center - .42179715249376393) < 1e-10
-    assert math.isfinite(right) and abs(right - .26338785025692518) < 1e-10
+    # Direct electron LU for the orbital Bx blocks (HANDOFF.md).
+    assert math.isfinite(center) and abs(center - 0.4217971373522395) < 1e-10
+    assert math.isfinite(right) and abs(right - 0.26338784175953006) < 1e-10
     assert math.isfinite(residual) and residual < 1e-10
     print(f"PASS batched electron traces={center:.16g},{right:.16g}/eV; residual={residual:.3g}; no Majorana certificate")

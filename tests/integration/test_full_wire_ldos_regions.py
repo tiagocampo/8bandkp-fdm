@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as directory:
     data=[line.split() for line in lines if line.strip() and not line.startswith('#')]
     assert list(map(float,data[0])) == [3.,400.,100.,.2,0.,.0001]
     # Direct LU region means in eV⁻¹ (see HANDOFF.md for the full-Nambu reference).
-    expected = [0.68518500275683292, 0.84359430499551857, 0.68518500275681726]
+    expected = [0.68518497911181364, 0.84359427470452386, 0.68518497911180809]
     assert len(data) == 5, f'expected metadata, three regions and residual, got {len(data)} rows'
     mismatches = []
     for row,bounds,value in zip(data[1:4],[(1,2),(2,2),(2,3)],expected):
