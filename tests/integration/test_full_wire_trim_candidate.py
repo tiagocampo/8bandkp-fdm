@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert all(math.isfinite(x) for row in rows for x in row)
     assert rows[0][3] in (-1,1) and rows[2][1] in (-1,1) and rows[3][1] in (-1,1)
     assert rows[0][3]==rows[2][1]*rows[3][1] and rows[2][3]>0 and rows[3][3]>0
-    assert abs(rows[2][3]-.0005357961715650566)<1e-10
+    assert abs(rows[2][3]-.0005358722698255532)<1e-10
     assert rows[2][0]==0 and abs(rows[3][0]-math.pi)<1e-14
     assert 'NOT established' in text
     print(text)

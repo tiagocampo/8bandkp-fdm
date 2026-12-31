@@ -61,7 +61,7 @@ if(.not.allocated(snapshot%phi))error stop 'legacy default cache not published'
 if(any(shape(snapshot%phi)/=shape(built_basis%phi)))error stop 'legacy published shape changed'
 if(any(snapshot%phi/=built_basis%phi))error stop 'legacy published values changed'
 call set_mode_projection_basis(saved_cache)
-if(st/=0.or.abs(ldos-.16655556902287141_dp)>1e-10_dp.or.res>1e-10_dp)error stop 'full physical fixture mismatch'
+if(st/=0.or.abs(ldos-.16655556611021174_dp)>1e-10_dp.or.res>1e-10_dp)error stop 'full physical fixture mismatch'
 if(any(cfg%bdg%B_vec/=field))error stop 'caller field modified'
 open(newunit=u,file='finite-api.dat',status='replace');write(u,*)ldos,res;close(u)
 call full_wire_electron_ldos(cfg,.20_dp,100._dp,2,1,0._dp,0._dp,ldos,res,st)

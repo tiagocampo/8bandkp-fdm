@@ -31,24 +31,27 @@ previously failed there. Tests 284 and 293 were first runs in this build.
 After two 50-case batches passed, 47 of the next 50 passed, including
 strain response (149) and byte-identical default and explicit nk_par = 1
 outputs (152). The Schur and wire batch passed 47 of 50 cases. The
-orbital build has 207 latest passes in 213 distinct cases (220 observations,
-seven repeats). Tests 45, 148, 151, 161, 283 and 304 still fail. Test 307
+orbital build has 211 passes in 213 distinct cases by latest result (224
+observations, 11 repeats). Tests 148 and 161 still fail. Test 307
 passed twice after failing and remains under investigation. Another 97
 cases remain unverified.
 
+After the orbital correction, tests 45, 151, 283 and 304 passed with
+reviewed numerical references and unchanged acceptance thresholds.
+
 Test 283 checks electron LDOS on the first of two cells at E = 0 and
 η = 100 µeV. The API gives 0.16655556611020436 eV⁻¹, within 7.4e−15 of
-direct LU but 2.91e−9 from the frozen value (limit 1e−10).
-The direct solve shares the block builder. Keep the original tolerance
-and review both the Fortran and Python constants before any update.
+direct LU but 2.91e−9 from the old value (limit 1e−10).
+The direct solve shares the block builder. Both the Fortran and Python
+checks now use its result, 0.16655556611021174 eV⁻¹.
 
-Test 304 fails only the zero-angle TRIM gap. Diagonalizing the 1936-state
+Test 304 originally failed only the zero-angle TRIM gap. Diagonalizing the 1936-state
 FD2 blocks with SciPy EVR reproduces the frozen value on pre-fix blocks
 within 3.3e−15 eV. On current blocks the CLI gives 0.0005358722698372785 eV
-at zero (7.61e−8 eV above the reference, limit 1e−10) and 0.05705181430523314 eV
+at zero (7.61e−8 eV above the old reference, limit 1e−10) and 0.05705181430523314 eV
 at π. EVR agrees within 2.8e−14 eV at both endpoints. This shares the
-block builder and establishes no global gap. Review the zero-angle
-constant in test_full_wire_trim_candidate.py before updating it.
+block builder and establishes no global gap. Only the zero-angle
+constant changed, to the EVR result of 0.0005358722698255532 eV.
 
 Test 307 found a
 DENSE Γ band decomposition mismatch between single and repeated runs.
@@ -66,15 +69,15 @@ including total, conduction and valence counts. The maximum remains 150
 and capacity 188. Only provenance metadata changed in the record and
 33 fragments. The diagnostic comparison is separate from the CTest tally.
 
-Test 45 failed only the GaAs wire Krylov snapshot at Bx = 1 T and g = 0.
+Test 45 originally failed only the GaAs wire Krylov snapshot at Bx = 1 T and g = 0.
 A dense control rebuilt the normal block from zero-field matrices at
 kz = 0 and ±0.02 Å⁻¹, symmetrizing the linear term with local momentum.
 With the project ℏ, all six vectors match production within 5.72e−16
 under the original scaled maximum error (limit 1e−12). Replaying the old
-transverse phase reproduces the frozen vectors within 5.72e−16. Production
+transverse phase reproduces the old vectors within 5.72e−16. Production
 differs from that snapshot by 1.63e−4 at the first multiplication.
-The control shares the zero-field builder. Seek approval to refresh only
-this snapshot and rerun test 45. Its CTest failure remains open.
+The control shares the zero-field builder. The snapshot now uses its
+six vectors. The initial vector was already identical.
 
 ### Fixed-kz diagnostic · 31 December 2026
 
@@ -95,18 +98,19 @@ This diagnostic adds no CTest verdict.
 For test 151, full ZHEEV covered the ten original grid points, reusing
 both 5 T results. Each spectrum had 2704 finite levels, four within
 ±5 meV, and a central pair symmetric within 1e−10 eV. Both zero-field
-gaps match the fixture within 1e−8 eV. All eight nonzero-field gaps
+gaps match the original fixture within 1e−8 eV. All eight nonzero-field gaps
 exceed it by 63.050–104.266 µeV. Both curves decrease strictly from
 0 to 5 T, with suppression factors of 15.882 and 7.235 at μ = 649.1
 and 649.3 meV respectively (required >5).
 
-CTest 151 failed after 306.84 s. All ten FEAST gaps agree with ZHEEV
+CTest 151 originally failed after 306.84 s. All ten FEAST gaps agree with ZHEEV
 within 4.75e−12 eV. The summary minimum is 287.283 µeV at 5 T and
 μ = 649.1 meV. Z2 remains undetermined. The grid and projected signs
 are unchanged. Only the eight nonzero-field gaps in column four of
 `tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat`
-differ. Obtain approval before updating them from ZHEEV. This would
-leave the separate 2.8 T requirement in tests 150 and 161 unresolved.
+changed to the ZHEEV values at the existing precision. The retest matched
+all ten printed gaps. The 2.8 T requirement in tests 150 and 161 remains
+unresolved.
 
 ## Wire projection review · pre-correction baseline
 

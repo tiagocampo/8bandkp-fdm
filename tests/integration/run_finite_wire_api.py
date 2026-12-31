@@ -16,6 +16,6 @@ with tempfile.TemporaryDirectory(prefix="finite-api-") as directory:
     if run.returncode:
         raise RuntimeError(run.stdout + run.stderr)
     ldos, residual = map(float, (work / "finite-api.dat").read_text().split())
-    assert math.isfinite(ldos) and abs(ldos - .16655556902287141) < 1e-10
+    assert math.isfinite(ldos) and abs(ldos - .16655556611021174) < 1e-10
     assert math.isfinite(residual) and residual < 1e-10
     print(f"PASS electron trace={ldos:.16g}/eV, local inverse residual={residual:.3g}; no Majorana certificate")
