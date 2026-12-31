@@ -16,11 +16,9 @@ The extended PHS suite also passed directly (10 tests, GaAs and GaAs/InAs).
 Test 148 remains inconclusive despite valid spectral artifacts.
 
 Keep the projection ledger below separate. Its field-dependent wire results
-precede this model change. At 5 T the full-spectrum gaps for test 151 are
-now 287.283 and 685.740 µeV versus 224.050 and 622.690 µeV in the fixture.
-Recheck all ten points before considering a reference update. Tests 284,
-287, 291, 293 and 294 use Bx = 0.005 T. The old regional LDOS references
-differ by up to 3.030e−8 eV⁻¹. Direct LU on blocks exported from c3dc4f5
+precede this model change. Tests 284, 287, 291, 293 and 294 use
+Bx = 0.005 T. The old regional LDOS references differ by up to
+3.030e−8 eV⁻¹. Direct LU on blocks exported from c3dc4f5
 reproduced all six recursive means within 4.29e−14 eV⁻¹ with a maximum
 absolute solve residual of 6.35e−14. The 1e−10 tolerance is unchanged.
 Use the three-cell procedure below. For the electron traces at zero,
@@ -48,6 +46,16 @@ The three frozen gaps at 5–6 T differ by +63.136, +16.446 and −6.030 µeV
 50%. Review that physical requirement before changing the fixture. Preserve
 the original controls. The sampled minimum at 5.5 T establishes no transition.
 This diagnostic adds no CTest verdict.
+
+For test 151, full ZHEEV covered the ten original grid points, reusing
+both 5 T results. Each spectrum had 2704 finite levels, four within
+±5 meV, and a central pair symmetric within 1e−10 eV. Both zero-field
+gaps match the fixture within 1e−8 eV. All eight nonzero-field gaps
+exceed it by 63.050–104.266 µeV. Both curves decrease strictly from
+0 to 5 T, with suppression factors of 15.882 and 7.235 at μ = 649.1
+and 649.3 meV respectively (required >5). Run the orbital FEAST sweep
+and compare all ten gaps, the summary minimum and the undetermined Z2
+status before considering a reference change.
 
 ## Wire projection review · pre-correction baseline
 
