@@ -1,4 +1,4 @@
-# Release handoff · 30 December 2026
+# Release handoff · 31 December 2026
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -30,11 +30,32 @@ All five LDOS tests passed in the orbital build. Tests 287, 291 and 294
 previously failed there. Tests 284 and 293 were first runs in this build.
 After two 50-case batches passed, 47 of the next 50 passed, including
 strain response (149) and byte-identical default and explicit nk_par = 1
-outputs (152). The Schur and wire batch passed 47 of 50 cases. The
-orbital build has 211 passes in 213 distinct cases by latest result (224
-observations, 11 repeats). Tests 148 and 161 still fail. Test 307
-passed twice after failing and remains under investigation. Another 97
-cases remain unverified.
+outputs (152). The Schur and wire batch passed 47 of 50 cases.
+
+### Orbital regression review · 31 December 2026
+
+The last two batches passed 49/50 and 39/46 on first attempt. Test 79
+required seven workers with a four-thread cap. Raising only the OpenMP
+limit to seven passed all 48 checks on the same binary. Across batches,
+300 of 309 distinct tests passed by latest result (321 observations,
+12 repeats). Test 307 remains under investigation despite two passes.
+Only 178 lacks a result. Keep the interrupted certificate run on hold.
+
+Nine failures block release. Preserve the original checks.
+
+- Tests 110 and 111 printed energies 1 µeV higher in columns 10–11
+  and 4–5 respectively. The latter reproduces the recovered values,
+  though the SC benchmark checks passed. Compare the same binary
+  with one and two OpenMP threads before attributing the change.
+- Tests 224 and 233 failed on GaAs/AlAs. Test 224 timed out after
+  884.69 s with iteration 76 last logged. In 233, grids 51 and 81
+  passed but grid 101 ended at |dPhi| = 6.803581e−7 after 100 iterations
+  (limit 1e−8). Inspect residual histories before another long run.
+- Tests 148 and 161 remain open. Test 150 confirmed the 5 T discrepancy
+  below. In tests 166 and 167 at 6 T, aligned and detuned gaps were
+  0.153907 and 2.840692 meV, respectively, versus 0.294606 and
+  2.993152 meV from the isolated-doublet model (tolerance 0.010 meV).
+  Check both against full diagonalization with orbital coupling.
 
 After the orbital correction, tests 45, 151, 283 and 304 passed with
 reviewed numerical references and unchanged acceptance thresholds.
