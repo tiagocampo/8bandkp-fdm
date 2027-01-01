@@ -32,30 +32,30 @@ After two 50-case batches passed, 47 of the next 50 passed, including
 strain response (149) and byte-identical default and explicit nk_par = 1
 outputs (152). The Schur and wire batch passed 47 of 50 cases.
 
-### Orbital regression review · 31 December 2026
+### Orbital regression review · 1 January 2027
 
 The last two batches passed 49/50 and 39/46 on first attempt. Test 79
 required seven workers with a four-thread cap. Raising only the OpenMP
 limit to seven passed all 48 checks on the same binary. Across batches,
-300 of 309 distinct tests passed by latest result (321 observations,
-12 repeats). Test 307 remains under investigation despite two passes.
+302 of 309 distinct tests passed by latest result (323 observations,
+14 repeats). Tests 110, 111 and 307 remain under investigation.
 Only 178 lacks a result. Keep the interrupted certificate run on hold.
 
-Nine failures block release. Preserve the original checks.
+Tests 110 and 111 originally printed energies 1 µeV higher in columns
+10–11 and 4–5 respectively. Both passed the unchanged CTest wrappers
+on rerun with the same orbital binary. All 12 energies per case matched
+the references at printed precision. The 25 and 40 SC iterations and
+19 output files per case matched the direct runs requesting one and two
+OpenMP threads. Each rerun showed one thread with CPUs 0–23 allowed.
+The direct runs did not record affinity.
 
-- Tests 110 and 111 printed energies 1 µeV higher in columns 10–11
-  and 4–5 respectively. The latter reproduces the recovered values,
-  though the SC benchmark checks passed. Four diagnostic runs with the
-  same orbital binary matched all 12 printed energies per case. Requests
-  for one and two OpenMP threads produced identical iteration histories
-  (25 and 40 steps respectively for 110 and 111) and byte-identical sets
-  of 19 output files per case. Each 15 s sample showed one thread and
-  CPU time was about 99.9% of elapsed time. The QW loop is serial and
-  MKL is sequential. The original CTest failures remain open.
-  Projection and orbital builds share normalized Ninja commands and
-  preprocessed SC source, but the executables differ. Capture the SC
-  history, environment and CPU affinity in the original CTest wrappers
-  to isolate the first divergence before changing any reference.
+For 111 the original final |dPhi| was 8.385146e−7 versus 8.455200e−7
+on rerun, both at iteration 40. The original histories were discarded,
+so the first divergence and cause remain unknown. Reopen the comparison
+when a failing run retains its SC history and numerical environment.
+
+Seven failures block release. Preserve the original checks.
+
 - Tests 224 and 233 failed on GaAs/AlAs. Test 224 timed out after
   884.69 s with iteration 76 last logged. In 233, grids 51 and 81
   passed but grid 101 ended at |dPhi| = 6.803581e−7 after 100 iterations
