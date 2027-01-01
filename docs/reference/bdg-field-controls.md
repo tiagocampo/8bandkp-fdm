@@ -95,7 +95,14 @@ five-field grid, the sampled minima remain at 5.25 and 5.75 T
    [existing five-field control](../../tests/regression/wire_bdg_gap_reference.md).
    Retain both offset slices and the well as separate controls.
 2. Test 148 samples only kz = 0 at 5.6 T. Broadening of 100 µeV merges
-   the baseline pair at ±48.646 µeV into a central peak. A single cross section
+   the historical pair at ±48.646 µeV into a central peak. After the orbital
+   fix (`c3dc4f5`), the [dense control](../../tests/regression/wire_bdg_gap_reference.md)
+   gives a full gap of 65.6333 µeV at μ = 649.2 meV. For a = 32.8166 µeV,
+   the pair contributes `2η / (π(a² + η²))` at zero, or 5747.26 of the
+   measured 5750.51 eV⁻¹ (99.944%) summed over the cross section. For
+   η = 10 µeV, the same two Lorentzians alone predict 5409.15 eV⁻¹ at
+   zero versus 32553.15 eV⁻¹ at ±a. This is an analytic estimate, not a
+   second solver run. The 200 µeV sampling misses ±a. A single cross section
    cannot measure end localization. [Lee et al., Fig. 2](https://arxiv.org/pdf/1302.2611)
    observed a trivial Andreev crossing in a different device. Require a
    bulk gap across momenta, a full class-D invariant at both invariant

@@ -37,9 +37,8 @@ DELTA_0_EV = 0.0002         # matches wire_inas_gaas_bdg_topological.toml [bdg]
 E_HALF_WINDOW_FACTORS = 5.0 # +/- 5*delta_0 around E=0 captures the in-gap mode
 SPECTRAL_NE = 11            # E grid for the LDOS curve. Each E point runs
                             # a fresh PARDISO solve on the 16*N_bd BdG CSR
-                            # (N_bd=169 sites -> 2704x2704); 11 points is the
-                            # minimum that still resolves the MZM peak shape
-                            # while keeping wall time manageable (~3 min).
+                            # (169 sites, 2704 rows). This coarse grid cannot
+                            # resolve the finite-energy doublet.
 # A(k,E) colormap is computed at a single kz=0 because
 # `write_bdg_spectral` uses 'replace' status, so a multi-kz sweep
 # would clobber earlier files (single-kz per kz_idx pass). The
@@ -82,7 +81,7 @@ def override_toml(text, B_T):
     )
     if count != 1:
         raise ValueError('required [topology] mode override not found')
-    # Tight spectral window around E=0 (captures MZM peak + gap edges).
+    # Tight spectral window around E=0 (sampled at kz=0).
     half = E_HALF_WINDOW_FACTORS * DELTA_0_EV
     eta = DELTA_0_EV * 0.5
 
@@ -223,10 +222,8 @@ def main():
     peak_zero = float(L[idx_zero])
     far_mask = np.abs(E) > 0.0005  # 0.5 meV away from E=0
     peak_far = float(L[far_mask].max()) if far_mask.any() else 0.0
-    # Nambu symmetry at the wire end (electron vs hole LDOS in their
-    # respective halves -- the BdG CSR is Nambu-doubled so the file has
-    # 16N rows total; rows 1..N/2 hold electron-block LDOS, rows
-    # N/2+1..N hold hole-block LDOS, with zeros in the "wrong" half).
+    # At kz=0, compare 8N electron rows with 8N hole rows in one
+    # transverse section (N sites). No longitudinal ends are sampled.
     r_arr = np.array([row[0] for row in nambu_rows])
     le_arr = np.array([row[1] for row in nambu_rows])
     lh_arr = np.array([row[2] for row in nambu_rows])
@@ -261,7 +258,7 @@ def plot_bdg_ldos_topo(ldos_rows, out_path, resolution):
 
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.plot(E_mev, L, 'o-', color='#d62728', linewidth=2,
-            label='BdG LDOS (integrated over wire sites)')
+            label='BdG LDOS (summed over the cross section at kz=0)')
     ax.axvline(0.0, color='black', linestyle=':', alpha=0.5)
     ax.axvspan(-float(DELTA_0_EV * 1000.0), float(DELTA_0_EV * 1000.0),
                color='gray', alpha=0.10, label=f'grid reference +/- {DELTA_0_EV*1000:.2f} meV')
@@ -291,7 +288,7 @@ def plot_bdg_ldos_nambu_topo(nambu_rows, out_path, resolution):
 
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 7),
                                     gridspec_kw={'height_ratios': [2, 1]})
-    # Top: electron vs hole LDOS along the full wire (rows 1..N + N+1..2N).
+    # Top: electron vs hole LDOS across one transverse section (rows 1..N + N+1..2N).
     ax1.plot(r, le, '-', color='#1f77b4',
              label='LDOS_electron (Nambu rows 1..N)')
     ax1.plot(r, lh, '--', color='#ff7f0e',
