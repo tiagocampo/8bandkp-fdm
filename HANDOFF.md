@@ -72,7 +72,12 @@ Seven failures block release. Preserve the original checks.
   below. In tests 166 and 167 at 6 T, aligned and detuned gaps were
   0.153907 and 2.840692 meV, respectively, versus 0.294606 and
   2.993152 meV from the isolated-doublet model (tolerance 0.010 meV).
-  Check both against full diagonalization with orbital coupling.
+  A 3528-state normal-block ZHEEV control gives a 211.732 µeV
+  center shift from 0 to 6 T. Correcting only the center misses the
+  two gaps by 41.740 and 268.082 µeV. Using the normal splitting too
+  (426.091 µeV versus bare 694.606 µeV) reduces those errors to
+  2.442 and 0.433 µeV without fitting either gap. This shares the
+  Hamiltonian builder and does not change either CTest verdict.
 
 After the orbital correction, tests 45, 151, 283 and 304 passed with
 reviewed numerical references and unchanged acceptance thresholds.
