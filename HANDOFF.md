@@ -60,11 +60,14 @@ Seven failures block release. Preserve the original checks.
   884.69 s with iteration 76 last logged. In 233, grids 51 and 81
   passed but grid 101 ended at |dPhi| = 6.803581e−7 after 100 iterations
   (limit 1e−8). Both 101-point inputs differ only by a trailing newline.
-  In the earlier projection build, 233 and a retained 224 diagnostic
-  reached 5.323745e−9 in 62 iterations. The orbital timeout log starts
-  at iteration 65 and the failed 233 report retains only the final
-  residual. The first divergent iteration is therefore unknown.
-  Compare a retained 101-point trajectory before changing the solver.
+  A standalone orbital run of grid 101 reached 5.323745e−9 in 62
+  iterations (656 s). All 62 printed iteration records and five output
+  files matched the projection diagnostic (658.59 s). This leaves both
+  CTest failures open. The 233 reports already differ on grid 51
+  (38 iterations in projection, 37 in orbital) and grid 81 (60 vs 39).
+  The orbital timeout log begins at iteration 65 and the failed 233
+  report lacks an iteration history. Resume SC analysis with a retained
+  failing trace from iteration one, including the actual run settings.
 - Tests 148 and 161 remain open. Test 150 confirmed the 5 T discrepancy
   below. In tests 166 and 167 at 6 T, aligned and detuned gaps were
   0.153907 and 2.840692 meV, respectively, versus 0.294606 and
