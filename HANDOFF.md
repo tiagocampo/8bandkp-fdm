@@ -39,7 +39,15 @@ required seven workers with a four-thread cap. Raising only the OpenMP
 limit to seven passed all 48 checks on the same binary. Across batches,
 302 of 309 distinct tests passed by latest result (323 observations,
 14 repeats). Tests 110, 111 and 307 remain under investigation.
-Only 178 lacks a result. Keep the interrupted certificate run on hold.
+Only 178 lacks a result. In a separate orbital artifact directory,
+the supervised DENSE 11 run completed in 65 s with SciPy 1.18.0.
+It returned at most 94 candidates and left no process group behind.
+The verifier reused the completed run without launching a solver,
+rejected a stale source fingerprint and requested recomputation for
+a missing completion marker. These diagnostics give no CTest credit.
+The 7889.569 s FEAST preflight used resumable fragments. It does not
+establish that a single DENSE 31 process can survive the full 14400 s
+child timeout. Keep DENSE 31 on hold pending a durable execution path.
 
 Tests 110 and 111 originally printed energies 1 µeV higher in columns
 10–11 and 4–5 respectively. Both passed the unchanged CTest wrappers
