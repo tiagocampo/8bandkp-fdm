@@ -59,7 +59,12 @@ Seven failures block release. Preserve the original checks.
 - Tests 224 and 233 failed on GaAs/AlAs. Test 224 timed out after
   884.69 s with iteration 76 last logged. In 233, grids 51 and 81
   passed but grid 101 ended at |dPhi| = 6.803581e−7 after 100 iterations
-  (limit 1e−8). Inspect residual histories before another long run.
+  (limit 1e−8). Both 101-point inputs differ only by a trailing newline.
+  In the earlier projection build, 233 and a retained 224 diagnostic
+  reached 5.323745e−9 in 62 iterations. The orbital timeout log starts
+  at iteration 65 and the failed 233 report retains only the final
+  residual. The first divergent iteration is therefore unknown.
+  Compare a retained 101-point trajectory before changing the solver.
 - Tests 148 and 161 remain open. Test 150 confirmed the 5 T discrepancy
   below. In tests 166 and 167 at 6 T, aligned and detuned gaps were
   0.153907 and 2.840692 meV, respectively, versus 0.294606 and
