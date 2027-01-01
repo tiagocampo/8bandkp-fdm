@@ -76,8 +76,14 @@ Seven failures block release. Preserve the original checks.
   center shift from 0 to 6 T. Correcting only the center misses the
   two gaps by 41.740 and 268.082 µeV. Using the normal splitting too
   (426.091 µeV versus bare 694.606 µeV) reduces those errors to
-  2.442 and 0.433 µeV without fitting either gap. This shares the
-  Hamiltonian builder and does not change either CTest verdict.
+  2.442 and 0.433 µeV without fitting either gap. Full BdG ZHEEV
+  spectra (7056 levels each) reproduce both FEAST gaps within
+  2.19e−13 eV. Each has four levels in ±10 meV and maximum
+  particle-hole mismatch below 2.28e−12 eV. Both controls share
+  the Hamiltonian builder. Tests 166 and 167 still fail. Replacing
+  the bare-spin prediction in `verify_rashba_detuning.py` with the
+  6 T normal doublet requires approval. Keep both chemical potentials,
+  the aligned gap bounds and the 10 µeV tolerance.
 
 After the orbital correction, tests 45, 151, 283 and 304 passed with
 reviewed numerical references and unchanged acceptance thresholds.
