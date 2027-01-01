@@ -39,15 +39,23 @@ required seven workers with a four-thread cap. Raising only the OpenMP
 limit to seven passed all 48 checks on the same binary. Across batches,
 302 of 309 distinct tests passed by latest result (323 observations,
 14 repeats). Tests 110, 111 and 307 remain under investigation.
-Only 178 lacks a result. In a separate orbital artifact directory,
-the supervised DENSE 11 run completed in 65 s with SciPy 1.18.0.
-It returned at most 94 candidates and left no process group behind.
-The verifier reused the completed run without launching a solver,
-rejected a stale source fingerprint and requested recomputation for
-a missing completion marker. These diagnostics give no CTest credit.
-The 7889.569 s FEAST preflight used resumable fragments. It does not
-establish that a single DENSE 31 process can survive the full 14400 s
-child timeout. Keep DENSE 31 on hold pending a durable execution path.
+Only 178 lacks a result. With SciPy 1.18.0 the verifier reused four
+orbital runs (DENSE and FEAST on grids 11 and 21) without launching
+a solver. FEAST 31 left no completion marker, exit record or JUnit.
+The host boot time follows the last output. The cause remains unknown.
+
+A simulated interruption left no child process group. A fresh verifier
+process required a new run for both the simulated partial and a copy
+of the FEAST 31 partial. The four complete runs remained unchanged.
+This diagnostic gives no CTest credit. Recovery works between whole
+runs only. In `src/apps/main.f90`, FEAST tracks branches using the
+previous eigenvectors in memory. The final signed-k identity requires
+the full sweep. The SC potential file alone cannot restore that state.
+
+Preserve the partial separately. Resume only on a stable worker with
+the same executable, inputs and thread policy, durable logs and exit
+records, and the original 14400 s per-process timeout. Check that all
+four complete runs still validate before starting either grid 31 job.
 
 Tests 110 and 111 originally printed energies 1 µeV higher in columns
 10–11 and 4–5 respectively. Both passed the unchanged CTest wrappers
