@@ -1,4 +1,4 @@
-# Release handoff · 31 December 2026
+# Release handoff · 1 January 2027
 
 **Branch** `stabilization/recovered-baseline` · **State** release candidate under validation.
 The default branch predates recovery. Keep the original inputs and rejection
@@ -45,8 +45,17 @@ Nine failures block release. Preserve the original checks.
 
 - Tests 110 and 111 printed energies 1 µeV higher in columns 10–11
   and 4–5 respectively. The latter reproduces the recovered values,
-  though the SC benchmark checks passed. Compare the same binary
-  with one and two OpenMP threads before attributing the change.
+  though the SC benchmark checks passed. Four diagnostic runs with the
+  same orbital binary matched all 12 printed energies per case. Requests
+  for one and two OpenMP threads produced identical iteration histories
+  (25 and 40 steps respectively for 110 and 111) and byte-identical sets
+  of 19 output files per case. Each 15 s sample showed one thread and
+  CPU time was about 99.9% of elapsed time. The QW loop is serial and
+  MKL is sequential. The original CTest failures remain open.
+  Projection and orbital builds share normalized Ninja commands and
+  preprocessed SC source, but the executables differ. Capture the SC
+  history, environment and CPU affinity in the original CTest wrappers
+  to isolate the first divergence before changing any reference.
 - Tests 224 and 233 failed on GaAs/AlAs. Test 224 timed out after
   884.69 s with iteration 76 last logged. In 233, grids 51 and 81
   passed but grid 101 ended at |dPhi| = 6.803581e−7 after 100 iterations
