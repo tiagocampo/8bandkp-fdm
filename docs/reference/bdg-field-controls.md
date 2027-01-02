@@ -147,6 +147,43 @@ cutoff of 1190.651 µeV without using a measured gap. At 2.8 T, subtract
 the cutoff and the Schur correction from the nearest normal distance.
 The positive margin of 20.707 µeV excludes half suppression at kz = 0.
 
+## Tests 166 and 167 at 6 T
+
+The [21 × 21 InAs wire](../../tests/regression/configs/topology_rashba_phase.toml)
+has kz = 0, g = 2 and Δ = 200 µeV. The [verifier](../../tests/integration/verify_rashba_detuning.py)
+uses the rounded zero-field center of 0.636095 eV for its original prediction.
+The negative control updates only the center and retains the bare splitting.
+The third prediction uses the same 6 T normal doublet for both μ values.
+
+Run this Python 3 calculation in a shell. Inputs are in eV. The two normal
+levels and both full gaps (twice the smallest absolute BdG energy) come
+from the [orbital ZHEEV checks](../../HANDOFF.md#orbital-regression-review--1-january-2027)
+with 3528 and 7056 states respectively.
+
+```bash
+python3 - <<'PY'
+from math import hypot
+
+lo, hi = 0.6360936357042576, 0.6365197263405948
+center = (lo + hi) / 2
+bare = 2 * 5.7883818012e-5 * 6
+models = [("original", 0.636095, bare), ("center only", center, bare),
+          ("both", center, hi - lo)]
+print("mu_eV model predicted_u_eV signed_error_u_eV")
+for mu, gap in [(0.636095, 0.00015390705692559854), (0.637928, 0.002840691945218487)]:
+    for name, c, s in models:
+        predicted = abs(2 * hypot(c - mu, 0.0002) - s)
+        print(f"{mu:.6f} {name:12} {1e6*predicted:.3f} {1e6*(predicted-gap):+.3f}")
+PY
+```
+
+The original errors are +140.699 and +152.460 µeV. Updating only the
+center gives −41.740 and −268.082 µeV. Only the joint prediction falls
+within 10 µeV for both cases (+2.442 and +0.433 µeV). Neither gap enters
+the prediction. The normal and BdG spectra share a Hamiltonian builder.
+This arithmetic checks the approximation at one momentum. Both CTest
+failures and the aligned gap bounds of 0.05–2.0 meV remain unchanged.
+
 ## Discriminating checks
 
 1. Compare the wire curve and map at identical μ = 649.2 meV using the
