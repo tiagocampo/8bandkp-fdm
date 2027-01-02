@@ -112,6 +112,11 @@ def check_result(case, app, code):
             if marker and "Failed to parse input.toml:" in diagnostic:
                 tail = diagnostic.rstrip()
             print(tail, file=sys.stderr)
+        if (code == 127 and ": error while loading shared libraries: libmkl_" in tail
+                and ": cannot open shared object file: No such file or directory" in tail):
+            print("Check the Intel oneAPI MKL runtime version and load its environment "
+                  "in this shell. With MKLROOT set, run source \"$MKLROOT/env/vars.sh\".",
+                  file=sys.stderr)
         print(f"Solver failed ({code}). See {log}", file=sys.stderr)
         return code if code > 0 else 128 - code
 

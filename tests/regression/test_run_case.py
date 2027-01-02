@@ -77,6 +77,22 @@ def main():
                     raise RuntimeError("CSV differs from native output")
         invoke(work, build, "bandStructure", "missing.toml", success=False)
         invoke(work, work / "missing build", "bandStructure", config.name, success=False)
+        fake = work / "loader" / "src" / "bandStructure"
+        fake.parent.mkdir(parents=True)
+        for library in ("libmkl_core.so.3", "libfftw3.so.3"):
+            message = (f"bandStructure: error while loading shared libraries: {library}: "
+                       "cannot open shared object file: No such file or directory")
+            fake.write_text(f"#!/bin/sh\necho '{message}' >&2\nexit 127\n")
+            fake.chmod(0o755)
+            result = invoke(work, work / "loader", "bandStructure", config.name, success=False)
+            failed, = set(runs.iterdir()) - previous
+            previous.add(failed)
+            record = json.loads((failed / "run.json").read_text())
+            if (result.returncode != 127 or record["solver_exit"] != 127
+                    or record["runner_exit"] != 127 or message not in result.stderr
+                    or (failed / "run.log").read_text() != message + "\n"
+                    or ("MKLROOT/env/vars.sh" in result.stderr) != library.startswith("libmkl_")):
+                raise RuntimeError(f"Incorrect loader diagnostic for {library}")
         config.write_text("confinement = 'invalid'")
         result = invoke(work, build, "bandStructure", config.name, success=False)
         failed, = set(runs.iterdir()) - previous
