@@ -89,6 +89,39 @@ at 5.6 T, μ = 649.2 meV, versus 97.292 µeV previously. On the same
 five-field grid, the sampled minima remain at 5.25 and 5.75 T
 (58.264 and 5.735 µeV, respectively). Neither establishes a transition.
 
+## Why tests 150 and 161 miss half suppression
+
+The 2.8 T rule originated at `782ac03` with μ = 660.1 meV and diagonal
+conduction shifts ±g μ_B |B|. Commit `d5812bf` retained it at μ = 649.2 meV.
+With the orbital correction (`c3dc4f5`), the [five-field control](../../HANDOFF.md#fixed-kz-diagnostic--31-december-2026)
+gives G(2.8 T) = 2439.310 µeV, **58.340 µeV above** G(0)/2.
+
+For each field at kz = 0, diagonalize just the leading 1352 × 1352
+electron block of the [reference matrix](../../tests/regression/wire_bdg_gap_reference.f90)
+with ZHEEV (lower triangle). Add μ back. Exactly two levels lie within
+5 meV of μ. With their mean c and separation s, the isolated doublet
+predicts `G = |2 sqrt((c − μ)² + Δ²) − s|` at fixed Δ = 200 µeV.
+At 2.8 T, c rises by 45.743 µeV from 646.827111 meV and s is 2231.461 µeV
+versus 2431.120 µeV for bare spin. Holding c at its zero-field value and
+using bare spin gives 2331.486 µeV. Updating c alone gives 2240.329 µeV.
+Updating both gives 2439.988 µeV and predicts 48.768% suppression.
+
+Even allowing for pairing outside the doublet, half suppression would
+require a level with |E| ≤ G(0)/4 = 1190.485 µeV. Both electron levels
+are below μ by at least 1211.415 µeV. Their holes lie equally far above,
+so pairing within this subspace cannot narrow that interval. The nearest
+remaining normal level is q = 704.371 meV from μ. The pairing matrix is
+Δ times a signed permutation, so eliminating the remaining states by a
+Schur complement shifts the projected operator by at most
+`Δ² / (q − Δ − |E|)` < 0.057 µeV there. This excludes the required level.
+
+Without fitting, the doublet estimate misses all five full gaps by at
+most 0.731 µeV and the [two offset slices](../../tests/regression/data/wire_inas_gaas_bdg_topological_2d_phase.dat)
+at 0 and 5 T by less than 0.743 µeV. Both calculations share the normal
+Hamiltonian. As in the separate 6 T controls for tests 166 and 167,
+this checks the prediction within the model. It leaves the historical
+criteria and the 1e−8 eV FEAST versus dense tolerance unchanged.
+
 ## Discriminating checks
 
 1. Compare the wire curve and map at identical μ = 649.2 meV using the
