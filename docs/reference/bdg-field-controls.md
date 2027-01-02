@@ -122,6 +122,31 @@ Hamiltonian. As in the separate 6 T controls for tests 166 and 167,
 this checks the prediction within the model. It leaves the historical
 criteria and the 1e−8 eV FEAST versus dense tolerance unchanged.
 
+### Reproduce the normal-block prediction
+
+From the repository root with pFUnit and `BUILD_TESTING=ON` configured,
+run the [manual probe](../../tests/regression/wire_bdg_doublet.f90).
+
+```bash
+cmake --build build --target wire_bdg_doublet
+exe=$PWD/build/tests/wire_bdg_doublet
+work=$(mktemp -d)
+cp tests/regression/configs/wire_inas_gaas_bdg_topological.toml "$work/input.toml"
+(cd "$work" && OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 "$exe")
+```
+
+The five rows give Bx in tesla, energies in eV and suppression relative
+to the predicted zero-field gap in percent. Changing only μ to 0.6491 eV
+must trigger the input guard. The probe shares the Hamiltonian builder
+and uses only normal eigenvalues. It adds no CTest verdict.
+
+For the nearest normal electron at zero field, with energy ε relative
+to μ, the normalized trial vector ψ gives
+`G(0)/4 ≤ ‖H_BdG ψ‖/2 = sqrt(ε² + Δ²)/2`. This supplies a conservative
+cutoff of 1190.651 µeV without using a measured gap. At 2.8 T, subtract
+the cutoff and the Schur correction from the nearest normal distance.
+The positive margin of 20.707 µeV excludes half suppression at kz = 0.
+
 ## Discriminating checks
 
 1. Compare the wire curve and map at identical μ = 649.2 meV using the

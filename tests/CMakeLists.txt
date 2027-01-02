@@ -1420,6 +1420,8 @@ set_tests_properties(
 # Manual full-spectrum check of the 5 x 2 fixed-kz and four-slice fixtures.
 add_executable(wire_bdg_gap_reference EXCLUDE_FROM_ALL regression/wire_bdg_gap_reference.f90)
 target_link_libraries(wire_bdg_gap_reference PRIVATE 8bandkp_common)
+add_executable(wire_bdg_doublet EXCLUDE_FROM_ALL regression/wire_bdg_doublet.f90)
+target_link_libraries(wire_bdg_doublet PRIVATE 8bandkp_common)
 
 add_test(
     NAME regression_wire_bdg_topological_2d
