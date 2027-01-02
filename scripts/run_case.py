@@ -107,7 +107,11 @@ def check_result(case, app, code):
     if code:
         with log.open("rb") as stream:
             stream.seek(max(0, log.stat().st_size - 4096))
-            print(stream.read().decode(errors="replace"), file=sys.stderr)
+            tail = stream.read().decode(errors="replace")
+            diagnostic, marker, _ = tail.partition("\nError termination. Backtrace:")
+            if marker and "Failed to parse input.toml:" in diagnostic:
+                tail = diagnostic.rstrip()
+            print(tail, file=sys.stderr)
         print(f"Solver failed ({code}). See {log}", file=sys.stderr)
         return code if code > 0 else 128 - code
 

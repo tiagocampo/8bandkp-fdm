@@ -1,5 +1,6 @@
 """Install into a temporary prefix, relocate it and run the packaged examples."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -52,6 +53,24 @@ def main():
                 require((case / "bands.csv").stat().st_size > 0, "Empty bands.csv")
             check(name, case / "output")
             print("PASS", app, name, flush=True)
+
+        bad = work / "malformed.toml"
+        bad.write_text("[wave_vector\n")
+        result = subprocess.run([runner, "bandStructure", bad, "--bands-csv", "--runs", "bad"],
+                                cwd=work, env=env, capture_output=True, text=True, timeout=60)
+        case, = (work / "bad").iterdir()
+        record = json.loads((case / "run.json").read_text())
+        require(result.returncode != 0 and record["runner_exit"] == result.returncode
+                and record["solver_exit"] != 0, "Malformed TOML reported success")
+        require("Failed to parse input.toml" in result.stderr and "input.toml:1:" in result.stderr
+                and str(case / "run.log") in result.stderr, "Missing TOML diagnostic")
+        require("Traceback" not in result.stderr and "Backtrace" not in result.stderr
+                and "Results:" not in result.stdout, "Misleading terminal output")
+        require((case / "input.toml").read_bytes() == bad.read_bytes()
+                and "Failed to parse input.toml" in (case / "run.log").read_text()
+                and not (case / "bands.csv").exists() and not any((case / "output").iterdir()),
+                "Malformed TOML left unexpected artifacts")
+        print("PASS malformed TOML", flush=True)
 
 
 if __name__ == "__main__":
