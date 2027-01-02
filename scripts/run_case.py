@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Run one 8bandkp application without replacing earlier inputs or results."""
 import argparse
 import csv
@@ -13,7 +14,7 @@ import tempfile
 import time
 import tomllib
 
-ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = Path(__file__).resolve()
 APPS = ("bandStructure", "gfactorCalculation", "opticalProperties", "topologicalAnalysis")
 
 
@@ -156,8 +157,8 @@ def main():
     )
     parser.add_argument("app", choices=APPS)
     parser.add_argument("config", type=Path, help="TOML input, relative to your working directory")
-    parser.add_argument("--build", type=Path, default=ROOT / "build",
-                        help="CMake build directory (default: repository build/)")
+    parser.add_argument("--build", type=Path,
+                        help="CMake build directory (default: repository build/ or installed binaries)")
     parser.add_argument("--runs", type=Path, default=Path("output/runs"),
                         help="parent for new runs (default: ./output/runs)")
     parser.add_argument("--bands-csv", action="store_true",
@@ -167,7 +168,13 @@ def main():
         parser.error("--bands-csv requires bandStructure")
     if not args.config.is_file():
         parser.error(f"configuration file not found: {args.config}")
-    executable = args.build.resolve() / "src" / args.app
+    if args.build is not None:
+        binary_dir = args.build.resolve() / "src"
+    elif SCRIPT.name == "8bandkp-run":
+        binary_dir = SCRIPT.parent
+    else:
+        binary_dir = SCRIPT.parents[1] / "build" / "src"
+    executable = binary_dir / args.app
     if not executable.is_file() or not os.access(executable, os.X_OK):
         parser.error(f"missing or non-executable {executable}. Build the target or check --build.")
     try:

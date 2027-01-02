@@ -14,7 +14,7 @@ Tiago de Campos.
 If you use this code, please cite
 [10.1021/acsaelm.0c00269](https://doi.org/10.1021/acsaelm.0c00269).
 
-[Build](#build) · [Run a first calculation](#quick-start) · [Release status](HANDOFF.md)
+[Build](#build) · [Install](#install) · [Run a first calculation](#quick-start) · [Release status](HANDOFF.md)
 
 ## Build
 
@@ -75,6 +75,50 @@ The four CMake executables are:
 | `build/src/gfactorCalculation` | Bulk, QW, and wire effective g-factors at `k=0` |
 | `build/src/opticalProperties` | Bulk, QW, and wire absorption, gain, emission, and ISBT spectra |
 | `build/src/topologicalAnalysis` | Chern/Z2, BdG/Majorana, spectral, and conductance analyses |
+
+### Install
+
+With CMake 3.15 or newer, install the four applications and the Python runner
+under a writable prefix. From the repository root after building:
+
+```bash
+prefix="$HOME/.local/8bandkp"
+cmake --install build --prefix "$prefix"
+```
+
+The runner `bin/8bandkp-run` uses the executables in the same directory.
+It needs Python 3.11 or newer with only the standard library. The native
+programs need the runtime libraries from your build, including FFTW3,
+OpenMP and MKL. For dynamic MKL, load the oneAPI environment in each
+new shell so the loader can find the libraries. On Linux with MKL 2026.2
+and `MKLROOT` set, use `source "$MKLROOT/env/vars.sh"`.
+
+From any writable directory outside the checkout, use the same `prefix`
+and run the installed examples:
+
+```bash
+examples="$prefix/share/8bandkp/examples"
+"$prefix/bin/8bandkp-run" bandStructure "$examples/bulk_gaas_kx.toml" --bands-csv
+"$prefix/bin/8bandkp-run" gfactorCalculation "$examples/gfactor_bulk_gaas_cb.toml"
+"$prefix/bin/8bandkp-run" opticalProperties "$examples/bulk_gaas_optics.toml"
+"$prefix/bin/8bandkp-run" topologicalAnalysis "$examples/topology_bhz_z2_topological.toml"
+```
+
+Each command prints its own run directory under `output/runs/`. Check these
+files inside the corresponding directory:
+
+- `bands.csv` has 11 momentum points and a 1.519 eV gap at zero momentum.
+- `output/gfactor.dat` gives the conduction g-factor near −0.315 on all
+  three axes. `output/gfactor_certificate.dat` reports `status=certified`.
+- `output/absorption_TE.dat` and `output/absorption_TM.dat` each have 300
+  energy points and a positive absorption peak.
+- `output/topology_result.dat` reports `# Z2 invariant: 1`.
+
+To repeat the installation check from the repository root, run
+`python3 tests/regression/test_install.py build`. It installs into a
+temporary directory, moves the prefix and checks all four examples.
+
+### Other build options
 
 For a standalone, large g-factor calculation, a threaded-MKL build can be
 configured explicitly:

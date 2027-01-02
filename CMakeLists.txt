@@ -74,6 +74,15 @@ set(CMAKE_Fortran_MODULE_DIRECTORY ${CMAKE_BINARY_DIR}/modules)
 # --- Build the project ---
 add_subdirectory(src)
 
+install(PROGRAMS scripts/run_case.py DESTINATION bin RENAME 8bandkp-run)
+install(FILES LICENSE DESTINATION share/8bandkp)
+install(FILES
+    tests/regression/configs/bulk_gaas_kx.toml
+    tests/regression/configs/gfactor_bulk_gaas_cb.toml
+    tests/regression/configs/bulk_gaas_optics.toml
+    tests/regression/configs/topology_bhz_z2_topological.toml
+    DESTINATION share/8bandkp/examples)
+
 # --- Testing ---
 option(BUILD_TESTING "Build tests (requires pFUnit for unit tests)" OFF)
 if(BUILD_TESTING)

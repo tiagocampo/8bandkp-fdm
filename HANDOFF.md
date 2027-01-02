@@ -6,6 +6,16 @@ criteria for unresolved research cases. The local recovery archive is not a
 build dependency. The supported build and first calculation are in the
 [README](README.md#quick-start).
 
+## Installation check · 1 January 2027
+
+In a clean Linux clone with the pinned local toml-f checkout, CMake 4.5.1,
+gfortran 16.2.1, dynamic MKL 2026.2 and Python 3.14.10, the
+[installation check](README.md#install) passed all four examples after
+moving the prefix to a path with spaces. The six application baseline cases
+also passed. The test uses host runtime libraries and a local submodule
+because GitHub DNS was unavailable. Other platforms and dependency versions
+remain untested here.
+
 ## Wire Bx correction · 30 December 2026
 
 The [orbital control](docs/reference/bdg-field-controls.md) failed at g = 0

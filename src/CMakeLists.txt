@@ -126,6 +126,9 @@ add_executable(topologicalAnalysis
 )
 target_link_libraries(topologicalAnalysis PRIVATE 8bandkp_common OpenMP::OpenMP_Fortran)
 
+install(TARGETS bandStructure gfactorCalculation opticalProperties topologicalAnalysis
+    RUNTIME DESTINATION bin)
+
 # Set module output directory for all targets
 set_target_properties(8bandkp_common bandStructure gfactorCalculation opticalProperties topologicalAnalysis
     PROPERTIES
