@@ -6,13 +6,14 @@ import os
 import re
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
 from convergence_helpers import make_convergence_report, write_convergence_json
-from star_helpers import run_exe, trapz_fn
+from star_helpers import run_executable_capture, trapz_fn
 
 
 # COVERAGE: observable=charge_neutrality geometry=QW material=GaAs/AlAs tier=convergence_sc
@@ -411,17 +412,51 @@ def parse_case(output_dir, fermi_policy=None):
     }
 
 
+def print_sc_trace(config_text, result):
+    """Keep only solver iteration records and numeric settings before cleanup."""
+    cfg = tomllib.loads(config_text)
+    settings = {"fd_step": cfg["fd_step"]}
+    for key in ("max_iterations", "tolerance", "mixing_alpha", "diis_history", "temperature",
+                "fermi_level", "num_kpar", "kpar_max", "bc_left", "bc_right"):
+        settings[key] = cfg["sc"][key]
+    for i, region in enumerate(cfg.get("doping", [])):
+        settings[f"ND{i}"] = region["ND"]
+        settings[f"NA{i}"] = region["NA"]
+    for key in ("OMP_NUM_THREADS", "OMP_THREAD_LIMIT", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        value = os.getenv(key, "")
+        if value.isdecimal():
+            settings[key] = value
+    print(f"BEGIN SC trace rc={result.returncode}", *(
+        f"{key}={value}" for key, value in settings.items()
+    ))
+    number = r"[-+0-9.Ee*]+"
+    record = re.compile(
+        rf"\s*iter:\s*\d+\s+\|dPhi\|:\s*{number}\s+mu:\s*{number}\s+max\|rho\|:\s*{number}\s*"
+    )
+    for line in result.stdout.splitlines():
+        if record.fullmatch(line):
+            print(line)
+    print("END SC trace", flush=True)
+
+
 def run_case(build_dir, config_text):
     with tempfile.TemporaryDirectory(prefix="sc_contract_") as work:
         config_path = os.path.join(work, "input.toml")
         with open(config_path, "w") as stream:
             stream.write(config_text)
-        rc, output_dir = run_exe(
-            build_dir, "bandStructure", config_path, work, timeout=CASE_TIMEOUT_SECONDS
+        result, output_dir = run_executable_capture(
+            os.path.abspath(os.path.join(build_dir, "src", "bandStructure")),
+            config_path, work, timeout=CASE_TIMEOUT_SECONDS
         )
-        if rc != 0:
-            return {"error": f"bandStructure returned {rc}"}
-        return parse_case(output_dir, parse_fermi_policy(config_text))
+        if result.returncode != 0:
+            case = {"error": f"bandStructure returned {result.returncode}"}
+        else:
+            case = parse_case(output_dir, parse_fermi_policy(config_text))
+        if "[sc]" in config_text:
+            summary = case.get("summary")
+            if not summary or not summary["converged"] or summary["dphi"] >= 1.0e-8:
+                print_sc_trace(config_text, result)
+        return case
 
 
 def assess(case, neutrality_mode="charged", expected_points=None, tolerance=1.0e-8):

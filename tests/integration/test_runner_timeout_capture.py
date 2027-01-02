@@ -11,6 +11,25 @@ from star_helpers import run_executable_capture
 
 
 class TimeoutCapture(unittest.TestCase):
+    def test_sc_trace_preserves_failure_only(self):
+        import test_sc_convergence as sc
+        config = sc.render_config(sc=sc.sc_section())
+        rows = [f"  iter: {i}  |dPhi|: 6.8036E-07  mu: 0.8581  max|rho|: 5.9875E-22"
+                for i in range(1, 101)]
+        for rc, converged in ((0, True), (0, False), (-1, False)):
+            result = CompletedProcess([], rc, "\n".join(["private", *rows]), "private")
+            case = {"summary": {"converged": converged, "dphi": 1e-9}}
+            with patch.object(sc, "run_executable_capture", return_value=(result, "output")), \
+                    patch.object(sc, "parse_case", return_value=case), redirect_stdout(StringIO()) as log:
+                actual = sc.run_case(".", config)
+            self.assertEqual(actual, case if not rc else {"error": "bandStructure returned -1"})
+            if converged:
+                self.assertEqual(log.getvalue(), "")
+            else:
+                self.assertEqual(log.getvalue().splitlines()[1:-1], rows)
+                self.assertIn("fd_step=101", log.getvalue())
+                self.assertNotIn("private", log.getvalue())
+
     def test_real_timeout_retains_both_text_streams(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
