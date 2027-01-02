@@ -166,3 +166,24 @@ The positive margin of 20.707 µeV excludes half suppression at kz = 0.
    bulk gap across momenta, a full class-D invariant at both invariant
    momenta ([Lutchyn et al., Eq. 7](https://arxiv.org/pdf/1008.0629))
    and independent finite-wire end localization for a Majorana claim.
+
+### Reproduce the two-pole resolution control for 148
+
+Run `python3 tests/regression/wire_bdg_pair_resolution.py` from the
+repository root (Python 3.10+, standard library). The script includes
+the ZHEEV gap and all 11 PARDISO section samples from `bdg_ldos.dat`
+for the orbital correction above. It needs no solver or recovery files.
+
+For equal unit weights at ±a and Lorentzian half-width η, the sum L
+has `L″(0) = 4η(3a² − η²) / [π(a² + η²)³]`. The only possible nonzero
+stationary points satisfy `E² = 2a sqrt(a² + η²) − (a² + η²)`. Thus
+two maxima exist exactly when η < √3 a = 56.840072 µeV. At equality
+the single maximum has zero curvature. At 100 µeV the pair merges.
+The negative control at 10 µeV splits, yet the original 200 µeV grid
+still selects zero as the highest sample in both cases.
+
+At 100 µeV the measured trace minus the pair ranges from 3.2476 to
+3.7877 eV⁻¹ across the grid. This checks a positive remainder only.
+The retained dense summary omits the other eigenvalues, precluding a
+full spectral sum. The threshold applies to the isolated symmetric
+pair, with no implication for unequal local weights or topology.
